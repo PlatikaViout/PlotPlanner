@@ -293,6 +293,25 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - Scale: `(sx, sz, sy)`.
 - Game files (lgb/sgb) are already Y-up.
 
+### Minimum float height (how MakePlace settles floor items)
+
+Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor copies the rule. `web/minfloat.json` is the only data taken from MakePlace.
+- **When it applies:** when a FloorSnap-tagged item is let go (setting `useMinFloatDistance`, on by default).
+- **Traces:** MakePlace traces the "Floor" channel (`ECC_GameTraceChannel2`):
+  - first down from base + h to the base,
+  - then down from the base to base − h.
+  - On a hit, the item's base moves to the hit point, with the height rounded to a whole centimetre. Otherwise it stays where it is, free to float.
+- **What blocks the Floor channel:** only house fixtures of type Floor, DistrictFixture, DistrictFloor and Stairs. Other furniture never catches the trace. In the shell those are the `*_fl_*` floor models and the `slp`/`ter` stair models.
+- **h:**
+  - By default, half the shorter horizontal side of the model's bounding box.
+  - MakePlace overrides it for 53 items, in `ItemData` `Properties.FloatHeightOverride` and per-item `Config` `MinFloatHeight`. These are in `web/minfloat.json`, in metres.
+- **FloorSnap:** MakePlace's FloorSnap tag lives in its own item table. It lines up with game categories:
+  - FloorSnap: 607 of its 660 items are HousingFurniture categories 12, 13 and 16 (furnishings, tables, rugs), which have 715 items in all.
+  - Neither tag: tabletop items (14) almost never have one.
+  - WallSnap: wall-mounted items (15).
+  - The editor uses the categories.
+- **Check:** with this rule, 2 of 251 floor items in a large save would move when let go in place (1 cm rounding), and 0 of 146 in another.
+
 ## 10. Known gaps
 
 - Specular maps, ColorMap1 blending and crest textures are not used yet. Lights cast no shadows. The env cubemap (reflections) and the global `level/*.envb` settings aren't used yet.

@@ -10,7 +10,7 @@ directly from your own game install.
   - **Lit** (L): the game's own lamps and windows light the house. Two sliders, as in game: **Room** (house fixtures and ambient light, like the in-game lighting level) and **Furniture** (placed lamps and glowing parts). Flat is even lighting for editing.
 - Editing (fly mode): click an item to select it, then drag the gizmo arrows to move it.
   - **G** move, **R** rotate (about the vertical axis, as in game), **X** snap to a 10 cm grid and 15° steps.
-  - Items standing on something keep standing on whatever is under them while you move them sideways; wall-mounted items stay where you put them. Items placed on a table (MakePlace "attachments") move with it.
+  - **Settle (H)**, on by default: as in MakePlace, a floor item (furnishings, tables, rugs) that is moved to within its minimum float height of the floor drops onto it, or rises onto it if sunk in. That height is half its shorter side, or MakePlace's own value for a few items. Further up it floats. Items placed on a table (MakePlace "attachments") move with it.
   - **Del** deletes, **Ctrl+D** duplicates, **Ctrl+Z / Ctrl+Y** undo/redo, **Esc** deselects.
   - **Ctrl+S** / Save writes `<name> (edited).json` next to the original (never over it; a taken name gets " 2", " 3", …). Later saves in the same session update that copy. Only edited items' transforms are rewritten; everything else in the save is kept. Without a saves folder the copy is downloaded instead.
 - `importer/`: Python 3 + Pillow, reads the game's SqPack archives.

@@ -21,7 +21,7 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 <div class="row"><button id="walk">Walk (F)</button><button id="lit">Lit (L)</button>
 <span id="expoRow" class="row"><label title="House lights (ceiling lamps, windows) and ambient light, like the in-game lighting level">Room <input id="roomLvl" type="range" min="0" max="2" step="0.05" value="1"></label>
 <label title="Lights and glow of placed furniture">Furniture <input id="furnLvl" type="range" min="0" max="2" step="0.05" value="1"></label></span></div>
-<div class="row" id="editRow"><button id="tMove" class="on" title="Move the selected item (G)">Move (G)</button><button id="tRot" title="Turn the selected item (R)">Rotate (R)</button><button id="snap" title="Snap to a 10 cm grid and 15° steps (X)">Snap (X)</button><button id="saveBtn" title="Save a copy next to the original (Ctrl+S)">Save</button></div>
+<div class="row" id="editRow"><button id="tMove" class="on" title="Move the selected item (G)">Move (G)</button><button id="tRot" title="Turn the selected item (R)">Rotate (R)</button><button id="snap" title="Snap to a 10 cm grid and 15° steps (X)">Snap (X)</button><button id="float" title="Floor items settle onto a surface near their base, as in MakePlace's minimum float height (H)">Settle (H)</button><button id="saveBtn" title="Save a copy next to the original (Ctrl+S)">Save</button></div>
 <div class="keys" id="keys"></div></div>
 <div id="cross"></div><div id="drop">Drop a MakePlace save to open it</div>
 <script type="module">
@@ -237,15 +237,32 @@ function proto(url) {
   if (!protos.has(url)) protos.set(url, loader.loadAsync(url).then(g => g.scene).catch(e => { console.warn(url, e); return null; }));
   return protos.get(url);
 }
-let catalog = null;  // itemId -> {name, defaultColor}
+let catalog = null;  // itemId -> {name, category, defaultColor}
+let minFloatOverride = new Map();  // itemId -> metres, MakePlace's exceptions to the default (minfloat.json)
 async function loadCatalog() {
-  const c = await (await fetch('/api/catalog')).json();
+  const [c, mf] = await Promise.all([fetch('/api/catalog').then(r => r.json()), fetch('minfloat.json').then(r => r.json())]);
+  minFloatOverride = new Map(Object.entries(mf.items).map(([k, v]) => [+k, v]));
   const stains = new Map(c.stains.map(s => [s.id, s.color]));
-  catalog = new Map(c.furniture.map(f => [f.item, {name: f.name, defaultColor: f.defaultStain ? stains.get(f.defaultStain) : null}]));
+  catalog = new Map(c.furniture.map(f => [f.item, {name: f.name, category: f.category, defaultColor: f.defaultStain ? stains.get(f.defaultStain) : null}]));
 }
 /** Every furniture entry of a MakePlace save, attachments (items on tables etc.) included. */
 function saveItems(list) { return (list || []).flatMap(x => [x, ...saveItems(x.attachments)]); }
 const modelUrl = x => `/api/model/${x.itemId}` + (x.properties?.material?.itemId ? `?material=${x.properties.material.itemId}` : '');
+
+// MakePlace's minimum float height: when a floor item is let go within this distance of the floor above or below
+// its base, it drops (or rises) onto the floor; further away it may float. The distance is half the shorter
+// horizontal side of the model's bounds, except for a few dozen items MakePlace sets by hand (minfloat.json).
+// MakePlace gives it to items it tags FloorSnap, which are, nearly one for one, the game's furnishings, tables
+// and rugs (HousingFurniture categories 12, 13, 16).
+const FLOOR_SNAP = new Set([12, 13, 16]);
+function minFloatOf(p) {
+  if (p.userData.minFloat === undefined) {
+    p.updateMatrixWorld(true);
+    const s = new THREE.Box3().setFromObject(p).getSize(new THREE.Vector3());
+    p.userData.minFloat = Math.min(s.x, s.z) / 2;
+  }
+  return p.userData.minFloat;
+}
 
 /** A placed copy of a model for one save entry: transform, dye, lights and glow. */
 function makeItem(p, x) {
@@ -253,7 +270,8 @@ function makeItem(p, x) {
   o.position.copy(toThreePos(t.location).multiplyScalar(cur.unit)); o.quaternion.copy(toThreeQuat(t.rotation));
   o.scale.set(t.scale[0], t.scale[2], t.scale[1]);
   const color = x.properties?.color;
-  o.userData = {isItem: true, id: x.itemId, name: x.name || catalog.get(x.itemId)?.name, color};
+  const info = catalog.get(x.itemId);
+  o.userData = {isItem: true, id: x.itemId, name: x.name || info?.name, color, minFloat: minFloatOverride.get(x.itemId) ?? (FLOOR_SNAP.has(info?.category) ? minFloatOf(p) : 0)};
   const hex = color ? color.slice(0, 6) : catalog.get(x.itemId)?.defaultColor;  // dye, else the default stain
   applyDye(o, hex ? new THREE.Color('#' + hex) : null);
   o.traverse(l => l.isLight && setupGameLight(l, false));
@@ -264,6 +282,12 @@ function makeItem(p, x) {
 // ---------- The open house ----------
 const root = new THREE.Group(); scene.add(root);
 let shell = null, objs = [], colliders = [], openSeq = 0;
+const floorMeshes = new Set();  // the shell's floors and stairs: what floor items settle onto
+/** Floors (`…_fl_…`) and stairs (`slp`, `ter`) of the house shell, by model name. */
+function isFloorPart(m) {
+  for (let o = m; o; o = o.parent) if (/_fl_|_slp\d|_ter\d|stair/i.test(o.name)) return true;
+  return false;
+}
 let cur = {save: null, name: '', server: false, own: false, unit: 1};  // the open save; own = a file this editor wrote
 const meta = new WeakMap();  // item object -> {entry (its JSON in the save), list (the array holding it), parent, attached}
 
@@ -272,7 +296,7 @@ async function openSave(save, name, fromServer = false) {
   const seq = ++openSeq;
   select(null); undoStack.length = 0; redoStack.length = 0; dirty.clear(); edited = false;
   if (walking) toggleWalk();
-  root.clear(); if (shell) scene.remove(shell); shell = null; objs = []; colliders = []; gameLights.length = 0; glowMats.clear(); setAmbient(null);
+  root.clear(); if (shell) scene.remove(shell); shell = null; objs = []; colliders = []; floorMeshes.clear(); gameLights.length = 0; glowMats.clear(); setAmbient(null);
   // Locations are in metres × interiorScale (older saves use 100, i.e. centimetres; newer ones 1).
   cur = {save, name, server: fromServer, own: false, unit: 1 / (save.interiorScale || 1)}; updateTitle(); $('pick').textContent = 'Click an item to select it.';
   if (!catalog) await loadCatalog();
@@ -310,6 +334,7 @@ async function openSave(save, name, fromServer = false) {
   if (gltf) {
     shell = gltf.scene;
     shell.traverse(m => { if (m.isMesh) m.material.side = THREE.FrontSide; if (m.isLight) setupGameLight(m, true); });
+    shell.traverse(m => m.isMesh && isFloorPart(m) && floorMeshes.add(m));
     setAmbient(shell.getObjectByName('shell')?.userData.ambientSH);
     applyDye(shell, null);
     registerGlow(shell);
@@ -375,11 +400,11 @@ const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 const _ray = new THREE.Ray(), _lr = new THREE.Ray(), _p = new THREE.Vector3();
 /** Nearest hit along a world ray between `near` and `far` metres: {dist, point, normal, obj} or null.
  *  `near` skips surfaces we are already touching, so the player can never get stuck inside geometry. */
-function castFirst(origin, dir, far, near = 0, skip = null) {
+function castFirst(origin, dir, far, near = 0, skip = null, only = null) {
   _ray.set(origin, dir);
   let best = null;
   for (const c of colliders) {
-    if (skip?.has(c.m)) continue;
+    if (skip?.has(c.m) || (only && !only.has(c.m))) continue;
     const inside = c.wb.containsPoint(origin);
     if (!inside && (!_ray.intersectBox(c.wb, _p) || _p.distanceTo(origin) > far)) continue;
     _lr.copy(_ray).applyMatrix4(c.inv);
@@ -424,6 +449,7 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyG') return setTool('translate');
     if (e.code === 'KeyR') return setTool('rotate');
     if (e.code === 'KeyX') return toggleSnap();
+    if (e.code === 'KeyH') return toggleFloat();
     if (e.code === 'Escape') return select(null);
     if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); return deleteSelected(); }
   }
@@ -583,21 +609,32 @@ const snapshot = o => family(o).map(x => [x, x.position.clone(), x.quaternion.cl
 function restore(snap) {
   for (const [x, p, q] of snap) { x.position.copy(p); x.quaternion.copy(q); dirty.add(x); refreshColliders(x); }
 }
-function meshesOf(objsList) { const s = new Set(); for (const o of objsList) o.traverse(m => m.isMesh && s.add(m)); return s; }
 
-// While dragging: attachments keep their place relative to the item, and items that stood on something keep
-// standing on whatever is under them (wall-mounted items, which stand on nothing, stay where they're put).
-let dragState = null;
+// While dragging, attachments keep their place relative to the item, and floor items settle onto a surface within
+// their minimum float height (see FLOOR_SNAP), as MakePlace does when an item is let go.
+let dragState = null, floatOn = localStorage.getItem('minFloat') !== '0';
+function toggleFloat() { floatOn = !floatOn; localStorage.setItem('minFloat', floatOn ? '1' : '0'); $('float').classList.toggle('on', floatOn); }
+$('float').onclick = e => { e.currentTarget.blur(); toggleFloat(); };
+$('float').classList.toggle('on', floatOn);
+/** Move a floor item onto the house floor (or stairs) within its minimum float height: first one it's sunk into,
+ *  else one below. As in MakePlace, only the floor counts; other furniture never catches it. */
+function settle(o) {
+  const h = o.userData.minFloat;
+  if (!floatOn || !h) return;
+  const p = o.getWorldPosition(new THREE.Vector3());
+  const hit = castFirst(p.clone().setY(p.y + h), DOWN, h, 0, null, floorMeshes) || castFirst(p, DOWN, h, 0, null, floorMeshes);
+  if (!hit) return;
+  p.y = Math.round(hit.point.y * 100) / 100;  // MakePlace rounds the height to whole centimetres
+  o.position.copy(o.parent.worldToLocal(p));
+}
 tc.addEventListener('dragging-changed', e => {
   if (e.value) {
     gizmoUsed = true;
-    const fam = family(sel), skip = meshesOf(fam);
+    const fam = family(sel);
     sel.updateMatrix();
     const inv = sel.matrix.clone().invert();
-    const box = new THREE.Box3().setFromObject(sel), c = box.getCenter(new THREE.Vector3());
-    dragState = {before: snapshot(sel), skip,
-      rel: fam.slice(1).map(x => { x.updateMatrix(); return [x, inv.clone().multiply(x.matrix)]; }),
-      resting: !!castFirst(new THREE.Vector3(c.x, box.min.y + 0.05, c.z), DOWN, 0.15, 0, skip)};
+    dragState = {before: snapshot(sel),
+      rel: fam.slice(1).map(x => { x.updateMatrix(); return [x, inv.clone().multiply(x.matrix)]; })};
   } else if (dragState) {
     const after = snapshot(sel), before = dragState.before;
     if (after.some(([x, p, q], i) => !p.equals(before[i][1]) || !q.equals(before[i][2]))) {
@@ -609,11 +646,7 @@ tc.addEventListener('dragging-changed', e => {
 });
 tc.addEventListener('objectChange', () => {
   if (!dragState || !sel) return;
-  if (tc.mode === 'translate' && dragState.resting && tc.axis && !tc.axis.includes('Y')) {
-    const box = new THREE.Box3().setFromObject(sel), c = box.getCenter(new THREE.Vector3());
-    const hit = castFirst(new THREE.Vector3(c.x, box.min.y + 0.5, c.z), DOWN, 5, 0, dragState.skip);
-    if (hit) sel.position.y += hit.point.y - box.min.y;
-  }
+  if (tc.mode === 'translate') settle(sel);
   sel.updateMatrix();
   for (const [x, rel] of dragState.rel) {
     x.matrix.multiplyMatrices(sel.matrix, rel); x.matrix.decompose(x.position, x.quaternion, x.scale);
@@ -736,7 +769,7 @@ async function saveEdits() {
   edited = false; updateTitle(); $('stat').textContent = `Downloaded ${name}`;
 }
 
-window.__v = {cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
+window.__v = {settle, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
   toggleLit, gameLights, glowMats, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();

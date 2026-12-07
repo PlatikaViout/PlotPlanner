@@ -21,12 +21,14 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 <div class="row"><button id="walk">Walk (F)</button><button id="lit">Lit (L)</button>
 <span id="expoRow" class="row"><label title="House lights (ceiling lamps, windows) and ambient light, like the in-game lighting level">Room <input id="roomLvl" type="range" min="0" max="2" step="0.05" value="1"></label>
 <label title="Lights and glow of placed furniture">Furniture <input id="furnLvl" type="range" min="0" max="2" step="0.05" value="1"></label></span></div>
+<div class="row" id="editRow"><button id="tMove" class="on" title="Move the selected item (G)">Move (G)</button><button id="tRot" title="Turn the selected item (R)">Rotate (R)</button><button id="snap" title="Snap to a 10 cm grid and 15° steps (X)">Snap (X)</button><button id="saveBtn" title="Save a copy next to the original (Ctrl+S)">Save</button></div>
 <div class="keys" id="keys"></div></div>
 <div id="cross"></div><div id="drop">Drop a MakePlace save to open it</div>
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';
+import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
@@ -35,7 +37,7 @@ import {computeBoundsTree} from 'three-mesh-bvh';
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 
 const $ = id => document.getElementById(id);
-const FLY_HELP = "Fly: WASD to move, E/Space up, Q/C down, Shift for speed, drag to look, wheel to push forward/back, click an item to name it. F walks from where you're looking. L toggles game lighting.";
+const FLY_HELP = "Fly: WASD to move, E/Space up, Q/C down, Shift for speed, drag to look, wheel to push forward/back. Click an item to select it: drag the arrows to move it, G/R move or rotate, X snap, Del deletes, Ctrl+D duplicates, Ctrl+Z/Y undo/redo, Ctrl+S saves, Esc deselects. F walks from where you're looking. L toggles game lighting.";
 $('keys').textContent = FLY_HELP;
 
 const renderer = new THREE.WebGLRenderer({antialias:true});
@@ -76,7 +78,7 @@ function aoNormalFor(m) {
 const gtaoRenderOverride = gtao.renderOverride.bind(gtao);
 gtao.renderOverride = (r, override, target, clearColor, clearAlpha) => {
   if (override !== gtao.normalMaterial) return gtaoRenderOverride(r, override, target, clearColor, clearAlpha);
-  const swapped = [];
+  const swapped = [], gizmo = tc.getHelper(), gizmoVisible = gizmo.visible; gizmo.visible = false;
   scene.traverse(o => { if (o.isMesh && !Array.isArray(o.material)) { swapped.push([o, o.material]); o.material = aoNormalFor(o.material); } });
   const autoClear = r.autoClear, cc = r.getClearColor(new THREE.Color()), ca = r.getClearAlpha();
   r.setRenderTarget(target); r.autoClear = false;
@@ -84,6 +86,7 @@ gtao.renderOverride = (r, override, target, clearColor, clearAlpha) => {
   r.render(scene, cam);
   r.autoClear = autoClear; r.setClearColor(cc); r.setClearAlpha(ca);
   for (const [o, m] of swapped) o.material = m;
+  gizmo.visible = gizmoVisible;
 };
 composer.addPass(gtao);
 composer.addPass(new OutputPass());
@@ -103,7 +106,7 @@ const fly = {
 };
 let drag = null;  // {x, y, moved} while a mouse button is held in fly mode
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
-renderer.domElement.addEventListener('pointerdown', e => { if (!walking || !plc.isLocked) { if (walking) fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; renderer.domElement.setPointerCapture(e.pointerId); } });
+renderer.domElement.addEventListener('pointerdown', e => { if (!walking && (tc.dragging || tc.axis)) return; if (!walking || !plc.isLocked) { if (walking) fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; renderer.domElement.setPointerCapture(e.pointerId); } });
 renderer.domElement.addEventListener('pointermove', e => {
   if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
@@ -238,15 +241,33 @@ async function loadCatalog() {
 function saveItems(list) { return (list || []).flatMap(x => [x, ...saveItems(x.attachments)]); }
 const modelUrl = x => `/api/model/${x.itemId}` + (x.properties?.material?.itemId ? `?material=${x.properties.material.itemId}` : '');
 
+/** A placed copy of a model for one save entry: transform, dye, lights and glow. */
+function makeItem(p, x) {
+  const o = p.clone(true), t = x.transform;
+  o.position.copy(toThreePos(t.location).multiplyScalar(cur.unit)); o.quaternion.copy(toThreeQuat(t.rotation));
+  o.scale.set(t.scale[0], t.scale[2], t.scale[1]);
+  const color = x.properties?.color;
+  o.userData = {isItem: true, id: x.itemId, name: x.name || catalog.get(x.itemId)?.name, color};
+  const hex = color ? color.slice(0, 6) : catalog.get(x.itemId)?.defaultColor;  // dye, else the default stain
+  applyDye(o, hex ? new THREE.Color('#' + hex) : null);
+  o.traverse(l => l.isLight && setupGameLight(l, false));
+  registerGlow(o);
+  return o;
+}
+
 // ---------- The open house ----------
 const root = new THREE.Group(); scene.add(root);
 let shell = null, objs = [], colliders = [], openSeq = 0;
+let cur = {save: null, name: '', server: false, own: false, unit: 1};  // the open save; own = a file this editor wrote
+const meta = new WeakMap();  // item object -> {entry (its JSON in the save), list (the array holding it), parent, attached}
 
-async function openSave(save, name) {
+async function openSave(save, name, fromServer = false) {
+  if (edited && !confirm('Discard unsaved changes?')) return;
   const seq = ++openSeq;
+  select(null); undoStack.length = 0; redoStack.length = 0; dirty.clear(); edited = false;
   if (walking) toggleWalk();
   root.clear(); if (shell) scene.remove(shell); shell = null; objs = []; colliders = []; gameLights.length = 0; glowMats.clear(); setAmbient(null);
-  $('title').textContent = name; $('pick').textContent = 'Click an item to see its name.';
+  cur = {save, name, server: fromServer, own: false}; updateTitle(); $('pick').textContent = 'Click an item to select it.';
   if (!catalog) await loadCatalog();
   const items = saveItems(save.interiorFurniture);
   const urls = [...new Set(items.map(modelUrl))];
@@ -259,20 +280,22 @@ async function openSave(save, name) {
   if (seq !== openSeq) return;  // another save was opened meanwhile
 
   // Locations are in metres × interiorScale (older saves use 100, i.e. centimetres; newer ones 1).
-  const unit = 1 / (save.interiorScale || 1);
-  for (const x of items) {
-    const p = await proto(modelUrl(x)); if (!p) continue;
-    const o = p.clone(true), t = x.transform;
-    o.position.copy(toThreePos(t.location).multiplyScalar(unit)); o.quaternion.copy(toThreeQuat(t.rotation));
-    o.scale.set(t.scale[0], t.scale[2], t.scale[1]);
-    const color = x.properties?.color;
-    o.userData = {isItem: true, id: x.itemId, name: x.name || catalog.get(x.itemId)?.name, color};
-    const hex = color ? color.slice(0, 6) : catalog.get(x.itemId)?.defaultColor;  // dye, else the default stain
-    applyDye(o, hex ? new THREE.Color('#' + hex) : null);
-    o.traverse(l => l.isLight && setupGameLight(l, false));
-    registerGlow(o);
-    root.add(o); objs.push(o);
+  cur.unit = 1 / (save.interiorScale || 1);
+  // Attachments (items placed on a table etc.) are stored inside their parent's entry, with absolute transforms.
+  async function place(list, parent) {
+    for (const x of list) {
+      const p = await proto(modelUrl(x));
+      let o = null;
+      if (p) {
+        o = makeItem(p, x);
+        meta.set(o, {entry: x, list, parent, attached: []});
+        if (parent) meta.get(parent).attached.push(o);
+        root.add(o); objs.push(o);
+      }
+      if (x.attachments?.length) await place(x.attachments, o);
+    }
   }
+  await place(save.interiorFurniture || [], null);
   // House shell (walls, floors, stairs, lamps, doors, windows) is in game coordinates.
   // Front-face-only rendering hides walls/ceilings facing the camera: a "dollhouse" cutaway.
   const gltf = await shellReq;
@@ -296,7 +319,7 @@ async function openNamed(file) {
   $('stat').textContent = 'Loading…';
   const save = await (await fetch('/api/saves/' + encodeURIComponent(file))).json();
   params.set('save', file); history.replaceState(null, '', '?' + params);
-  await openSave(save, file);
+  await openSave(save, file, true);
 }
 async function openLocal(f) {
   try { await openSave(JSON.parse(await f.text()), f.name); $('saves').value = ''; }
@@ -313,21 +336,35 @@ addEventListener('drop', e => { e.preventDefault(); $('drop').style.display = 'n
 function buildColliders() {
   scene.updateMatrixWorld(true);
   colliders = [];
-  for (const g of [shell, root]) g?.traverse(m => {
+  for (const g of [shell, root]) if (g) addColliders(g);
+}
+function addColliders(g) {
+  g.updateMatrixWorld(true);
+  g.traverse(m => {
     if (!m.isMesh) return;
     if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();  // geometry is shared between clones
     const wb = new THREE.Box3().setFromObject(m);
     colliders.push({m, wb, inv: m.matrixWorld.clone().invert(), nm: new THREE.Matrix3().getNormalMatrix(m.matrixWorld)});
   });
 }
+function removeColliders(g) { const gone = new Set(); g.traverse(m => gone.add(m)); colliders = colliders.filter(c => !gone.has(c.m)); }
+/** After an item moved: update its cached world bounds and matrices. */
+function refreshColliders(g) {
+  g.updateMatrixWorld(true);
+  const mine = new Set(); g.traverse(m => mine.add(m));
+  for (const c of colliders) if (mine.has(c.m)) {
+    c.wb.setFromObject(c.m); c.inv.copy(c.m.matrixWorld).invert(); c.nm.getNormalMatrix(c.m.matrixWorld);
+  }
+}
 const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 const _ray = new THREE.Ray(), _lr = new THREE.Ray(), _p = new THREE.Vector3();
 /** Nearest hit along a world ray between `near` and `far` metres: {dist, point, normal, obj} or null.
  *  `near` skips surfaces we are already touching, so the player can never get stuck inside geometry. */
-function castFirst(origin, dir, far, near = 0) {
+function castFirst(origin, dir, far, near = 0, skip = null) {
   _ray.set(origin, dir);
   let best = null;
   for (const c of colliders) {
+    if (skip?.has(c.m)) continue;
     const inside = c.wb.containsPoint(origin);
     if (!inside && (!_ray.intersectBox(c.wb, _p) || _p.distanceTo(origin) > far)) continue;
     _lr.copy(_ray).applyMatrix4(c.inv);
@@ -360,6 +397,21 @@ const keys = {};
 let walking = false;
 addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+  if (e.ctrlKey || e.metaKey) {  // editor shortcuts; don't let Ctrl+S/D also fly the camera
+    const k = e.code;
+    if (k === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+    else if (k === 'KeyY') { e.preventDefault(); redo(); }
+    else if (k === 'KeyS') { e.preventDefault(); saveEdits(); }
+    else if (k === 'KeyD') { e.preventDefault(); duplicateSelected(); }
+    return;
+  }
+  if (!walking && !e.repeat) {
+    if (e.code === 'KeyG') return setTool('translate');
+    if (e.code === 'KeyR') return setTool('rotate');
+    if (e.code === 'KeyX') return toggleSnap();
+    if (e.code === 'Escape') return select(null);
+    if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); return deleteSelected(); }
+  }
   keys[e.code] = true;
   if (e.repeat) return;
   if (e.code === 'KeyF') toggleWalk();
@@ -383,6 +435,7 @@ function toggleWalk() {
   walking = !walking;
   $('walk').classList.toggle('on', walking);
   $('cross').style.display = walking ? 'block' : 'none';
+  tc.getHelper().visible = !walking && !!sel; tc.enabled = !walking;
   if (walking) {
     // Start where the camera is looking: the first surface hit, then drop to the floor beneath it.
     const dir = cam.getWorldDirection(new THREE.Vector3());
@@ -466,18 +519,217 @@ renderer.domElement.addEventListener('click', e => {
     showPick(hit?.obj); return;
   }
   if (drag && drag.moved > 4) return;  // that was a look-drag, not a click
+  if (gizmoUsed) { gizmoUsed = false; return; }  // the end of a gizmo drag, not a click
   mouse.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); ray.setFromCamera(mouse, cam);
-  const hit = ray.intersectObjects(objs.filter(o => o.visible), true)[0]; if (hit) showPick(hit.object);
+  const hit = ray.intersectObjects(objs.filter(o => o.visible), true)[0];
+  let o = hit?.object; while (o && !o.userData.isItem) o = o.parent;
+  select(o || null);
 });
 
+// ---------- Editing: select, move/rotate, snap, undo/redo, delete, duplicate, save ----------
+const tc = new TransformControls(cam, renderer.domElement);
+tc.setSpace('world'); tc.size = 0.8;
+scene.add(tc.getHelper());
+const selBox = new THREE.Box3Helper(new THREE.Box3(), 0xffcc33); selBox.visible = false; scene.add(selBox);
+let sel = null, gizmoUsed = false, snapOn = localStorage.getItem('snap') === '1';
+const SNAP_MOVE = 0.1, SNAP_TURN = THREE.MathUtils.degToRad(15);
+const undoStack = [], redoStack = [], dirty = new Set();  // dirty: items whose transform must be written on save
+
+function select(o) {
+  sel = o;
+  if (o) { tc.attach(o); $('pick').textContent = describe(o); }
+  else { tc.detach(); $('pick').textContent = 'Click an item to select it.'; }
+  tc.getHelper().visible = !!o && !walking; selBox.visible = !!o;
+}
+function describe(o) {
+  const m = meta.get(o), n = m?.attached.length;
+  return `${o.userData.name} (item ${o.userData.id})` + (o.userData.color ? ` dye #${o.userData.color.slice(0,6)}` : '')
+    + (n ? `, ${n} item${n > 1 ? 's' : ''} on it` : '') + (m?.parent ? `, on ${m.parent.userData.name}` : '');
+}
+function setTool(mode) {
+  tc.setMode(mode);
+  tc.showX = tc.showZ = mode !== 'rotate';  // furniture only turns about the vertical axis in game
+  $('tMove').classList.toggle('on', mode === 'translate'); $('tRot').classList.toggle('on', mode === 'rotate');
+}
+function toggleSnap() { snapOn = !snapOn; localStorage.setItem('snap', snapOn ? '1' : '0'); applySnap(); }
+function applySnap() {
+  tc.setTranslationSnap(snapOn ? SNAP_MOVE : null); tc.setRotationSnap(snapOn ? SNAP_TURN : null);
+  $('snap').classList.toggle('on', snapOn);
+}
+$('tMove').onclick = e => { e.currentTarget.blur(); setTool('translate'); };
+$('tRot').onclick = e => { e.currentTarget.blur(); setTool('rotate'); };
+$('snap').onclick = e => { e.currentTarget.blur(); toggleSnap(); };
+$('saveBtn').onclick = e => { e.currentTarget.blur(); saveEdits(); };
+setTool('translate'); applySnap();
+
+/** An item and everything standing on it, recursively. */
+function family(o) { return [o, ...(meta.get(o)?.attached || []).flatMap(family)]; }
+const snapshot = o => family(o).map(x => [x, x.position.clone(), x.quaternion.clone()]);
+function restore(snap) {
+  for (const [x, p, q] of snap) { x.position.copy(p); x.quaternion.copy(q); dirty.add(x); refreshColliders(x); }
+}
+function meshesOf(objsList) { const s = new Set(); for (const o of objsList) o.traverse(m => m.isMesh && s.add(m)); return s; }
+
+// While dragging: attachments keep their place relative to the item, and items that stood on something keep
+// standing on whatever is under them (wall-mounted items, which stand on nothing, stay where they're put).
+let dragState = null;
+tc.addEventListener('dragging-changed', e => {
+  if (e.value) {
+    gizmoUsed = true;
+    const fam = family(sel), skip = meshesOf(fam);
+    sel.updateMatrix();
+    const inv = sel.matrix.clone().invert();
+    const box = new THREE.Box3().setFromObject(sel), c = box.getCenter(new THREE.Vector3());
+    dragState = {before: snapshot(sel), skip,
+      rel: fam.slice(1).map(x => { x.updateMatrix(); return [x, inv.clone().multiply(x.matrix)]; }),
+      resting: !!castFirst(new THREE.Vector3(c.x, box.min.y + 0.05, c.z), DOWN, 0.15, 0, skip)};
+  } else if (dragState) {
+    const after = snapshot(sel), before = dragState.before;
+    if (after.some(([x, p, q], i) => !p.equals(before[i][1]) || !q.equals(before[i][2]))) {
+      record({undo: () => restore(before), redo: () => restore(after)}, after.map(a => a[0]));
+      for (const [x] of after) refreshColliders(x);
+    }
+    dragState = null;
+  }
+});
+tc.addEventListener('objectChange', () => {
+  if (!dragState || !sel) return;
+  if (tc.mode === 'translate' && dragState.resting && tc.axis && !tc.axis.includes('Y')) {
+    const box = new THREE.Box3().setFromObject(sel), c = box.getCenter(new THREE.Vector3());
+    const hit = castFirst(new THREE.Vector3(c.x, box.min.y + 0.5, c.z), DOWN, 5, 0, dragState.skip);
+    if (hit) sel.position.y += hit.point.y - box.min.y;
+  }
+  sel.updateMatrix();
+  for (const [x, rel] of dragState.rel) {
+    x.matrix.multiplyMatrices(sel.matrix, rel); x.matrix.decompose(x.position, x.quaternion, x.scale);
+  }
+});
+
+/** Push an undoable action; `touched` are the items whose transforms changed. */
+function record(action, touched = []) {
+  undoStack.push(action); redoStack.length = 0;
+  for (const x of touched) dirty.add(x);
+  markEdited();
+}
+function undo() { const a = undoStack.pop(); if (!a) return; a.undo(); redoStack.push(a); afterHistory(); }
+function redo() { const a = redoStack.pop(); if (!a) return; a.redo(); undoStack.push(a); afterHistory(); }
+function afterHistory() { markEdited(); if (sel && !sel.parent) select(null); else if (sel) select(sel); }
+let edited = false;
+function markEdited() { edited = true; updateTitle(); }
+function updateTitle() { $('title').textContent = (edited ? '• ' : '') + (cur.name || 'HousingEditor'); }
+addEventListener('beforeunload', e => { if (edited) e.preventDefault(); });
+
+// Removing / re-adding an item with everything on it, in the scene and in the save JSON.
+function detach(o) {
+  const m = meta.get(o), fam = family(o), gone = new Set(fam);
+  const index = m.list.indexOf(m.entry); m.list.splice(index, 1);
+  if (m.parent) meta.get(m.parent).attached.splice(meta.get(m.parent).attached.indexOf(o), 1);
+  for (const x of fam) { root.remove(x); removeColliders(x); }
+  objs = objs.filter(x => !gone.has(x));
+  const lights = []; for (const x of fam) x.traverse(l => l.isLight && lights.push(l));
+  for (const l of lights) gameLights.splice(gameLights.indexOf(l), 1);
+  return index;
+}
+function attach(o, index) {
+  const m = meta.get(o), fam = family(o);
+  m.list.splice(index, 0, m.entry);
+  if (m.parent) meta.get(m.parent).attached.push(o);
+  for (const x of fam) { root.add(x); objs.push(x); addColliders(x); x.traverse(l => l.isLight && gameLights.push(l)); }
+  applyLighting();
+}
+function deleteSelected() {
+  if (!sel) return;
+  const o = sel; select(null);
+  let index = detach(o);
+  record({undo: () => attach(o, index), redo: () => { index = detach(o); }});
+}
+/** Copy of an item (and what stands on it) for a copied save entry. */
+function cloneItem(o, entry, list, parent) {
+  const c = o.clone(true);
+  c.traverse(l => { if (l.isLight) setupGameLight(l, false); });
+  const m = meta.get(o);
+  meta.set(c, {entry, list, parent, attached: []});
+  m.attached.forEach(a => {
+    const ae = entry.attachments[m.entry.attachments.indexOf(meta.get(a).entry)];
+    meta.get(c).attached.push(cloneItem(a, ae, entry.attachments, c));
+  });
+  return c;
+}
+function duplicateSelected() {
+  if (!sel) return;
+  const m = meta.get(sel), entry = structuredClone(m.entry);
+  const c = cloneItem(sel, entry, m.list, m.parent);
+  // Offset sideways from the camera's point of view, so the copy is visible next to the original.
+  const side = new THREE.Vector3().crossVectors(cam.getWorldDirection(new THREE.Vector3()), UP).setY(0).normalize().multiplyScalar(0.5);
+  for (const x of family(c)) x.position.add(side);
+  const index = m.list.indexOf(m.entry) + 1;
+  for (const x of family(c)) x.traverse(l => { if (l.isLight) gameLights.splice(gameLights.indexOf(l), 1); });  // attach() registers them
+  attach(c, index);
+  record({undo: () => detach(c), redo: () => attach(c, index)}, family(c));
+  select(c);
+}
+
+// ---------- Saving: MakePlace's own JSON, with only the edited items' transforms rewritten ----------
+const round = (v, d) => { const r = Math.round(v * d) / d; return Object.is(r, -0) ? 0 : r; };
+function writeTransform(o) {
+  const t = meta.get(o).entry.transform, p = o.position, q = o.quaternion, u = cur.unit;
+  t.location = [p.x / u, p.z / u, p.y / u].map(v => round(v, 1e6));          // inverse of toThreePos
+  t.rotation = [-q.x, -q.z, -q.y, q.w].map(v => round(v, 1e8));               // inverse of toThreeQuat
+}
+/** Same layout as MakePlace writes: two-space indent, CRLF, number arrays on one line. */
+function formatSave(v, ind = '') {
+  if (Array.isArray(v)) {
+    if (!v.length) return '[]';
+    if (v.every(x => x === null || typeof x !== 'object')) return '[ ' + v.map(x => JSON.stringify(x)).join(', ') + ' ]';
+    const i2 = ind + '  ';
+    return '[\r\n' + v.map(x => i2 + formatSave(x, i2)).join(',\r\n') + '\r\n' + ind + ']';
+  }
+  if (v && typeof v === 'object') {
+    const ks = Object.keys(v); if (!ks.length) return '{}';
+    const i2 = ind + '  ';
+    return '{\r\n' + ks.map(k => i2 + JSON.stringify(k) + ': ' + formatSave(v[k], i2)).join(',\r\n') + '\r\n' + ind + '}';
+  }
+  return JSON.stringify(v);
+}
+async function saveEdits() {
+  if (!cur.save) return;
+  for (const o of dirty) if (meta.has(o)) writeTransform(o);
+  dirty.clear();
+  const text = formatSave(cur.save);
+  // The original is never replaced: the first save writes "<name> (edited).json" (the server picks a free name),
+  // later saves in this session update that copy.
+  const name = cur.own ? cur.name : cur.name.replace(/\.json$/i, '') + (/\(edited\)$/.test(cur.name.replace(/\.json$/i, '')) ? '' : ' (edited)') + '.json';
+  if (cur.server) {
+    const r = await fetch('/api/saves/' + encodeURIComponent(name) + (cur.own ? '?overwrite=1' : ''), {method: 'POST', body: text});
+    if (r.ok) {
+      const {name: written} = await r.json();
+      if (!cur.own) {
+        cur.own = true; cur.name = written;
+        if (![...$('saves').options].some(o => o.value === written)) $('saves').add(new Option(written, written), 1);
+        $('saves').value = written; params.set('save', written); history.replaceState(null, '', '?' + params);
+      }
+      edited = false; updateTitle(); $('stat').textContent = `Saved ${written}`;
+      return;
+    }
+    $('stat').textContent = `Save failed: ${(await r.json().catch(() => ({}))).error || r.status}`;
+    if (r.status !== 400) return;
+  }
+  // No saves folder on the server (or a file opened from disk): download the edited copy instead.
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], {type: 'application/json'})); a.download = name; a.click();
+  URL.revokeObjectURL(a.href);
+  edited = false; updateTitle(); $('stat').textContent = `Downloaded ${name}`;
+}
+
 window.__v = {cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
-  toggleLit, gameLights, glowMats, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
+  toggleLit, gameLights, glowMats, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();
 (function loop() {
   requestAnimationFrame(loop);
   const dt = Math.min(clock.getDelta(), 0.05);
   if (walking) walkStep(dt); else flyStep(dt);
+  if (sel) selBox.box.setFromObject(sel);
   if (lit && useAO) composer.render(); else renderer.render(scene, cam);
 })();
 

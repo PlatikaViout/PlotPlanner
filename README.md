@@ -8,6 +8,11 @@ directly from your own game install.
   - **Fly** (default): WASD, E/Q up/down, drag to look.
   - **Walk** (F): first person with collision.
   - **Lit** (L): the game's own lamps and windows light the house. Two sliders, as in game: **Room** (house fixtures and ambient light, like the in-game lighting level) and **Furniture** (placed lamps and glowing parts). Flat is even lighting for editing.
+- Editing (fly mode): click an item to select it, then drag the gizmo arrows to move it.
+  - **G** move, **R** rotate (about the vertical axis, as in game), **X** snap to a 10 cm grid and 15° steps.
+  - Items standing on something keep standing on whatever is under them while you move them sideways; wall-mounted items stay where you put them. Items placed on a table (MakePlace "attachments") move with it.
+  - **Del** deletes, **Ctrl+D** duplicates, **Ctrl+Z / Ctrl+Y** undo/redo, **Esc** deselects.
+  - **Ctrl+S** / Save writes `<name> (edited).json` next to the original (never over it; a taken name gets " 2", " 3", …). Later saves in the same session update that copy. Only edited items' transforms are rewritten; everything else in the save is kept. Without a saves folder the copy is downloaded instead.
 - `importer/`: Python 3 + Pillow, reads the game's SqPack archives.
   - `library.py`: on-demand builds and cache. `python library.py warm <save.json>` pre-builds a save.
   - `house.py`: the glTF builder.

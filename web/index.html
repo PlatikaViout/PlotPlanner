@@ -49,6 +49,41 @@ composer.addPass(new RenderPass(scene, cam));
 const gtao = new GTAOPass(scene, cam, innerWidth, innerHeight);
 gtao.updateGtaoMaterial({radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.2, samples: 12});
 gtao.blendIntensity = 0.9;
+// GTAOPass draws its normal/depth buffer with one MeshNormalMaterial for everything, which ignores alpha cutout:
+// leaf cards and lace would occlude as solid squares. Draw that buffer with per-mesh materials that discard
+// the cut-out texels like the main render does.
+const aoNormalMats = new Map();
+const AO_CUTOUT_VS = `varying vec3 vN; varying vec2 vUv;
+void main() { vUv = uv; vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const AO_CUTOUT_FS = `uniform sampler2D map; uniform float alphaTest; varying vec3 vN; varying vec2 vUv;
+void main() {
+  if (texture2D(map, vUv).a < alphaTest) discard;
+  gl_FragColor = vec4(normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0) * 0.5 + 0.5, 1.0);  // same packing as MeshNormalMaterial
+}`;
+function aoNormalFor(m) {
+  const cut = m.alphaTest > 0 && m.map;
+  const key = cut ? `${m.map.uuid}|${m.alphaTest}|${m.side}` : `${m.side}`;
+  let n = aoNormalMats.get(key);
+  if (!n) {
+    n = cut ? new THREE.ShaderMaterial({uniforms: {map: {value: m.map}, alphaTest: {value: m.alphaTest}},
+                                         vertexShader: AO_CUTOUT_VS, fragmentShader: AO_CUTOUT_FS, side: m.side})
+            : new THREE.MeshNormalMaterial({side: m.side});
+    aoNormalMats.set(key, n);
+  }
+  return n;
+}
+const gtaoRenderOverride = gtao.renderOverride.bind(gtao);
+gtao.renderOverride = (r, override, target, clearColor, clearAlpha) => {
+  if (override !== gtao.normalMaterial) return gtaoRenderOverride(r, override, target, clearColor, clearAlpha);
+  const swapped = [];
+  scene.traverse(o => { if (o.isMesh && !Array.isArray(o.material)) { swapped.push([o, o.material]); o.material = aoNormalFor(o.material); } });
+  const autoClear = r.autoClear, cc = r.getClearColor(new THREE.Color()), ca = r.getClearAlpha();
+  r.setRenderTarget(target); r.autoClear = false;
+  r.setClearColor(clearColor); r.setClearAlpha(clearAlpha); r.clear();
+  r.render(scene, cam);
+  r.autoClear = autoClear; r.setClearColor(cc); r.setClearAlpha(ca);
+  for (const [o, m] of swapped) o.material = m;
+};
 composer.addPass(gtao);
 composer.addPass(new OutputPass());
 addEventListener('resize', () => { cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });

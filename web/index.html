@@ -14,6 +14,10 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 #cats{padding:0 10px 2px} #cats[hidden]{display:none} #cats button{padding:1px 6px;font-size:12px}
 #items img{width:32px;height:32px;vertical-align:middle;margin-right:6px}
 #items div.cat{padding:2px 10px}
+#items img.ic{width:20px;height:20px;margin-right:5px;vertical-align:-5px}
+#dyeRow{margin-top:4px} #dyeRow[hidden]{display:none} #dyeNow{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-3px;margin-right:4px;box-shadow:0 0 0 1px #0008}
+#dyes{display:grid;grid-template-columns:repeat(16,18px);gap:2px;margin-top:4px} #dyes[hidden]{display:none}
+#dyes span{width:18px;height:18px;border-radius:3px;cursor:pointer;box-shadow:0 0 0 1px #0008} #dyes span:hover,#dyes span.on{box-shadow:0 0 0 2px #fff}
 #filter{margin:6px 10px 4px;background:#222;color:#ddd;border:1px solid #555;border-radius:4px;padding:3px 6px;font:inherit}
 #items{overflow-y:auto;flex:1;min-height:0}
 #items div{padding:2px 10px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -34,6 +38,8 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 <span id="expoRow" class="row"><label title="House lights (ceiling lamps, windows) and ambient light, like the in-game lighting level">Room <input id="roomLvl" type="range" min="0" max="2" step="0.05" value="1"></label>
 <label title="Lights and glow of placed furniture">Furniture <input id="furnLvl" type="range" min="0" max="2" step="0.05" value="1"></label></span></div>
 <div class="row" id="editRow"><button id="tMove" class="on" title="Move the selected item (G)">Move (G)</button><button id="tRot" title="Turn the selected item (R)">Rotate (R)</button><button id="snap" title="Snap to a 10 cm grid and 15° steps (X)">Snap (X)</button><button id="float" title="Floor items settle onto a surface near their base, as in MakePlace's minimum float height (H)">Settle (H)</button><button id="saveBtn" title="Save a copy next to the original (Ctrl+S)">Save</button></div>
+<div id="dyeRow" hidden><button id="dyeBtn" title="Dye the selected item"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" title="Back to the item's own colour">Undye</button>
+<div id="dyes" hidden></div></div>
 <div class="keys" id="keys"></div></div>
 <div id="list"><div id="listHead"><button id="tabPlaced" class="on" title="Furniture in this house">Placed <span id="count"></span></button><button id="tabCat" title="Every housing item in the game: click one to place it">Catalog</button><span id="listHide" title="Hide or show the list">–</span></div>
 <input id="filter" placeholder="Filter by name" spellcheck="false"><div id="cats" class="row" hidden></div><div id="items"></div></div>
@@ -253,12 +259,14 @@ function proto(url) {
 }
 let catalog = null;  // itemId -> {name, category, defaultColor}
 let catalogList = [];  // indoor housing items, by name: the Catalog tab
+let stainList = [];    // the game's dyes (Stain sheet): {id, name, color}
 let minFloatOverride = new Map();  // itemId -> metres, MakePlace's exceptions to the default (minfloat.json)
 async function loadCatalog() {
   const [c, mf] = await Promise.all([fetch('/api/catalog').then(r => r.json()), fetch('minfloat.json').then(r => r.json())]);
   minFloatOverride = new Map(Object.entries(mf.items).map(([k, v]) => [+k, v]));
   const stains = new Map(c.stains.map(s => [s.id, s.color]));
-  catalog = new Map(c.furniture.map(f => [f.item, {name: f.name, category: f.category, defaultColor: f.defaultStain ? stains.get(f.defaultStain) : null}]));
+  catalog = new Map(c.furniture.map(f => [f.item, {name: f.name, category: f.category, icon: f.icon, defaultColor: f.defaultStain ? stains.get(f.defaultStain) : null}]));
+  stainList = c.stains.filter(s => s.id); buildDyePalette();
   catalogList = c.furniture.filter(f => !f.outdoor && f.name).sort((a, b) => a.name.localeCompare(b.name));
 }
 /** Every furniture entry of a MakePlace save, attachments (items on tables etc.) included. */
@@ -602,13 +610,20 @@ function tint(o, color) {
     o.traverse(m => {
       if (!m.isMesh) return;
       tinted.push([m, m.material]);
-      m.material = Array.isArray(m.material) ? m.material.map(x => x.clone()) : m.material.clone();
+      m.material = Array.isArray(m.material) ? m.material.map(tintCopy) : tintCopy(m.material);
     });
   }
   for (const [m] of tinted) for (const mat of [].concat(m.material)) {
     if (!mat.emissive) continue;
     mat.emissive.copy(color); mat.emissiveMap = null; mat.emissiveIntensity = 0.5; mat.needsUpdate = true;
   }
+}
+/** A copy of a material to tint. The dye shader comes along and keeps reading the original's dye colour. */
+function tintCopy(mat) {
+  const c = mat.clone();
+  if (mat.onBeforeCompile) { c.onBeforeCompile = mat.onBeforeCompile; c.customProgramCacheKey = mat.customProgramCacheKey; }
+  if (mat.userData.dyeColor) c.userData.dyeColor = mat.userData.dyeColor;  // the same colour object, so dyeing works mid-tint
+  return c;
 }
 function untint() {
   if (!tinted) return;
@@ -626,7 +641,7 @@ function select(o) {
   if (o) { tc.attach(o); $('pick').textContent = describe(o); }
   else { tc.detach(); $('pick').textContent = 'Click an item to select it.'; }
   tc.getHelper().visible = !!o && !walking;
-  showSettle(); markListSelection();
+  showSettle(); markListSelection(); showDye();
 }
 function describe(o) {
   const m = meta.get(o), n = m?.attached.length;
@@ -753,6 +768,8 @@ function cloneItem(o, entry, list, parent) {
   if (tintedObj === o) untint();  // copy the item's own materials, not the selection tint
   const c = o.clone(true);
   c.traverse(l => { if (l.isLight) setupGameLight(l, false); });
+  const hex = c.userData.color ? c.userData.color.slice(0, 6) : catalog.get(c.userData.id)?.defaultColor;
+  applyDye(c, hex ? new THREE.Color('#' + hex) : null);  // its own dye materials, so dyeing the copy leaves the original
   const m = meta.get(o);
   meta.set(c, {entry, list, parent, attached: []});
   m.attached.forEach(a => {
@@ -844,6 +861,8 @@ function renderList() {
         if (!q || o.userData.name?.toLowerCase().includes(q)) {
           const r = document.createElement('div');
           r.style.paddingLeft = 10 + 14 * depth + 'px';
+          const icon = catalog?.get(o.userData.id)?.icon;
+          if (icon) { const img = document.createElement('img'); img.className = 'ic'; img.loading = 'lazy'; img.src = `/api/icon/${icon}`; img.alt = ''; r.append(img); }
           if (o.userData.color) {
             const d = document.createElement('span'); d.className = 'dye'; d.style.background = '#' + o.userData.color.slice(0, 6); r.append(d);
           }
@@ -956,7 +975,60 @@ $('filter').onkeydown = e => { if (e.key === 'Escape') { e.target.value = ''; re
 $('listHide').onclick = () => { $('list').classList.toggle('closed'); localStorage.setItem('listClosed', $('list').classList.contains('closed') ? '1' : '0'); };
 if (localStorage.getItem('listClosed') === '1') $('list').classList.add('closed');
 
-window.__v = {placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
+// ---------- Dyes: the game's stains, stored in the save as properties.color = "RRGGBB" + alpha ----------
+const isDyeable = o => { let d = false; o.traverse(m => { if (m.isMesh) for (const x of [].concat(m.material)) if (x.userData.dyeColor) d = true; }); return d; };
+function buildDyePalette() {
+  $('dyes').textContent = '';
+  for (const st of stainList) {
+    const sw = document.createElement('span'); sw.style.background = '#' + st.color; sw.title = st.name; sw.dataset.color = st.color;
+    sw.onclick = () => { if (sel) dyeItem(sel, st.color); };
+    $('dyes').append(sw);
+  }
+}
+/** Show the item's dye (null = its own colour) on its meshes. Works while it's tinted: tint copies share the colour. */
+function showDyeOn(o, hex) {
+  const own = hex || catalog.get(o.userData.id)?.defaultColor;
+  o.traverse(m => {
+    if (m.isMesh) for (const mat of [].concat(m.material)) {
+      const u = mat.userData.dyeColor;
+      if (u) u.value = own ? new THREE.Color('#' + own) : new THREE.Color().setRGB(...mat.userData.defaultColor);
+    }
+  });
+}
+/** Dye an item (hex "rrggbb", or null to undye), in the scene and in its save entry. One undo step. */
+function dyeItem(o, hex) {
+  const entry = meta.get(o)?.entry; if (!entry) return;
+  const before = entry.properties?.color ?? null;
+  // Keep the alpha byte this save already uses for dyes ("00" in newer saves, "FF" in older ones).
+  const alpha = saveItems(cur.save?.interiorFurniture).map(x => x.properties?.color).find(Boolean)?.slice(6) || '00';
+  const after = hex ? hex.toUpperCase() + alpha : null;
+  if (after === before) return;
+  const apply = v => {
+    entry.properties ??= {};
+    if (v) entry.properties.color = v; else delete entry.properties.color;
+    o.userData.color = v || undefined;
+    showDyeOn(o, v ? v.slice(0, 6) : null);
+    if (sel === o) { showDye(); $('pick').textContent = describe(o); }
+    renderList(); markListSelection();
+  };
+  apply(after);
+  record({undo: () => apply(before), redo: () => apply(after)});
+}
+function showDye() {
+  const ok = sel && !walking && isDyeable(sel);
+  $('dyeRow').hidden = !ok;
+  if (!ok) return;
+  const c = sel.userData.color?.slice(0, 6).toLowerCase();
+  const st = c && stainList.find(x => x.color === c);
+  $('dyeNow').style.background = '#' + (c || catalog.get(sel.userData.id)?.defaultColor || '888');
+  $('dyeName').textContent = st ? st.name : c ? '#' + c : 'Undyed';
+  $('dyeReset').disabled = !c;
+  for (const sw of $('dyes').children) sw.classList.toggle('on', sw.dataset.color === c);
+}
+$('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
+$('dyeReset').onclick = e => { e.currentTarget.blur(); if (sel) dyeItem(sel, null); };
+
+window.__v = {dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
   toggleLit, gameLights, glowMats, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();

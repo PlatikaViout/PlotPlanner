@@ -1,0 +1,12 @@
+# Generated from the game install: rebuild with importer/ (see README)
+web/scenes/
+web/catalog.json
+
+# Python
+__pycache__/
+*.pyc
+
+# Local tooling
+.claude/
+.idea/
+.vscode/

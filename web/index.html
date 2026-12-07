@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>houseview</title>
+<style>
+body{margin:0;background:#1d1e21;color:#ddd;font:13px system-ui,sans-serif;overflow:hidden}
+#hud{position:absolute;top:8px;left:10px;background:#000a;padding:8px 10px;border-radius:6px;max-width:360px}
+#hud b{color:#fff} button{background:#333;color:#ddd;border:1px solid #555;border-radius:4px;padding:3px 8px;margin:4px 2px 0 0;cursor:pointer}
+button.on{background:#4a6;color:#fff} .keys{color:#999;font-size:12px;margin-top:4px}
+#cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fffc;box-shadow:0 0 2px #000;display:none}
+</style>
+<script type="importmap">{"imports":{
+  "three":"https://unpkg.com/three@0.170.0/build/three.module.js",
+  "three/addons/":"https://unpkg.com/three@0.170.0/examples/jsm/",
+  "three-mesh-bvh":"https://unpkg.com/three-mesh-bvh@0.8.3/build/index.module.js"}}</script>
+</head><body>
+<div id="hud"><b id="title">Loading…</b><div id="stat"></div>
+<div id="pick">Click an item to see its name.</div>
+<button id="walk">Walk (F)</button>
+<div class="keys" id="keys">Fly: WASD to move, E/Space up, Q/C down, Shift for speed, drag to look, wheel to push forward/back, click an item to name it. F walks from where you're looking.</div></div>
+<div id="cross"></div>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';
+import {computeBoundsTree} from 'three-mesh-bvh';
+THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
+
+const sceneName = new URLSearchParams(location.search).get('scene') || 'Cuties_0.7';
+const base = `scenes/${encodeURIComponent(sceneName)}/`;
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1d1e21);
+const cam = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.05, 500);
+cam.position.set(18, 22, 18);
+
+// ---------- Free-fly camera (default mode): WASD + drag to look, no collision ----------
+const fly = {
+  yaw: 0, pitch: 0, speed: 6,
+  /** Point the camera at `target` from where it is. */
+  lookAt(target) {
+    const d = target.clone().sub(cam.position).normalize();
+    this.yaw = Math.atan2(-d.x, -d.z); this.pitch = Math.asin(THREE.MathUtils.clamp(d.y, -1, 1)); this.apply();
+  },
+  /** Take over whatever orientation the camera has now (e.g. after walk mode). */
+  sync() { const e = new THREE.Euler().setFromQuaternion(cam.quaternion, 'YXZ'); this.yaw = e.y; this.pitch = e.x; },
+  apply() { cam.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ')); },
+};
+let drag = null;  // {x, y, moved} while a mouse button is held in fly mode
+renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+renderer.domElement.addEventListener('pointerdown', e => { if (!walking) { drag = {x: e.clientX, y: e.clientY, moved: 0}; renderer.domElement.setPointerCapture(e.pointerId); } });
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  drag.moved += Math.abs(dx) + Math.abs(dy);
+  fly.yaw -= dx * 0.004; fly.pitch = THREE.MathUtils.clamp(fly.pitch - dy * 0.004, -1.55, 1.55); fly.apply();
+});
+renderer.domElement.addEventListener('pointerup', () => { setTimeout(() => drag = null); });
+renderer.domElement.addEventListener('wheel', e => {
+  if (walking) return; e.preventDefault();
+  cam.position.addScaledVector(cam.getWorldDirection(new THREE.Vector3()), -Math.sign(e.deltaY) * 0.8);
+}, {passive: false});
+function flyStep(dt) {
+  const fwd = cam.getWorldDirection(new THREE.Vector3());
+  const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+  const v = new THREE.Vector3();
+  if (keys.KeyW) v.add(fwd); if (keys.KeyS) v.sub(fwd);
+  if (keys.KeyD) v.add(right); if (keys.KeyA) v.sub(right);
+  if (keys.KeyE || keys.Space) v.y += 1; if (keys.KeyQ || keys.KeyC) v.y -= 1;
+  if (v.lengthSq()) cam.position.addScaledVector(v.normalize(), fly.speed * (keys.ShiftLeft || keys.ShiftRight ? 3 : 1) * dt);
+}
+scene.add(new THREE.HemisphereLight(0xffffff, 0x555560, 1.8));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(10, 20, 6); scene.add(sun);
+addEventListener('resize', () => { cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+// MakePlace saves use Unreal axes (Z up, left-handed). three.js is Y up, right-handed.
+const toThreePos = l => new THREE.Vector3(l[0], l[2], l[1]);
+const toThreeQuat = q => new THREE.Quaternion(-q[0], -q[2], -q[1], q[3]);
+
+const data = await (await fetch(base + 'scene.json')).json();
+document.getElementById('title').textContent = data.name;
+const loader = new GLTFLoader();
+const ids = [...new Set(data.items.map(i => i.model || String(i.id)))];  // model = item id + wallpaper/flooring variant
+const protos = {};
+await Promise.all(ids.map(id => loader.loadAsync(`${base}models/${id}.glb`).then(g => protos[id] = g.scene).catch(() => {})));
+
+const root = new THREE.Group(); scene.add(root);
+const objs = [];
+for (const it of data.items) {
+  const p = protos[it.model || String(it.id)]; if (!p) continue;
+  const o = p.clone(true);
+  o.position.copy(toThreePos(it.loc)); o.quaternion.copy(toThreeQuat(it.rot));
+  o.scale.set(it.scale[0], it.scale[2], it.scale[1]);
+  o.userData = {...it, isItem: true}; root.add(o); objs.push(o);
+  const hex = it.color ? it.color.slice(0, 6) : it.defaultColor;  // dye, else the item's default stain
+  applyDye(o, hex ? new THREE.Color('#' + hex) : null);
+}
+
+// Dyeable (bgcolorchange) materials: the texture alpha is a dye mask.
+// colour = texture.rgb * mix(1, dye, alpha); undyed items use the material's default colour.
+function applyDye(obj, dye) {
+  obj.traverse(m => {
+    if (!m.isMesh || !m.material.userData.dyeable || !m.material.userData.defaultColor) return;
+    const mat = m.material.clone();
+    const c = dye ? dye.clone() : new THREE.Color().setRGB(...m.material.userData.defaultColor);
+    mat.userData.dyeColor = { value: c };
+    mat.onBeforeCompile = sh => {
+      sh.uniforms.dyeColor = mat.userData.dyeColor;
+      sh.fragmentShader = 'uniform vec3 dyeColor;\n' + sh.fragmentShader.replace('#include <map_fragment>',
+        `#ifdef USE_MAP
+           vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+           diffuseColor.rgb *= sampledDiffuseColor.rgb * mix( vec3( 1.0 ), dyeColor, sampledDiffuseColor.a );
+         #endif`);
+    };
+    mat.customProgramCacheKey = () => 'dyemask';
+    m.material = mat;
+  });
+}
+document.getElementById('stat').textContent = `${objs.length} items, ${ids.length} unique models`;
+
+// House shell (walls, floors, stairs, lamps) is already in game coordinates.
+// Front-face-only rendering hides walls/ceilings facing the camera: a "dollhouse" cutaway.
+let shell = null;
+try {
+  shell = (await loader.loadAsync(base + 'shell.glb')).scene;
+  shell.traverse(m => { if (m.isMesh) m.material.side = THREE.FrontSide; });
+  applyDye(shell, null);
+  scene.add(shell);
+} catch (e) { console.warn('no shell', e); }
+
+const box = new THREE.Box3().setFromObject(root); const ctr = box.getCenter(new THREE.Vector3());
+cam.position.copy(ctr).add(new THREE.Vector3(14, 16, 14)); fly.lookAt(ctr);
+
+// ---------- Collision world: every shell + furniture mesh, BVH-accelerated, double-sided ----------
+scene.updateMatrixWorld(true);
+const colliders = [];
+for (const g of [shell, root]) g?.traverse(m => {
+  if (!m.isMesh) return;
+  if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();  // geometry is shared between clones
+  const wb = new THREE.Box3().setFromObject(m);
+  colliders.push({m, wb, inv: m.matrixWorld.clone().invert(), nm: new THREE.Matrix3().getNormalMatrix(m.matrixWorld)});
+});
+const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
+const _ray = new THREE.Ray(), _lr = new THREE.Ray(), _p = new THREE.Vector3();
+/** Nearest hit along a world ray between `near` and `far` metres: {dist, point, normal, obj} or null.
+ *  `near` skips surfaces we are already touching, so the player can never get stuck inside geometry. */
+function castFirst(origin, dir, far, near = 0) {
+  _ray.set(origin, dir);
+  let best = null;
+  for (const c of colliders) {
+    const inside = c.wb.containsPoint(origin);
+    if (!inside && (!_ray.intersectBox(c.wb, _p) || _p.distanceTo(origin) > far)) continue;
+    _lr.copy(_ray).applyMatrix4(c.inv);
+    for (const h of c.m.geometry.boundsTree.raycast(_lr, THREE.DoubleSide)) {
+      const pt = h.point.applyMatrix4(c.m.matrixWorld), d = pt.distanceTo(origin);
+      if (d >= near && d <= far && (!best || d < best.dist))
+        best = {dist: d, point: pt, normal: h.face.normal.clone().applyMatrix3(c.nm).normalize(), obj: c.m};
+    }
+  }
+  return best;
+}
+
+/** Highest floor at or below `from` with room to stand (skips lamps, shelves, tables under a ceiling). */
+function findFloor(from) {
+  const p = from.clone();
+  for (let i = 0; i < 20; i++) {
+    const g = castFirst(p, DOWN, 60);
+    if (!g) return null;
+    if (!castFirst(g.point.clone().setY(g.point.y + 0.05), UP, EYE + 0.15)) return g.point;
+    p.y = g.point.y - 0.02;
+  }
+  return null;
+}
+
+// ---------- First-person walk mode ----------
+const EYE = 1.55, RADIUS = 0.3, STEP = 0.45, GRAVITY = 20, JUMP = 5.5;
+const plc = new PointerLockControls(cam, renderer.domElement);
+const player = {feet: new THREE.Vector3(), vy: 0, grounded: false};
+const keys = {};
+let walking = false;
+addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyF' && !e.repeat) toggleWalk(); });
+addEventListener('keyup', e => { keys[e.code] = false; });
+document.getElementById('walk').onclick = e => { e.currentTarget.blur(); toggleWalk(); };
+plc.addEventListener('unlock', () => { document.getElementById('keys').textContent = walkHelp('Click the view to look around again.'); });
+plc.addEventListener('lock', () => { document.getElementById('keys').textContent = walkHelp('Esc releases the mouse.'); });
+const walkHelp = s => `Walk: WASD to move, Shift to run, Space to jump, mouse to look, click to name an item. ${s} F returns to fly mode.`;
+
+function toggleWalk() {
+  walking = !walking;
+  document.getElementById('walk').classList.toggle('on', walking);
+  document.getElementById('cross').style.display = walking ? 'block' : 'none';
+  if (walking) {
+    // Start where the camera is looking: the first surface hit, then drop to the floor beneath it.
+    const dir = cam.getWorldDirection(new THREE.Vector3());
+    const hit = castFirst(cam.position, dir, 500);
+    const at = hit ? hit.point.clone().addScaledVector(dir, -RADIUS * 2) : cam.position.clone().addScaledVector(dir, 5);
+    player.feet.copy(findFloor(at.clone().setY(at.y + 0.2)) || at); player.vy = 0;
+    const look = new THREE.Vector3(dir.x, 0, dir.z).normalize();
+    cam.position.copy(player.feet).setY(player.feet.y + EYE);
+    cam.lookAt(cam.position.clone().add(look));
+    cam.fov = 70; cam.updateProjectionMatrix();
+    document.getElementById('keys').textContent = walkHelp('Click the view to capture the mouse.');
+  } else {
+    plc.unlock();
+    cam.fov = 50; cam.updateProjectionMatrix();
+    fly.sync();  // keep the view: fly on from exactly where you were standing
+    document.getElementById('keys').textContent = "Fly: WASD to move, E/Space up, Q/C down, Shift for speed, drag to look, wheel to push forward/back, click an item to name it. F walks from where you're looking.";
+  }
+}
+
+/** Slide a horizontal move vector `d` along walls hit at knee/waist/head height. */
+function collideHorizontal(d) {
+  for (let iter = 0; iter < 3; iter++) {
+    const len = d.length(); if (len < 1e-6) return d;
+    const dir = d.clone().divideScalar(len);
+    let hit = null;
+    for (const h of [STEP + 0.05, 1.0, EYE]) {
+      const r = castFirst(player.feet.clone().setY(player.feet.y + h), dir, len + RADIUS, 0.05);
+      if (r && (!hit || r.dist < hit.dist)) hit = r;
+    }
+    if (!hit) return d;
+    const n = hit.normal.setY(0); if (n.lengthSq() < 1e-6) return d.set(0, 0, 0);
+    n.normalize(); if (n.dot(dir) > 0) n.negate();       // geometry may be double-sided: face the mover
+    const allowed = Math.max(0, hit.dist - RADIUS);       // move up to the wall…
+    const rest = d.clone().multiplyScalar(1 - allowed / len);
+    player.feet.addScaledVector(dir, allowed);
+    d = rest.addScaledVector(n, -rest.dot(n));            // …then slide along it
+  }
+  return d.set(0, 0, 0);
+}
+
+function walkStep(dt) {
+  const fwd = cam.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
+  const right = new THREE.Vector3().crossVectors(fwd, UP);
+  const wish = new THREE.Vector3();
+  if (keys.KeyW) wish.add(fwd); if (keys.KeyS) wish.sub(fwd);
+  if (keys.KeyD) wish.add(right); if (keys.KeyA) wish.sub(right);
+  if (wish.lengthSq()) wish.normalize().multiplyScalar((keys.ShiftLeft || keys.ShiftRight ? 6 : 3) * dt);
+  player.feet.add(collideHorizontal(wish));
+
+  // Gravity, step-up and floors (stairs are just many small steps).
+  if (player.grounded && keys.Space) { player.vy = JUMP; player.grounded = false; }
+  player.vy -= GRAVITY * dt;
+  let dy = player.vy * dt;
+  if (dy > 0) {  // head bump
+    const ceil = castFirst(player.feet.clone().setY(player.feet.y + EYE), UP, dy + 0.15);
+    if (ceil) { dy = Math.max(0, ceil.dist - 0.15); player.vy = 0; }
+  }
+  const ground = castFirst(player.feet.clone().setY(player.feet.y + STEP), DOWN, STEP + Math.max(0, -dy) + 0.02);
+  if (ground && player.vy <= 0) {
+    player.feet.y = ground.point.y; player.vy = 0; player.grounded = true;
+  } else {
+    player.feet.y += dy; player.grounded = false;
+    if (player.feet.y < -50) toggleWalk();  // fell out of the house
+  }
+  cam.position.set(player.feet.x, player.feet.y + EYE, player.feet.z);
+}
+
+// ---------- Picking ----------
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+function showPick(o) {
+  while (o && !o.userData.isItem) o = o.parent;
+  document.getElementById('pick').textContent = o
+    ? `${o.userData.name} (item ${o.userData.id})` + (o.userData.color ? ` dye #${o.userData.color.slice(0,6)}` : '')
+    : 'Nothing there.';
+}
+renderer.domElement.addEventListener('click', e => {
+  if (walking) {
+    if (!plc.isLocked) { plc.lock(); return; }
+    const hit = castFirst(cam.position, cam.getWorldDirection(new THREE.Vector3()), 30);
+    showPick(hit?.obj); return;
+  }
+  if (drag && drag.moved > 4) return;  // that was a look-drag, not a click
+  mouse.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); ray.setFromCamera(mouse, cam);
+  const hit = ray.intersectObjects(objs.filter(o => o.visible), true)[0]; if (hit) showPick(hit.object);
+});
+
+window.__ready = true; window.__v = {cam, fly, flyStep, THREE, root, objs, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys};
+const clock = new THREE.Clock();
+(function loop() {
+  requestAnimationFrame(loop);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (walking) walkStep(dt); else flyStep(dt);
+  renderer.render(scene, cam);
+})();
+</script></body></html>

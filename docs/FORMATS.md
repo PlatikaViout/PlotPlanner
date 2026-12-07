@@ -1,0 +1,266 @@
+# FFXIV housing data: where everything lives
+
+Everything the viewer shows comes straight from the game install, so after a patch you only need to
+re-run the importer. This file records what we read, from where, and how to decode it, so the
+Python proof (`importer/`) can be ported (Go, JS, …) and fixed when a patch moves something.
+
+Verified against game version **2026.11.25.0000.0000**.
+
+> **Fragile after patches:** Excel column indices (section 3) and the heuristic SGB parsing (section 5).
+> Everything else is file-format level and has been stable for years. Cross-check column meanings
+> with the community schema (xivdev/EXDSchema) when a sheet's column count changes.
+
+---
+
+## 1. SqPack archives (`game/sqpack/<ex>/*.index`, `*.dat0..n`)
+
+- **Game version** is in `game/ffxivgame.ver`. Stamp every export with it.
+- **File naming:** `{category:02x}{expansion:02x}{chunk:02x}.win32.index` and `.dat{N}`.
+  - Expansion is `ffxiv` = 00, or `ex1..ex5` when the path's second component is `exN`. This applies to `bg`, `bgcommon`, `music` and `cut`.
+- **Categories:**
+
+  | Category | Id |
+  |---|---|
+  | common | 00 |
+  | bgcommon | 01 |
+  | bg | 02 |
+  | cut | 03 |
+  | chara | 04 |
+  | shader | 05 |
+  | ui | 06 |
+  | sound | 07 |
+  | vfx | 08 |
+  | exd | 0A |
+  | game_script | 0B |
+  | music | 0C |
+
+- **Path hash:** JAMCRC, i.e. `~crc32(lowercase) & 0xFFFFFFFF`. It is computed separately for the folder and for the file name.
+- **index1:**
+  - The u32 at 0x0C is the header size.
+  - At header+0x08 is the (offset, size) of the file table.
+  - Each entry is 16 bytes: `fileHash u32, folderHash u32, data u32`.
+  - From `data`: dat file id = `(data >> 1) & 7`, byte offset = `(data & ~0xF) * 8`.
+- **Dat entry header:** `headerSize u32, type u32, uncompressedSize u32`.
+- **Blocks:**
+  - Each block has a 16-byte header: `hdr, 0, compressedSize, uncompressedSize`.
+  - The payload is raw deflate (`zlib.decompress(b, -15)`).
+  - A `compressedSize` of 32000 means the block is stored uncompressed.
+- **Type 2 (standard):**
+  - The block count is at 0x14.
+  - Then come per-block `(offset u32, size u16, usize u16)` entries starting at 0x18, each offset relative to headerSize.
+- **Type 3 (model):** the sections are stack, runtime, vertex buffer ×3 LOD, edge ×3 and index ×3.
+  - Header layout from 0x18: `u32 usize[11], csize[11], offset[11]; u16 blockIndex[11], blockCount[11]; u16 vertexDeclCount, materialCount; u8 lodCount, indexStreaming, edgeGeometry, pad; u16 blockSizes[…]`.
+  - Version is at 0x0C.
+  - Rebuild the `.mdl` file by writing a 0x44 header and then the sections:
+    - The header is `version, stackSize, runtimeSize, u16 declCount, u16 matCount`, then `vertexOffset[3], indexOffset[3], vertexSize[3], indexSize[3]` (relative to the file start), then `lodCount, indexStreaming, edge, pad`.
+    - After the header come stack, runtime, and then `vb, ib` for each LOD.
+- **Type 4 (texture):**
+  - The lod count is at 0x14.
+  - Then `(compOffset, compSize, decompSize, blockOffset, blockCount)` ×lods, each 5×u32.
+  - Then u16 block sizes.
+  - The raw `.tex` header (0x50 bytes) precedes the blocks. LOD 0 is the full mip chain start, which is all we need.
+
+## 2. Excel sheets (`exd/<sheet>.exh` + `exd/<sheet>_<page>[_en].exd`, big-endian)
+
+- **EXH layout:**
+  - Magic `EXHF`.
+  - At 0x06: `rowSize u16, columnCount u16, pageCount u16, languageCount u16`. Variant is at 0x11.
+  - Columns start at 0x20 as `(type u16, offset u16)`.
+  - Then pages as `(startRow u32, rowCount u32)`.
+  - Then languages as u16, little-endian. A list of `[0]` means the sheet has no language suffix.
+- **EXD layout:**
+  - The index size is at 0x08.
+  - Index entries start at 0x20: `(rowId u32, offset u32)`.
+  - At each row: `size u32, subrowCount u16`, then the data.
+- **Column types:**
+
+  | Type | Meaning |
+  |---|---|
+  | 0 | string: u32 offset, relative to the end of the fixed row (`rowSize`), null-terminated |
+  | 1 | bool |
+  | 2 / 3 | i8 / u8 |
+  | 4 / 5 | i16 / u16 |
+  | 6 / 7 | i32 / u32 |
+  | 9 | f32 |
+  | 0xA / 0xB | i64 / u64 |
+  | 0x19–0x20 | packed bool, bit = type − 0x19 |
+
+## 3. Sheets and columns we use (indices = position in the EXH column list)
+
+| Sheet | Column | Meaning |
+|---|---|---|
+| `HousingFurniture` (indoor) | 0 | model key → `bgcommon/hou/indoor/general/{key:04}/…` |
+| | 1 | housing category (12 = shelves/tables etc.; meaning unverified) |
+| | 7 | Item row id |
+| `HousingYardObject` (outdoor) | 0 | model key → `bgcommon/hou/outdoor/general/{key:04}/…` |
+| | 1 | category (unverified) |
+| | 6 | Item row id |
+| `Item` | 9 | Name (singular, capitalised) |
+| | 10 | Icon id (icon tex: `ui/icon/{id/1000*1000:06}/{id:06}.tex`) |
+| | 14 | AdditionalData: furniture → HousingFurniture/Yard row id; fixtures → HousingInterior row |
+| `HousingInterior` (wall/floor/light fixtures) | 0 | model key |
+| | 1 | slot type (9 = wall, 10 = floor, 11 = light) |
+| `Stain` (dyes) | 0 | RGB u32 (`0xRRGGBB`, sRGB) |
+| | 5 | name |
+| `HousingExterior` | 0 | key (folder number) |
+| | 1 | part type (1 roof, 2 walls, 3 window, 4 door, 5–8 other) |
+| | 4 | sgb path (exterior side), empty for united-exterior parts |
+| `HousingUnitedExterior` | 0 | size (0 small, 1 medium, 2 large) |
+| | 1–8 | `HousingExterior` row ids of its parts |
+| `TerritoryType` | string cols 0, 1 | bg path (used to find house interior levels) |
+
+## 4. Asset paths
+
+| What | Path |
+|---|---|
+| Indoor furniture scene | `bgcommon/hou/indoor/general/{k:04}/asset/fun_b0_m{k:04}.sgb` |
+| Outdoor furniture scene | `bgcommon/hou/outdoor/general/{k:04}/asset/gar_b0_m{k:04}.sgb` |
+| Furniture meshes | listed inside the sgb, typically `…/bgparts/fun_b0_m{k:04}[a-z].mdl` |
+| Interior wall material | `bgcommon/hou/dyna/mat/wl/{k:04}/material/rom_wl_2{k:04}a.mtrl` |
+| Interior floor material | `bgcommon/hou/dyna/mat/fl/{k:04}/material/rom_fl_2{k:04}a.mtrl` |
+| Ceiling lamp | `bgcommon/hou/dyna/lmp/lp/{k:04}/asset/lmp_s0_m{k:04}.sgb` |
+| Interior door/window (district exterior) | `bgcommon/hou/dyna/<s1h0\|f1h0\|w1h0\|e1h0\|r1h0>/<dor\|wid>/{k:04}/asset/<prefix>_ci_<part>{k:04}.sgb` (`_co_` = outside, `_cb_` = basement door) |
+| Interior door/window (united exterior) | `bgcommon/hou/dyna/com/<dor\|wid>/{k:04}/asset/com_ci_<part>{k:04}.sgb` |
+| House interior level | `bg/ffxiv/<district>/ind/<prefix><size>/level/bg.lgb` |
+
+- **Interior level prefixes:**
+
+  | District | Prefix path |
+  |---|---|
+  | Mist | `sea_s1/ind/s1i` |
+  | Lavender Beds | `fst_f1/ind/f1i` |
+  | Goblet | `wil_w1/ind/w1i` |
+  | Shirogane | `est_e1/ind/e1i` |
+  | Empyreum | `roc_r1/ind/r1i` |
+  | "Minimalist" (white plain interior) | `hou_xx/ind/h1i` |
+  | "Dark Minimalist" (dark variant, added later) | `hou_xx/ind/h2i` |
+
+- **Size suffix:** 1 = small, 2 = medium, 3 = large.
+- **Interior part names:** parts are named with `_b1_` (basement), `_f1_` (ground) and `_f2_` (upper). Wall and floor materials from `/dyna/mat/wl|fl/` get swapped for the chosen fixture of that floor.
+- **Doors and windows:** every interior level places `s1h0/<part>/0001/asset/s1h0_c?_<part>0001.sgb` as a placeholder, which the game swaps at runtime for the house's exterior choice:
+  - The save's Window/Door fixture item → `Item[14]`.
+    - A `HousingExterior` row: its path gives the prefix and key (key = house size 1–3 for district styles).
+    - A `HousingUnitedExterior` row (col0 size, then 8 `HousingExterior` rows): those rows have **empty paths**, col0 = key and col1 = part type (3 = window, 4 = door). The model lives under `dyna/com/`. E.g. Sukiya-zukuri = 18 → `com_ci_wid0018.sgb`.
+  - `HousingExterior` row ids: doors are 512 + n, windows 2560 + n.
+- **Skipped parts:** `env_room*` and `lightgard*` (lighting/env helpers).
+
+## 5. SGB / LGB (scene files), heuristic reader
+
+These are layer files listing instanced objects. We don't parse the full layer structure yet. Instead:
+
+- For every `….mdl\0` / `….sgb\0` string, scan for a 4-aligned instance object `p` where:
+  - `u32(p)` is the instance type (1 = BG model → `.mdl`, 6 = SharedGroup → `.sgb`), and
+  - `p + u32(p + 48) == stringOffset`.
+- The transform is the 9 floats at `p + 12`: translation xyz, rotation Euler XYZ (radians; matrix = Rx·Ry·Rz), scale xyz.
+- SharedGroups nest. We recurse up to depth 4 and skip `lightshaft` paths.
+
+**Default stain (undyed colour) of dyeable furniture:**
+- Let `o = u32(0x14 + 11*4) + 0x14`. That is entry 11 of the scene header that starts at 0x14.
+- If `bytes[o+1..o+4] == 00 FF 00`, then `bytes[o]` is a **Stain row id**. 0 means no default; use the material colour.
+- Verified on all 1,736 indoor furniture files: 598 have a default stain.
+- This is how the game gets e.g. the Short Pillar Bookshelf's Russet Brown, while its material says white.
+
+## 6. MDL (model), after rebuilding
+
+- At 0x44: vertex declarations, `declCount × 136 bytes`. Each holds up to 17 elements of 8 bytes: `stream, offset, type, usage, usageIndex, pad[3]`. Stream 0xFF ends the list.
+- Then the string block: `u16 count, u16 pad, u32 size, bytes`.
+- **Model header (0x38 bytes):**
+  - Fields in order: `f32 radius; u16 meshCount, attributeCount, submeshCount, materialCount, boneCount, boneTableCount, shapeCount, shapeMeshCount, shapeValueCount; u8 lodCount, flags1; u16 elementIdCount; u8 terrainShadowMeshCount, flags2; …`.
+  - `terrainShadowSubmeshCount` is the u16 at header+38.
+- **After the header, in order:**
+  - element ids (×32)
+  - 3 LODs (×60): `u16 meshIndex, meshCount; f32, f32; 8×u16; 8×u32`, where u32[0..3] = vbSize, ibSize, vertexOffset, indexOffset
+  - extra LODs (3×40) if `flags2 & 0x10`: 20×u16 = (index, count) pairs for **light shaft, glass, material change, crest change**, then 6 unknown pairs. Visible meshes = the main LOD range + glass + material change + crest change. Material-change meshes are the swappable wallpaper/flooring surfaces, e.g. on partitions and the shell's `*_wl_0000` / `*_fl_0000` parts. Light-shaft meshes are effects; skip them.
+  - meshes (×36): `u16 vertexCount, pad; u32 indexCount; u16 material, submeshIndex, submeshCount, boneTable; u32 startIndex; u32 vbOffset[3]; u8 stride[3]; u8 streamCount`
+  - attribute name offsets (×4)
+  - terrain shadow meshes (×20)
+  - submeshes (×16)
+  - terrain shadow submeshes (×12)
+  - **material name offsets (×4, into the string block)**. Use this table, not the string order.
+- **Vertex usage:** 0 = position, 3 = normal, 4 = uv, 6 = tangent, 7 = colour.
+- **Vertex types:**
+
+  | Type | Format |
+  |---|---|
+  | 2 | float3 |
+  | 3 | float4 |
+  | 5 | ubyte4 |
+  | 8 | ubyte4n |
+  | 13 | half2 |
+  | 14 | half4 |
+
+- Indices are u16 at `indexOffset + startIndex*2`.
+
+## 7. MTRL (material)
+
+- **Header:** `u32 version; u16 fileSize, dataSetSize, stringTableSize, shaderPackageNameOffset; u8 textureCount, uvSetCount, colorSetCount, additionalDataSize`.
+- Then textures (`u16 nameOffset, u16 flags`), uv sets and color sets (4 bytes each), the string table, additional data, and the data set (colour table).
+- **Shader header:** `u16 valueSize, keyCount, constantCount, samplerCount, flags×2`.
+  - Keys: `(u32 id, u32 value)`.
+  - Constants: `(u32 id, u16 offset, u16 size)`.
+  - Samplers: `(u32 id, u32 flags, u8 textureIndex, pad×3)`.
+  - Then the constant values (floats).
+- **Samplers:**
+
+  | Sampler | Id |
+  |---|---|
+  | ColorMap0 | 0x1E6FEF9C |
+  | NormalMap0 | 0xAAB4D9E9 |
+  | SpecularMap0 | 0x1BBC2F12 |
+  | ColorMap1 | 0x6968DF0A |
+
+- **Constants:**
+  - `g_DiffuseColor` 0x2C2A34DD: float3 **sRGB** tint, usually white. For dyeable materials it is sometimes a stain colour.
+  - `g_AlphaThreshold` 0x29AC0223: > 0 means alpha cutout.
+  - 0x8981D4D9: detail-texture layer index into `bgcommon/nature/detail/texture/detail_d_array.tex`. These are grain masks with no colour, so we ignore them.
+- **Shader keys:**
+  - `0x4F4F0636 = 0xBD94649A`: diffuse × vertex colour × 2 (vertex colour 127 = neutral). Used e.g. for pink flowers.
+- **Shaders:**
+  - `bgcolorchange.shpk`: dyeable. **Texture alpha is the dye mask**: `rgb × mix(1, dyeColor, alpha)`. dyeColor is the item's dye, else its default stain (section 5), else `g_DiffuseColor`.
+  - `lightshaft.shpk`: light-beam geometry. Don't render it.
+  - `bg.shpk` and the rest: texture × `g_DiffuseColor`.
+
+## 8. TEX (texture)
+
+- **Header (0x50 bytes):**
+  - u32 at 0x04 = format, then u16 width and u16 height at 0x08.
+  - u32 at 0x1C = offset of mip 0 (0 means 0x50).
+- **Formats:**
+
+  | Format | Code | Pillow decoder |
+  |---|---|---|
+  | BC1 | 0x3420 | `bcn 1` |
+  | BC2 | 0x3430 | `bcn 2` |
+  | BC3 | 0x3431 | `bcn 3` |
+  | BC4 | 0x6120 | `bcn 4` |
+  | BC5 | 0x6230 | `bcn 5` |
+  | BC7 | 0x6432 | `bcn 7` |
+  | BGRA8 | 0x1450 | — |
+  | BGRX8 | 0x1451 | — |
+
+## 9. MakePlace saves (`MakePlace/Save/*.json`)
+
+- **`interiorFurniture[]`:**
+  - `itemId`, `name`, and `transform.{location, rotation (quat xyzw), scale}`.
+  - `properties.color` is the dye as `RRGGBBAA` hex.
+  - `attachments[]` holds nested items, such as things on tables.
+  - `properties.material = {name, itemId}` is wallpaper/flooring applied to an item, e.g. Blank Minimalist Partition. Resolve the item via `Item[14]` → `HousingInterior` (key, type 9 = wall / 10 = floor). It replaces the placeholder material `bgcommon/hou/dyna/mat/wl/0000/…` (or `fl/0000`) on the item's material-change meshes.
+- **`interiorFixture[]`:** `{type, level, itemId, name}`. `type: "District"` gives the interior style. `level` is "Basement", "Ground Floor" or "Upper Floor".
+- **`houseSize`:** "Small", "Medium" or "Large".
+- **Units** are metres, the same as the game, with no ×100 Unreal scaling.
+- **Axes** are Unreal's: Z-up and left-handed.
+  - Position: `(x, y, z)` → three.js `(x, z, y)`.
+  - Quaternion: `(-qx, -qz, -qy, qw)`.
+  - Scale: `(sx, sz, sy)`.
+- Game files (lgb/sgb) are already Y-up.
+
+## 10. Known gaps
+
+- Normal/specular maps, ColorMap1 blending and crest textures are not used yet.
+
+## 11. Re-import checklist after a game patch
+
+1. `python importer/catalog.py web/catalog.json` writes all housing items with the game version stamped. Diff it against the previous catalog to see new items.
+2. If it crashes or the names look wrong, a sheet's columns moved. Fix the constants at the top of `catalog.py`, `house.py` and `shell.py`, and update the table in section 3.
+3. If the furniture count drops sharply, check the SGB heuristic (section 5) and the asset path patterns (section 4).
+4. Re-export saves with `python importer/house.py <save.json> web/scenes/<name>` and `python importer/shell.py <save.json> web/scenes/<name>`.

@@ -159,7 +159,7 @@ export function texInfo(data) {
   return {format: v.getUint32(4, true), width: v.getUint16(8, true), height: v.getUint16(10, true)};
 }
 
-/** Decode mip 0 to RGBA: {width, height, data: Uint8Array}. Larger than `maxSize` is halved until it fits. */
+/** Decode mip 0 to RGBA: {width, height, data: Uint8Array}, scaled down to fit in `maxSize` (as the Python importer). */
 export function decodeTex(data, maxSize = 512) {
   const {format, width: w, height: h} = texInfo(data);
   const surf = view(data).getUint32(0x1C, true) || 0x50;
@@ -186,17 +186,33 @@ export function decodeTex(data, maxSize = 512) {
   return shrink({width: w, height: h, data: out}, maxSize);
 }
 
-/** Halve (2×2 average) until the image fits in `maxSize`. Game textures are powers of two. */
+/** Scale down to fit in `maxSize` (sizes as Pillow's importer code: int(w * scale)), averaging the covered pixels. */
 export function shrink(img, maxSize) {
-  while (Math.max(img.width, img.height) > maxSize) {
-    const {width: w, height: h, data: d} = img, nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1);
-    const sx = w > 1 ? 2 : 1, sy = h > 1 ? 2 : 1, out = new Uint8Array(nw * nh * 4);
-    for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) for (let c = 0; c < 4; c++) {
-      let sum = 0;
-      for (let dy = 0; dy < sy; dy++) for (let dx = 0; dx < sx; dx++) sum += d[((y * sy + dy) * w + x * sx + dx) * 4 + c];
-      out[(y * nw + x) * 4 + c] = (sum + (sx * sy >> 1)) / (sx * sy) | 0;
+  const {width: w, height: h} = img;
+  if (Math.max(w, h) <= maxSize) return img;
+  const s = maxSize / Math.max(w, h);
+  return resize(img, Math.max(1, Math.floor(w * s)), Math.max(1, Math.floor(h * s)));
+}
+
+/** Area-average resample to nw × nh (each output pixel is the mean of the source area it covers). */
+export function resize(img, nw, nh) {
+  const {width: w, height: h, data: d} = img;
+  if (nw === w && nh === h) return img;
+  const out = new Uint8Array(nw * nh * 4), sx = w / nw, sy = h / nh, acc = new Float64Array(4);
+  for (let y = 0; y < nh; y++) {
+    const y0 = y * sy, y1 = y0 + sy;
+    for (let x = 0; x < nw; x++) {
+      const x0 = x * sx, x1 = x0 + sx;
+      acc.fill(0); let wsum = 0;
+      for (let yy = Math.floor(y0); yy < Math.min(h, Math.ceil(y1)); yy++) {
+        const wy = Math.min(y1, yy + 1) - Math.max(y0, yy);
+        for (let xx = Math.floor(x0); xx < Math.min(w, Math.ceil(x1)); xx++) {
+          const wt = wy * (Math.min(x1, xx + 1) - Math.max(x0, xx)), o = (yy * w + xx) * 4;
+          acc[0] += d[o] * wt; acc[1] += d[o + 1] * wt; acc[2] += d[o + 2] * wt; acc[3] += d[o + 3] * wt; wsum += wt;
+        }
+      }
+      for (let c = 0; c < 4; c++) out[(y * nw + x) * 4 + c] = Math.round(acc[c] / wsum);
     }
-    img = {width: nw, height: nh, data: out};
   }
-  return img;
+  return {width: nw, height: nh, data: out};
 }

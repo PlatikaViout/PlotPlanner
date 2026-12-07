@@ -1,0 +1,255 @@
+// glTF (.glb) builder for the game's scene files: meshes, materials, textures and lights. A port of
+// importer/house.py, producing the same glb the Python server made, so the editor loads either the same way.
+//
+// Images are encoded by `encodeImage(img, kind)` -> Promise<{bytes: Uint8Array, mime}>, with img = {width, height,
+// data (RGBA)} and kind 'png' (keeps alpha) or 'jpg': a canvas in the browser (see encode.js), anything in tests.
+
+import {parseMdl, lodMeshes, meshArrays} from './mdl.js';
+import {parts, lights, eulerToQuat} from './sgb.js';
+import {parseMtrl, decodeTex, emissiveMaskChannel, resize, shrink} from './textures.js';
+
+const SKIP_SHADERS = new Set(['lightshaft.shpk']);
+// Shader key that makes bg materials multiply the diffuse by vertex colour (e.g. tinted flowers).
+const K_VERTEX_TINT = 0x4F4F0636, V_VERTEX_TINT = 0xBD94649A;
+const NORMAL_MAP_SIZE = 256, EMISSIVE_MAP_SIZE = 256;
+export const WALL_SLOT = '/dyna/mat/wl/', FLOOR_SLOT = '/dyna/mat/fl/';
+const k4 = k => String(k).padStart(4, '0');
+
+/** Material of an interior wall (HousingInterior type 9) or floor (type 10) fixture. */
+export function interiorMaterial(slot, key) {
+  const kind = slot === WALL_SLOT ? 'wl' : 'fl';
+  return `bgcommon/hou/dyna/mat/${kind}/${k4(key)}/material/rom_${kind}_2${k4(key)}a.mtrl`;
+}
+export const srgbToLinear = c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+const r4 = x => Math.round(x * 1e4) / 1e4, r3 = x => Math.round(x * 1e3) / 1e3;
+
+/** Game bg normal maps keep only X/Y (red/green, DirectX convention). Rebuild Z and flip green for glTF. */
+function normalMap(img) {
+  img = shrink(img, NORMAL_MAP_SIZE);
+  const d = img.data, out = new Uint8Array(d.length);
+  for (let i = 0; i < d.length; i += 4) {
+    const x = d[i] / 127.5 - 1, y = d[i + 1] / 127.5 - 1, z = Math.sqrt(Math.max(0, 1 - x * x - y * y));
+    out[i] = d[i]; out[i + 1] = 255 - d[i + 1]; out[i + 2] = Math.floor(z * 127.5 + 127.5); out[i + 3] = 255;
+  }
+  return {width: img.width, height: img.height, data: out};
+}
+
+const opaque = img => { const d = img.data.slice(); for (let i = 3; i < d.length; i += 4) d[i] = 255; return {...img, data: d}; };
+
+export class GlbBuilder {
+  /** `images`: a Map shared between builders (key -> Promise of encoded image or null), so a texture used by many
+   *  models is decoded and encoded once. */
+  constructor(repo, {swaps = {}, encodeImage, images = new Map()} = {}) {
+    this.repo = repo; this.swaps = swaps; this.encodeImage = encodeImage; this.imageCache = images;
+    this.chunks = []; this.binLength = 0;
+    this.views = []; this.accs = []; this.meshes = []; this.nodes = []; this.mats = []; this.meshCache = new Map();
+    this.images = []; this.textures = []; this.texIndex = new Map(); this.warnings = [];
+    this.lights = []; this.ext = new Set();
+  }
+
+  _append(bytes) {
+    const pad = (4 - this.binLength % 4) % 4;
+    if (pad) { this.chunks.push(new Uint8Array(pad)); this.binLength += pad; }
+    const off = this.binLength;
+    this.chunks.push(bytes); this.binLength += bytes.length;
+    return off;
+  }
+
+  _add(arr, comp, type, target, minmax = false) {
+    const off = this._append(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength));
+    this.views.push({buffer: 0, byteOffset: off, byteLength: arr.byteLength, target});
+    const n = {SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4}[type];
+    const a = {bufferView: this.views.length - 1, componentType: comp, count: arr.length / n, type};
+    if (minmax) {
+      a.min = [Infinity, Infinity, Infinity]; a.max = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < arr.length; i += 3) for (let c = 0; c < 3; c++) {
+        if (arr[i + c] < a.min[c]) a.min[c] = arr[i + c];
+        if (arr[i + c] > a.max[c]) a.max[c] = arr[i + c];
+      }
+    }
+    this.accs.push(a); return this.accs.length - 1;
+  }
+
+  async mesh(path) {
+    if (this.meshCache.has(path)) return this.meshCache.get(path);
+    const data = await this.repo.read(path), info = parseMdl(data), lod = info.lods[0];
+    const matbase = this.mats.length;
+    for (const name of info.materials) this.mats.push(await this.material(name));
+    const prims = [];
+    for (const i of lodMeshes(info)) {
+      const m = info.meshes[i];
+      const extras = m.mat < info.materials.length ? this.mats[matbase + m.mat].extras ?? {} : {};
+      if (SKIP_SHADERS.has(extras.shader)) continue;  // light-beam / effect geometry, not a visible surface
+      const {pos, nrm, uv, col, idx} = meshArrays(data, m, lod);
+      if (!pos || !pos.length || !idx.length) continue;
+      const attributes = {POSITION: this._add(pos, 5126, 'VEC3', 34962, true)};
+      if (nrm) attributes.NORMAL = this._add(nrm, 5126, 'VEC3', 34962);
+      if (uv) attributes.TEXCOORD_0 = this._add(uv, 5126, 'VEC2', 34962);
+      if (col && extras.vertexTint) {
+        // Vertex colour tints the diffuse; 0.5 (127) is neutral, so scale by 2.
+        const c3 = new Float32Array(col.length / 4 * 3);
+        for (let v = 0, n = col.length / 4; v < n; v++) for (let c = 0; c < 3; c++) c3[v * 3 + c] = col[v * 4 + c] * 2;
+        attributes.COLOR_0 = this._add(c3, 5126, 'VEC3', 34962);
+      }
+      const prim = {attributes, indices: this._add(idx, 5123, 'SCALAR', 34963)};
+      if (m.mat < info.materials.length) prim.material = matbase + m.mat;
+      prims.push(prim);
+    }
+    let index = null;
+    if (prims.length) {  // else nothing visible (e.g. only light-shaft geometry)
+      this.meshes.push({name: path.slice(path.lastIndexOf('/') + 1), primitives: prims});
+      index = this.meshes.length - 1;
+    }
+    this.meshCache.set(path, index);
+    return index;
+  }
+
+  /** A texture index for an encoded image; `make()` gives the image to encode (or null: no texture). */
+  async _texture(key, make, kind) {
+    if (this.texIndex.has(key)) return this.texIndex.get(key);
+    if (!this.imageCache.has(key)) this.imageCache.set(key, (async () => {
+      const img = await make();
+      return img && this.encodeImage(img, kind);
+    })());
+    let enc;
+    try { enc = await this.imageCache.get(key); } catch (e) { this.imageCache.delete(key); throw e; }
+    let ti = null;
+    if (enc) {
+      const off = this._append(enc.bytes);
+      this.views.push({buffer: 0, byteOffset: off, byteLength: enc.bytes.length});
+      this.images.push({bufferView: this.views.length - 1, mimeType: enc.mime});
+      this.textures.push({source: this.images.length - 1, sampler: 0});
+      ti = this.textures.length - 1;
+    }
+    this.texIndex.set(key, ti);
+    return ti;
+  }
+
+  /** mode: 'rgb' (jpeg), 'rgba' (png, keeps alpha) or 'normal' (rebuilt normal map, jpeg). */
+  image(path, mode) {
+    return this._texture(`${path}|${mode}`, async () => {
+      const img = decodeTex(await this.repo.read(path));
+      return mode === 'normal' ? normalMap(img) : mode === 'rgb' ? opaque(img) : img;
+    }, mode === 'rgba' ? 'png' : 'jpg');
+  }
+
+  /** Glow texture: the diffuse colour where the specular map's mask channel is set. null if nothing glows. */
+  emissiveImage(diffuse, specular, channel) {
+    return this._texture(`${diffuse}|${specular}|emissive${channel}`, async () => {
+      const mask = decodeTex(await this.repo.read(specular), EMISSIVE_MAP_SIZE);
+      let max = 0;
+      for (let i = channel; i < mask.data.length; i += 4) if (mask.data[i] > max) max = mask.data[i];
+      if (max < 8) return null;
+      let base = diffuse ? decodeTex(await this.repo.read(diffuse), EMISSIVE_MAP_SIZE)
+                         : {width: mask.width, height: mask.height, data: new Uint8Array(mask.width * mask.height * 4).fill(255)};
+      base = resize(base, mask.width, mask.height);
+      const out = new Uint8Array(mask.data.length);
+      for (let i = 0; i < out.length; i += 4) {
+        const m = mask.data[i + channel];
+        for (let c = 0; c < 3; c++) out[i + c] = Math.round(base.data[i + c] * m / 255);
+        out[i + 3] = 255;
+      }
+      return {width: mask.width, height: mask.height, data: out};
+    }, 'jpg');
+  }
+
+  async material(name) {
+    for (const [slot, key] of Object.entries(this.swaps)) if (name.includes(slot)) name = interiorMaterial(slot, key);
+    const mat = {name: name.slice(name.lastIndexOf('/') + 1), doubleSided: true,
+      pbrMetallicRoughness: {baseColorFactor: [0.8, 0.77, 0.72, 1], metallicFactor: 0, roughnessFactor: 0.85}};
+    let m;
+    try { m = parseMtrl(await this.repo.read(name)); } catch (e) { this.warnings.push(`material ${name}: ${e.message}`); return mat; }
+    const dyeable = m.shader === 'bgcolorchange.shpk';
+    mat.extras = {dyeable, shader: m.shader, vertexTint: m.keys.some(([k, v]) => k === K_VERTEX_TINT && v === V_VERTEX_TINT)};
+    if (m.diffuse) {
+      try {
+        const cut = m.alpha > 0, lin = m.color.map(c => r4(srgbToLinear(c)));
+        // Dyeable textures keep alpha: it is the dye mask (1 = takes the dye/default colour).
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(m.diffuse, cut || dyeable ? 'rgba' : 'rgb')};
+        if (dyeable && !cut) { mat.pbrMetallicRoughness.baseColorFactor = [1, 1, 1, 1]; mat.extras.defaultColor = lin; }
+        else mat.pbrMetallicRoughness.baseColorFactor = [...lin, 1];  // glTF factors are linear
+        if (cut) { mat.alphaMode = 'MASK'; mat.alphaCutoff = r3(m.alpha); }
+      } catch (e) { this.warnings.push(`texture ${m.diffuse}: ${e.message}`); }
+    }
+    if (m.normal && !m.normal.endsWith('dummy_n.tex')) {
+      try { mat.normalTexture = {index: await this.image(m.normal, 'normal')}; }
+      catch (e) { this.warnings.push(`normal ${m.normal}: ${e.message}`); }
+    }
+    const strength = Math.max(...m.emissive);
+    if (strength > 0.001 && m.specular) {
+      // Glowing parts (lamp shades, bulbs, screens): g_EmissiveColor masked by the specular map.
+      try {
+        const ti = await this.emissiveImage(m.diffuse, m.specular, emissiveMaskChannel(m));
+        if (ti !== null) {
+          mat.emissiveTexture = {index: ti};
+          mat.emissiveFactor = m.emissive.map(c => r4(c / strength));
+          if (strength > 1) {
+            mat.extensions = {KHR_materials_emissive_strength: {emissiveStrength: r3(strength)}};
+            this.ext.add('KHR_materials_emissive_strength');
+          }
+          mat.extras.emissive = m.emissive.map(r4);
+        }
+      } catch (e) { this.warnings.push(`emissive ${m.specular}: ${e.message}`); }
+    }
+    return mat;
+  }
+
+  /** Game light -> KHR_lights_punctual node. Raw game values go in extras so the viewer can tune them. */
+  lightNode(L) {
+    const light = {type: 'point', color: L.color.map(c => r4(srgbToLinear(c))), intensity: L.intensity,
+      extras: {game: {type: L.type, intensity: L.intensity, range: L.range, attenuation: L.attenuation, cone: L.cone}}};
+    let flip = null;
+    if (L.type === 'spot' || L.type === 'plane') {
+      // Game spots/plane lights shine along local +Z; glTF spots along -Z: turn the light 180° about Y.
+      const cone = Math.min(Math.max(L.cone, 1), 179) * Math.PI / 180 / 2;
+      light.type = 'spot';
+      light.spot = {innerConeAngle: r4(cone * 0.6), outerConeAngle: r4(Math.min(cone, Math.PI / 2 - 0.01))};
+      flip = [0, 1, 0, 0];
+    }
+    this.lights.push(light);
+    const node = {name: `light_${L.type}`, translation: [...L.t], rotation: eulerToQuat(...L.r)};
+    if (flip) {
+      this.nodes.push({name: 'light', rotation: flip, extensions: {KHR_lights_punctual: {light: this.lights.length - 1}}});
+      node.children = [this.nodes.length - 1];
+    } else node.extensions = {KHR_lights_punctual: {light: this.lights.length - 1}};
+    this.nodes.push(node);
+    return this.nodes.length - 1;
+  }
+
+  async nodeFor(path, t = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], depth = 0) {
+    const node = {name: path.slice(path.lastIndexOf('/') + 1), translation: [...t], rotation: eulerToQuat(...r), scale: [...s]};
+    this.nodes.push(node); const idx = this.nodes.length - 1;
+    if (path.endsWith('.mdl')) {
+      const mi = await this.mesh(path);
+      if (mi !== null) node.mesh = mi;
+    } else if (depth < 4) {
+      const data = await this.repo.read(path), kids = [];
+      for (const p of parts(data)) {
+        if (p.path.includes('lightshaft')) continue;
+        kids.push(await this.nodeFor(p.path, p.t, p.r, p.s, depth + 1));
+      }
+      for (const L of lights(data)) kids.push(this.lightNode(L));
+      if (kids.length) node.children = kids;
+    }
+    return idx;
+  }
+
+  /** The finished .glb (Uint8Array) with `root` as the scene's node. */
+  write(root) {
+    const gltf = {asset: {version: '2.0', generator: 'HousingEditor'}, scene: 0, scenes: [{nodes: [root]}],
+      nodes: this.nodes, meshes: this.meshes, materials: this.mats, images: this.images, textures: this.textures,
+      samplers: [{wrapS: 10497, wrapT: 10497}], buffers: [{byteLength: this.binLength}], bufferViews: this.views, accessors: this.accs};
+    if (this.lights.length) { this.ext.add('KHR_lights_punctual'); gltf.extensions = {KHR_lights_punctual: {lights: this.lights}}; }
+    if (this.ext.size) gltf.extensionsUsed = [...this.ext].sort();
+    let js = new TextEncoder().encode(JSON.stringify(gltf));
+    if (js.length % 4) { const p = new Uint8Array(js.length + (4 - js.length % 4)).fill(0x20); p.set(js); js = p; }
+    const binLen = this.binLength + (4 - this.binLength % 4) % 4;
+    const out = new Uint8Array(28 + js.length + binLen), v = new DataView(out.buffer);
+    v.setUint32(0, 0x46546C67, true); v.setUint32(4, 2, true); v.setUint32(8, out.length, true);
+    v.setUint32(12, js.length, true); v.setUint32(16, 0x4E4F534A, true); out.set(js, 20);
+    v.setUint32(20 + js.length, binLen, true); v.setUint32(24 + js.length, 0x004E4942, true);
+    let p = 28 + js.length;
+    for (const c of this.chunks) { out.set(c, p); p += c.length; }
+    return out;
+  }
+}

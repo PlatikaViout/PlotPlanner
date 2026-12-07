@@ -78,15 +78,21 @@ function aoNormalFor(m) {
 const gtaoRenderOverride = gtao.renderOverride.bind(gtao);
 gtao.renderOverride = (r, override, target, clearColor, clearAlpha) => {
   if (override !== gtao.normalMaterial) return gtaoRenderOverride(r, override, target, clearColor, clearAlpha);
-  const swapped = [], gizmo = tc.getHelper(), gizmoVisible = gizmo.visible; gizmo.visible = false;
-  scene.traverse(o => { if (o.isMesh && !Array.isArray(o.material)) { swapped.push([o, o.material]); o.material = aoNormalFor(o.material); } });
+  // The gizmo is left out entirely: swapping its handle materials breaks its own per-frame update
+  // (it reads material.color), and it shouldn't cast occlusion anyway.
+  const gizmo = tc.getHelper(); scene.remove(gizmo);
+  const swapped = [];
   const autoClear = r.autoClear, cc = r.getClearColor(new THREE.Color()), ca = r.getClearAlpha();
-  r.setRenderTarget(target); r.autoClear = false;
-  r.setClearColor(clearColor); r.setClearAlpha(clearAlpha); r.clear();
-  r.render(scene, cam);
-  r.autoClear = autoClear; r.setClearColor(cc); r.setClearAlpha(ca);
-  for (const [o, m] of swapped) o.material = m;
-  gizmo.visible = gizmoVisible;
+  try {
+    scene.traverse(o => { if (o.isMesh && !Array.isArray(o.material)) { swapped.push([o, o.material]); o.material = aoNormalFor(o.material); } });
+    r.setRenderTarget(target); r.autoClear = false;
+    r.setClearColor(clearColor); r.setClearAlpha(clearAlpha); r.clear();
+    r.render(scene, cam);
+  } finally {  // never leave the scene with swapped materials, even if rendering throws
+    for (const [o, m] of swapped) o.material = m;
+    r.autoClear = autoClear; r.setClearColor(cc); r.setClearAlpha(ca);
+    scene.add(gizmo);
+  }
 };
 composer.addPass(gtao);
 composer.addPass(new OutputPass());

@@ -174,6 +174,17 @@ These are layer files listing instanced objects. We don't parse the full layer s
 - Typical values: ceiling lamp = point, intensity 4, range 1. Window = plane, 10, cone 50°.
 - The interior level `bg.lgb` itself only has one helper light under the house. The room light comes from the fixtures and furniture.
 - Exported as glTF `KHR_lights_punctual` inside each model, with the raw game values in `extras.game`. The viewer maps them to three.js units (`LIGHT_SCALE`, `RANGE_SCALE` in `web/index.html`, tuned by eye).
+- The viewer uses linear falloff (`decay = 1`) rather than physical inverse-square. The game's lights are soft and wide, and inverse-square left dark gaps between lamps.
+
+**Ambient light (EnvLocation, layer type 47)** in the interior level `bg.lgb`:
+- Every interior has one EnvLocation, at about y = -14.
+- +48 u32 is the offset, from the instance, of the ambient `.amb` path. +52 u32 is the offset of the environment cubemap `.tex` path. Example: `bg/ffxiv/hou_xx/ind/h1i2/level/envl/evl10853841.amb` / `.tex`.
+- `.amb`: magic `AMB\0`, version 1, 284 bytes. 27 f32 at byte 172 are 9 spherical-harmonic coefficients for red, then 9 for green, then 9 for blue (linear).
+  - Read by `sgb.env_locations` / `sgb.ambient_sh`. The shell stores them in the root node's `extras.ambientSH` (`[[r,g,b] x 9]`) and `extras.envMap`.
+  - The order of the L1 and L2 terms is not fully verified. The viewer uses L0 and the L1 y term, so the light is warmer from above and darker below, via a three.js `LightProbe` (`AMBIENT_SCALE`).
+  - Values are nearly the same across all interiors. h1i2: L0 = (0.364, 0.276, 0.197), L1y = (-0.127, -0.113, -0.096).
+- The `.tex` is a 256² BC7 cubemap (6 faces, 9 mips): the pre-captured room used for reflections. It isn't used yet.
+- The game's look is this ambient plus its lights, plus SSAO. The viewer imitates the SSAO with three.js `GTAOPass`. The game's own shaders (`.shpk`, DX11 bytecode) can't run in WebGL, so the lighting is reproduced, not ported.
 
 **Default stain (undyed colour) of dyeable furniture:**
 - Let `o = u32(0x14 + 11*4) + 0x14`. That is entry 11 of the scene header that starts at 0x14.
@@ -278,7 +289,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
 
 ## 10. Known gaps
 
-- Specular maps, ColorMap1 blending and crest textures are not used yet. Lights cast no shadows, and the game's environment/ambient settings aren't read (the fill light is ours).
+- Specular maps, ColorMap1 blending and crest textures are not used yet. Lights cast no shadows. The env cubemap (reflections) and the global `level/*.envb` settings aren't used yet.
 
 ## 11. After a game patch
 

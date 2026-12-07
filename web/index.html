@@ -26,6 +26,10 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {computeBoundsTree} from 'three-mesh-bvh';
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 
@@ -39,7 +43,15 @@ document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1d1e21);
 const cam = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.05, 500);
 cam.position.set(18, 22, 18);
-addEventListener('resize', () => { cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+// Lit mode renders through ambient occlusion (soft contact shadows in corners and under furniture, like the game's SSAO).
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, cam));
+const gtao = new GTAOPass(scene, cam, innerWidth, innerHeight);
+gtao.updateGtaoMaterial({radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.2, samples: 12});
+gtao.blendIntensity = 0.9;
+composer.addPass(gtao);
+composer.addPass(new OutputPass());
+addEventListener('resize', () => { cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });
 
 // ---------- Free-fly camera (default mode): WASD + drag to look, no collision ----------
 const fly = {
@@ -81,13 +93,28 @@ function flyStep(dt) {
 const hemi = new THREE.HemisphereLight(0xffffff, 0x555560, 1.8); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(10, 20, 6); scene.add(sun);
 const gameLights = [];  // three.js lights that came from the game (furniture, ceiling lamps, windows)
-// Game light units -> three.js (physically based, decay 2). Tuned by eye; see docs/FORMATS.md.
-const LIGHT_SCALE = {point: 12, spot: 20, plane: 3, line: 6};
-const RANGE_SCALE = 7;  // metres of reach per game "range" unit; limits light leaking through floors
+// The interior's own ambient light: the level's environment probe (spherical harmonics from the game's .amb).
+// It carries the warm "bounce" the game adds everywhere, brighter from below (the floor) than from the ceiling.
+const probe = new THREE.LightProbe(); probe.visible = false; scene.add(probe);
+let hasProbe = false;
+function setAmbient(sh) {
+  hasProbe = !!sh;
+  if (!sh) return;
+  // Only the overall level (L0) and the up/down term (L1 y) are used: the other terms are tiny and their axis order is unverified.
+  probe.sh.coefficients.forEach((c, i) => c.set(...(i <= 1 ? sh[i] : [0, 0, 0])));
+}
+// Game light units -> three.js. The game's lamps fall off more gently than real (inverse-square) light,
+// so decay is 1 (inverse-distance). Tuned by eye; see docs/FORMATS.md.
+const LIGHT_SCALE = {point: 4, spot: 7, plane: 1, line: 2};
+const RANGE_SCALE = 9;  // metres of reach per game "range" unit; limits light leaking through floors
+const LIGHT_DECAY = 1, AMBIENT_SCALE = 3.2;
+let useAO = localStorage.getItem('ao') !== '0';
 let lit = localStorage.getItem('lit') === '1';
 $('expo').value = localStorage.getItem('exposure') || 1.2;
 function applyLighting() {
   for (const l of gameLights) l.visible = lit;
+  probe.visible = lit && hasProbe; probe.intensity = AMBIENT_SCALE;
+  hemi.visible = !lit || !hasProbe;  // no probe (no shell): fall back to a neutral fill
   hemi.intensity = lit ? 0.6 : 1.8;
   hemi.color.set(lit ? 0xfff2e0 : 0xffffff); hemi.groundColor.set(lit ? 0x3a3530 : 0x555560);
   sun.visible = !lit;
@@ -99,7 +126,7 @@ function setupGameLight(l) {
   const g = l.userData.game || {}; // raw game values from the glb (KHR_lights_punctual extras)
   l.intensity = (g.intensity ?? 1) * (LIGHT_SCALE[g.type] ?? 4);
   l.distance = Math.max(2, (g.range || 1) * RANGE_SCALE);
-  l.decay = 2;
+  l.decay = LIGHT_DECAY;
   if (l.isSpotLight) {  // after cloning, point the light at its own (cloned) target child again
     let t = l.children.find(c => !c.isLight);
     if (!t) { t = new THREE.Object3D(); t.position.set(0, 0, -1); l.add(t); }
@@ -160,7 +187,7 @@ let shell = null, objs = [], colliders = [], openSeq = 0;
 async function openSave(save, name) {
   const seq = ++openSeq;
   if (walking) toggleWalk();
-  root.clear(); if (shell) scene.remove(shell); shell = null; objs = []; colliders = []; gameLights.length = 0;
+  root.clear(); if (shell) scene.remove(shell); shell = null; objs = []; colliders = []; gameLights.length = 0; setAmbient(null);
   $('title').textContent = name; $('pick').textContent = 'Click an item to see its name.';
   if (!catalog) await loadCatalog();
   const items = saveItems(save.interiorFurniture);
@@ -194,6 +221,7 @@ async function openSave(save, name) {
   if (gltf) {
     shell = gltf.scene;
     shell.traverse(m => { if (m.isMesh) m.material.side = THREE.FrontSide; if (m.isLight) setupGameLight(m); });
+    setAmbient(shell.getObjectByName('shell')?.userData.ambientSH);
     applyDye(shell, null);
     scene.add(shell);
   }
@@ -383,14 +411,14 @@ renderer.domElement.addEventListener('click', e => {
 });
 
 window.__v = {cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
-  toggleLit, gameLights, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
+  toggleLit, gameLights, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();
 (function loop() {
   requestAnimationFrame(loop);
   const dt = Math.min(clock.getDelta(), 0.05);
   if (walking) walkStep(dt); else flyStep(dt);
-  renderer.render(scene, cam);
+  if (lit && useAO) composer.render(); else renderer.render(scene, cam);
 })();
 
 // Start: fill the saves list, open ?save=… or the newest save.

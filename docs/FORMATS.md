@@ -244,9 +244,15 @@ These are layer files listing instanced objects. We don't parse the full layer s
 - **Constants:**
   - `g_DiffuseColor` 0x2C2A34DD: float3 **sRGB** tint, usually white. For dyeable materials it is sometimes a stain colour.
   - `g_AlphaThreshold` 0x29AC0223: > 0 means alpha cutout.
+  - `g_EmissiveColor` 0x38A64362: float3 **linear**, can be well above 1 (e.g. 12.25, 6.31, 0.69 on the Pendant Wall Light bulb). It is the glow colour, masked per texel by the specular map (`_s.tex`):
+    - Default layout: the mask is **specular alpha**.
+    - With key `0xB616DC5A = 0x941820BE` (newer texture layout; specular alpha is always 1 there): the mask is **specular blue**.
+    - This was found from data, not from the shader. In about 500 emissive furniture materials, the masks pick out exactly the lamp shades, bulbs, screens and the clock face. Many non-glowing materials still have `g_EmissiveColor = 1,1,1` with an empty mask, e.g. the Cask Rack.
+    - Exported as glTF `emissiveTexture` = diffuse × mask, `emissiveFactor` = colour / max, and `KHR_materials_emissive_strength` = max. The raw value goes in `extras.emissive`. The viewer shows the glow in Lit mode only.
   - 0x8981D4D9: detail-texture layer index into `bgcommon/nature/detail/texture/detail_d_array.tex`. These are grain masks with no colour, so we ignore them.
 - **Shader keys:**
   - `0x4F4F0636 = 0xBD94649A`: diffuse × vertex colour × 2 (vertex colour 127 = neutral). Used e.g. for pink flowers.
+  - `0xB616DC5A = 0x941820BE`: newer bg texture layout. The emissive mask moves from specular alpha to specular blue.
 - **Normal maps** (`_n.tex`, mostly BC1): only X/Y are stored, in red/green, in the DirectX convention (blue is not Z). For glTF, rebuild Z = √(1 − x² − y²) and flip green.
 - **Shaders:**
   - `bgcolorchange.shpk`: dyeable. **Texture alpha is the dye mask**: `rgb × mix(1, dyeColor, alpha)`. dyeColor is the item's dye, else its default stain (section 5), else `g_DiffuseColor`.

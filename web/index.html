@@ -34,7 +34,7 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
   "three-mesh-bvh":"https://unpkg.com/three-mesh-bvh@0.8.3/build/index.module.js"}}</script>
 </head><body>
 <div id="hud"><b id="title">HousingEditor</b>
-<div class="row"><select id="saves" title="MakePlace saves"></select><button id="open">Open file…</button><input id="file" type="file" accept=".json" hidden></div>
+<div class="row"><select id="saves" title="MakePlace saves"></select><button id="open">Open file…</button><button id="newBtn" title="Start a new, empty house design">New</button><input id="file" type="file" accept=".json" hidden></div>
 <div id="stat">Loading…</div>
 <div id="pick">Click an item to see its name.</div>
 <div class="row"><button id="walk">Walk (F)</button><button id="lit">Lit (L)</button>
@@ -367,9 +367,32 @@ async function openSave(save, name, fromServer = false) {
   if (seq !== openSeq) return;
   installShell(gltf);
   status(); applyLighting(); buildColliders(); renderList(); fillHousePanel();
-  const ctr = new THREE.Box3().setFromObject(root).getCenter(new THREE.Vector3());
+  const box = new THREE.Box3().setFromObject(root);
+  if (box.isEmpty() && shell) box.setFromObject(shell);  // a new, empty design: look at the house
+  const ctr = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
   cam.position.copy(ctr).add(new THREE.Vector3(14, 16, 14)); fly.lookAt(ctr);
 }
+
+/** A new, empty design in MakePlace's current save layout: a medium Mist house with nothing in it. */
+function blankSave() {
+  return {
+    playerTransform: {location: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1]},
+    houseSize: 'Medium', interiorScale: 1,
+    interiorFixture: [{level: '', type: 'District', name: 'Mist', itemId: 0}],
+    interiorFurniture: [], exteriorScale: 1, exteriorFixture: [], exteriorFurniture: [], properties: {},
+  };
+}
+async function newDesign() {
+  if (edited && !confirm('Discard unsaved changes?')) return;
+  edited = false;
+  params.delete('save'); history.replaceState(null, '', location.pathname + (params.size ? '?' + params : ''));
+  $('saves').value = '';
+  await openSave(blankSave(), 'New house.json', true);
+  if (cur.name !== 'New house.json') return;  // something else was opened meanwhile
+  cur.isNew = true; edited = true; updateTitle();  // unsaved until it has a name
+  if ($('housePanel').hidden) $('houseBtn').click();  // pick size, style, floors first
+}
+$('newBtn').onclick = e => { e.currentTarget.blur(); newDesign(); };
 
 /** The house interior for a save, built by the server from its size and fixtures (a parsed glTF, or null). */
 function requestShell(save) {
@@ -936,13 +959,18 @@ async function saveEdits() {
   const text = formatSave(cur.save);
   // The original is never replaced: the first save writes "<name> (edited).json" (the server picks a free name),
   // later saves in this session update that copy.
-  const name = cur.own ? cur.name : cur.name.replace(/\.json$/i, '') + (/\(edited\)$/.test(cur.name.replace(/\.json$/i, '')) ? '' : ' (edited)') + '.json';
+  let name = cur.own ? cur.name : cur.name.replace(/\.json$/i, '') + (/\(edited\)$/.test(cur.name.replace(/\.json$/i, '')) ? '' : ' (edited)') + '.json';
+  if (cur.isNew) {  // a new design: ask for its name (an existing file is never replaced: the server adds " 2", …)
+    const n = prompt('Name for this design', cur.name.replace(/\.json$/i, ''))?.trim().replace(/[\\/:*?"<>|]/g, '');
+    if (!n) return;
+    name = n + '.json';
+  }
   if (cur.server) {
     const r = await fetch('/api/saves/' + encodeURIComponent(name) + (cur.own ? '?overwrite=1' : ''), {method: 'POST', body: text});
     if (r.ok) {
       const {name: written} = await r.json();
       if (!cur.own) {
-        cur.own = true; cur.name = written;
+        cur.own = true; cur.isNew = false; cur.name = written;
         if (![...$('saves').options].some(o => o.value === written)) $('saves').add(new Option(written, written), 1);
         $('saves').value = written; params.set('save', written); history.replaceState(null, '', '?' + params);
       }

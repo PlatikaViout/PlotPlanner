@@ -613,20 +613,59 @@ function restore(snap) {
 // While dragging, attachments keep their place relative to the item, and floor items settle onto a surface within
 // their minimum float height (see FLOOR_SNAP), as MakePlace does when an item is let go.
 let dragState = null, floatOn = localStorage.getItem('minFloat') !== '0';
-function toggleFloat() { floatOn = !floatOn; localStorage.setItem('minFloat', floatOn ? '1' : '0'); $('float').classList.toggle('on', floatOn); }
+function toggleFloat() { floatOn = !floatOn; localStorage.setItem('minFloat', floatOn ? '1' : '0'); $('float').classList.toggle('on', floatOn); showSettle(); }
 $('float').onclick = e => { e.currentTarget.blur(); toggleFloat(); };
 $('float').classList.toggle('on', floatOn);
-/** Move a floor item onto the house floor (or stairs) within its minimum float height: first one it's sunk into,
- *  else one below. As in MakePlace, only the floor counts; other furniture never catches it. */
-function settle(o) {
+/** Where a floor item would settle: the house floor (or stairs) within its minimum float height, first one it's
+ *  sunk into, else one below; null if it would float. As in MakePlace, only the floor counts, never furniture. */
+function settleTarget(o) {
   const h = o.userData.minFloat;
-  if (!floatOn || !h) return;
+  if (!h) return null;
   const p = o.getWorldPosition(new THREE.Vector3());
   const hit = castFirst(p.clone().setY(p.y + h), DOWN, h, 0, null, floorMeshes) || castFirst(p, DOWN, h, 0, null, floorMeshes);
-  if (!hit) return;
+  if (!hit) return null;
   p.y = Math.round(hit.point.y * 100) / 100;  // MakePlace rounds the height to whole centimetres
-  o.position.copy(o.parent.worldToLocal(p));
+  return p;
 }
+function settle(o) {
+  const p = floatOn && settleTarget(o);
+  if (p) o.position.copy(o.parent.worldToLocal(p));
+}
+
+// While a floor item is dragged it shows green if it will settle onto the floor when let go, red if it will float.
+const TINT_SNAP = new THREE.Color(0x22cc55), TINT_FLOAT = new THREE.Color(0xdd3333);
+let tinted = null;  // [[mesh, its own material]] while the dragged item wears tinted copies
+function tint(o, color) {
+  if (!tinted) {
+    tinted = [];
+    o.traverse(m => {
+      if (!m.isMesh) return;
+      tinted.push([m, m.material]);
+      m.material = Array.isArray(m.material) ? m.material.map(x => x.clone()) : m.material.clone();
+    });
+  }
+  for (const [m] of tinted) for (const mat of [].concat(m.material)) {
+    if (!mat.emissive) continue;
+    mat.emissive.copy(color); mat.emissiveMap = null; mat.emissiveIntensity = 0.5; mat.needsUpdate = true;
+  }
+}
+function untint() {
+  if (!tinted) return;
+  for (const [m, own] of tinted) { for (const x of [].concat(m.material)) x.dispose(); m.material = own; }
+  tinted = null;
+}
+function showSettle() {
+  if (dragState && sel && tc.mode === 'translate' && floatOn && sel.userData.minFloat)
+    tint(sel, settleTarget(sel) ? TINT_SNAP : TINT_FLOAT);
+  else untint();
+}
+function moveAttachments() {
+  sel.updateMatrix();
+  for (const [x, rel] of dragState.rel) {
+    x.matrix.multiplyMatrices(sel.matrix, rel); x.matrix.decompose(x.position, x.quaternion, x.scale);
+  }
+}
+
 tc.addEventListener('dragging-changed', e => {
   if (e.value) {
     gizmoUsed = true;
@@ -636,6 +675,8 @@ tc.addEventListener('dragging-changed', e => {
     dragState = {before: snapshot(sel),
       rel: fam.slice(1).map(x => { x.updateMatrix(); return [x, inv.clone().multiply(x.matrix)]; })};
   } else if (dragState) {
+    untint();
+    if (tc.mode === 'translate') { settle(sel); moveAttachments(); }  // let go: settle onto the floor if near it
     const after = snapshot(sel), before = dragState.before;
     if (after.some(([x, p, q], i) => !p.equals(before[i][1]) || !q.equals(before[i][2]))) {
       record({undo: () => restore(before), redo: () => restore(after)}, after.map(a => a[0]));
@@ -646,11 +687,8 @@ tc.addEventListener('dragging-changed', e => {
 });
 tc.addEventListener('objectChange', () => {
   if (!dragState || !sel) return;
-  if (tc.mode === 'translate') settle(sel);
-  sel.updateMatrix();
-  for (const [x, rel] of dragState.rel) {
-    x.matrix.multiplyMatrices(sel.matrix, rel); x.matrix.decompose(x.position, x.quaternion, x.scale);
-  }
+  moveAttachments();
+  showSettle();
 });
 
 /** Push an undoable action; `touched` are the items whose transforms changed. */
@@ -769,7 +807,7 @@ async function saveEdits() {
   edited = false; updateTitle(); $('stat').textContent = `Downloaded ${name}`;
 }
 
-window.__v = {settle, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
+window.__v = {settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
   toggleLit, gameLights, glowMats, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();

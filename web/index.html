@@ -1,22 +1,27 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>houseview</title>
+<html><head><meta charset="utf-8"><title>HousingEditor</title>
 <style>
 body{margin:0;background:#1d1e21;color:#ddd;font:13px system-ui,sans-serif;overflow:hidden}
-#hud{position:absolute;top:8px;left:10px;background:#000a;padding:8px 10px;border-radius:6px;max-width:360px}
-#hud b{color:#fff} button{background:#333;color:#ddd;border:1px solid #555;border-radius:4px;padding:3px 8px;margin:4px 2px 0 0;cursor:pointer}
-button.on{background:#4a6;color:#fff} .keys{color:#999;font-size:12px;margin-top:4px}
+#hud{position:absolute;top:8px;left:10px;background:#000a;padding:8px 10px;border-radius:6px;max-width:380px}
+#hud b{color:#fff} button,select{background:#333;color:#ddd;border:1px solid #555;border-radius:4px;padding:3px 8px;margin:4px 2px 0 0;cursor:pointer;font:inherit}
+select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;font-size:12px;margin-top:4px}
+.row{display:flex;align-items:center;gap:4px;flex-wrap:wrap} label{color:#aaa;font-size:12px}
 #cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fffc;box-shadow:0 0 2px #000;display:none}
+#drop{position:absolute;inset:0;border:3px dashed #4a6;background:#4a62;display:none;align-items:center;justify-content:center;font-size:20px;color:#fff;pointer-events:none}
 </style>
 <script type="importmap">{"imports":{
   "three":"https://unpkg.com/three@0.170.0/build/three.module.js",
   "three/addons/":"https://unpkg.com/three@0.170.0/examples/jsm/",
   "three-mesh-bvh":"https://unpkg.com/three-mesh-bvh@0.8.3/build/index.module.js"}}</script>
 </head><body>
-<div id="hud"><b id="title">Loading…</b><div id="stat"></div>
+<div id="hud"><b id="title">HousingEditor</b>
+<div class="row"><select id="saves" title="MakePlace saves"></select><button id="open">Open file…</button><input id="file" type="file" accept=".json" hidden></div>
+<div id="stat">Loading…</div>
 <div id="pick">Click an item to see its name.</div>
-<button id="walk">Walk (F)</button>
-<div class="keys" id="keys">Fly: WASD to move, E/Space up, Q/C down, Shift for speed, drag to look, wheel to push forward/back, click an item to name it. F walks from where you're looking.</div></div>
-<div id="cross"></div>
+<div class="row"><button id="walk">Walk (F)</button><button id="lit">Lit (L)</button>
+<label id="expoRow">Brightness <input id="expo" type="range" min="0.2" max="3" step="0.05" value="1.2"></label></div>
+<div class="keys" id="keys"></div></div>
+<div id="cross"></div><div id="drop">Drop a MakePlace save to open it</div>
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -24,8 +29,9 @@ import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js'
 import {computeBoundsTree} from 'three-mesh-bvh';
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 
-const sceneName = new URLSearchParams(location.search).get('scene') || 'Cuties_0.7';
-const base = `scenes/${encodeURIComponent(sceneName)}/`;
+const $ = id => document.getElementById(id);
+const FLY_HELP = "Fly: WASD to move, E/Space up, Q/C down, Shift for speed, drag to look, wheel to push forward/back, click an item to name it. F walks from where you're looking. L toggles game lighting.";
+$('keys').textContent = FLY_HELP;
 
 const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight);
@@ -33,6 +39,7 @@ document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1d1e21);
 const cam = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.05, 500);
 cam.position.set(18, 22, 18);
+addEventListener('resize', () => { cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
 // ---------- Free-fly camera (default mode): WASD + drag to look, no collision ----------
 const fly = {
@@ -48,12 +55,12 @@ const fly = {
 };
 let drag = null;  // {x, y, moved} while a mouse button is held in fly mode
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
-renderer.domElement.addEventListener('pointerdown', e => { if (!walking) { drag = {x: e.clientX, y: e.clientY, moved: 0}; renderer.domElement.setPointerCapture(e.pointerId); } });
+renderer.domElement.addEventListener('pointerdown', e => { if (!walking || !plc.isLocked) { if (walking) fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; renderer.domElement.setPointerCapture(e.pointerId); } });
 renderer.domElement.addEventListener('pointermove', e => {
   if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
   drag.moved += Math.abs(dx) + Math.abs(dy);
-  fly.yaw -= dx * 0.004; fly.pitch = THREE.MathUtils.clamp(fly.pitch - dy * 0.004, -1.55, 1.55); fly.apply();
+  fly.yaw -= dx * 0.004; fly.pitch = THREE.MathUtils.clamp(fly.pitch - dy * 0.004, -1.55, 1.55); fly.apply();  // walk mode looks the same way
 });
 renderer.domElement.addEventListener('pointerup', () => { setTimeout(() => drag = null); });
 renderer.domElement.addEventListener('wheel', e => {
@@ -69,35 +76,47 @@ function flyStep(dt) {
   if (keys.KeyE || keys.Space) v.y += 1; if (keys.KeyQ || keys.KeyC) v.y -= 1;
   if (v.lengthSq()) cam.position.addScaledVector(v.normalize(), fly.speed * (keys.ShiftLeft || keys.ShiftRight ? 3 : 1) * dt);
 }
-scene.add(new THREE.HemisphereLight(0xffffff, 0x555560, 1.8));
+
+// ---------- Lighting: Flat (even, for editing) or Lit (the game's own lamps/windows) ----------
+const hemi = new THREE.HemisphereLight(0xffffff, 0x555560, 1.8); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(10, 20, 6); scene.add(sun);
-addEventListener('resize', () => { cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+const gameLights = [];  // three.js lights that came from the game (furniture, ceiling lamps, windows)
+// Game light units -> three.js (physically based, decay 2). Tuned by eye; see docs/FORMATS.md.
+const LIGHT_SCALE = {point: 12, spot: 20, plane: 3, line: 6};
+const RANGE_SCALE = 7;  // metres of reach per game "range" unit; limits light leaking through floors
+let lit = localStorage.getItem('lit') === '1';
+$('expo').value = localStorage.getItem('exposure') || 1.2;
+function applyLighting() {
+  for (const l of gameLights) l.visible = lit;
+  hemi.intensity = lit ? 0.6 : 1.8;
+  hemi.color.set(lit ? 0xfff2e0 : 0xffffff); hemi.groundColor.set(lit ? 0x3a3530 : 0x555560);
+  sun.visible = !lit;
+  renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+  renderer.toneMappingExposure = lit ? +$('expo').value : 1;
+  $('lit').classList.toggle('on', lit); $('expoRow').style.display = lit ? '' : 'none';
+}
+function setupGameLight(l) {
+  const g = l.userData.game || {}; // raw game values from the glb (KHR_lights_punctual extras)
+  l.intensity = (g.intensity ?? 1) * (LIGHT_SCALE[g.type] ?? 4);
+  l.distance = Math.max(2, (g.range || 1) * RANGE_SCALE);
+  l.decay = 2;
+  if (l.isSpotLight) {  // after cloning, point the light at its own (cloned) target child again
+    let t = l.children.find(c => !c.isLight);
+    if (!t) { t = new THREE.Object3D(); t.position.set(0, 0, -1); l.add(t); }
+    l.target = t; l.penumbra = 0.5;
+  }
+  gameLights.push(l);
+}
+$('lit').onclick = e => { e.currentTarget.blur(); toggleLit(); };
+$('expo').oninput = () => { localStorage.setItem('exposure', $('expo').value); applyLighting(); };
+function toggleLit() { lit = !lit; localStorage.setItem('lit', lit ? '1' : '0'); applyLighting(); }
 
 // MakePlace saves use Unreal axes (Z up, left-handed). three.js is Y up, right-handed.
 const toThreePos = l => new THREE.Vector3(l[0], l[2], l[1]);
 const toThreeQuat = q => new THREE.Quaternion(-q[0], -q[2], -q[1], q[3]);
 
-const data = await (await fetch(base + 'scene.json')).json();
-document.getElementById('title').textContent = data.name;
-const loader = new GLTFLoader();
-const ids = [...new Set(data.items.map(i => i.model || String(i.id)))];  // model = item id + wallpaper/flooring variant
-const protos = {};
-await Promise.all(ids.map(id => loader.loadAsync(`${base}models/${id}.glb`).then(g => protos[id] = g.scene).catch(() => {})));
-
-const root = new THREE.Group(); scene.add(root);
-const objs = [];
-for (const it of data.items) {
-  const p = protos[it.model || String(it.id)]; if (!p) continue;
-  const o = p.clone(true);
-  o.position.copy(toThreePos(it.loc)); o.quaternion.copy(toThreeQuat(it.rot));
-  o.scale.set(it.scale[0], it.scale[2], it.scale[1]);
-  o.userData = {...it, isItem: true}; root.add(o); objs.push(o);
-  const hex = it.color ? it.color.slice(0, 6) : it.defaultColor;  // dye, else the item's default stain
-  applyDye(o, hex ? new THREE.Color('#' + hex) : null);
-}
-
 // Dyeable (bgcolorchange) materials: the texture alpha is a dye mask.
-// colour = texture.rgb * mix(1, dye, alpha); undyed items use the material's default colour.
+// colour = texture.rgb * mix(1, dye, alpha); undyed items use the item's default stain, else the material colour.
 function applyDye(obj, dye) {
   obj.traverse(m => {
     if (!m.isMesh || !m.material.userData.dyeable || !m.material.userData.defaultColor) return;
@@ -116,30 +135,103 @@ function applyDye(obj, dye) {
     m.material = mat;
   });
 }
-document.getElementById('stat').textContent = `${objs.length} items, ${ids.length} unique models`;
 
-// House shell (walls, floors, stairs, lamps) is already in game coordinates.
-// Front-face-only rendering hides walls/ceilings facing the camera: a "dollhouse" cutaway.
-let shell = null;
-try {
-  shell = (await loader.loadAsync(base + 'shell.glb')).scene;
-  shell.traverse(m => { if (m.isMesh) m.material.side = THREE.FrontSide; });
-  applyDye(shell, null);
-  scene.add(shell);
-} catch (e) { console.warn('no shell', e); }
+// ---------- Assets from the local server (built from the game install on first use) ----------
+const loader = new GLTFLoader();
+const protos = new Map();  // model url -> Promise<THREE.Object3D|null>, shared by every save
+function proto(url) {
+  if (!protos.has(url)) protos.set(url, loader.loadAsync(url).then(g => g.scene).catch(e => { console.warn(url, e); return null; }));
+  return protos.get(url);
+}
+let catalog = null;  // itemId -> {name, defaultColor}
+async function loadCatalog() {
+  const c = await (await fetch('/api/catalog')).json();
+  const stains = new Map(c.stains.map(s => [s.id, s.color]));
+  catalog = new Map(c.furniture.map(f => [f.item, {name: f.name, defaultColor: f.defaultStain ? stains.get(f.defaultStain) : null}]));
+}
+/** Every furniture entry of a MakePlace save, attachments (items on tables etc.) included. */
+function saveItems(list) { return (list || []).flatMap(x => [x, ...saveItems(x.attachments)]); }
+const modelUrl = x => `/api/model/${x.itemId}` + (x.properties?.material?.itemId ? `?material=${x.properties.material.itemId}` : '');
 
-const box = new THREE.Box3().setFromObject(root); const ctr = box.getCenter(new THREE.Vector3());
-cam.position.copy(ctr).add(new THREE.Vector3(14, 16, 14)); fly.lookAt(ctr);
+// ---------- The open house ----------
+const root = new THREE.Group(); scene.add(root);
+let shell = null, objs = [], colliders = [], openSeq = 0;
+
+async function openSave(save, name) {
+  const seq = ++openSeq;
+  if (walking) toggleWalk();
+  root.clear(); if (shell) scene.remove(shell); shell = null; objs = []; colliders = []; gameLights.length = 0;
+  $('title').textContent = name; $('pick').textContent = 'Click an item to see its name.';
+  if (!catalog) await loadCatalog();
+  const items = saveItems(save.interiorFurniture);
+  const urls = [...new Set(items.map(modelUrl))];
+  let done = 0;
+  const status = () => $('stat').textContent = done < urls.length ? `Loading models ${done}/${urls.length}…` : `${objs.length} items, ${urls.length} unique models`;
+  status();
+  const shellReq = fetch('/api/shell', {method: 'POST', body: JSON.stringify({houseSize: save.houseSize, interiorFixture: save.interiorFixture})})
+    .then(r => r.ok ? r.arrayBuffer() : null).then(b => b && loader.parseAsync(b, '')).catch(e => console.warn('shell', e));
+  await Promise.all(urls.map(u => proto(u).then(() => { done++; status(); })));
+  if (seq !== openSeq) return;  // another save was opened meanwhile
+
+  // Locations are in metres × interiorScale (older saves use 100, i.e. centimetres; newer ones 1).
+  const unit = 1 / (save.interiorScale || 1);
+  for (const x of items) {
+    const p = await proto(modelUrl(x)); if (!p) continue;
+    const o = p.clone(true), t = x.transform;
+    o.position.copy(toThreePos(t.location).multiplyScalar(unit)); o.quaternion.copy(toThreeQuat(t.rotation));
+    o.scale.set(t.scale[0], t.scale[2], t.scale[1]);
+    const color = x.properties?.color;
+    o.userData = {isItem: true, id: x.itemId, name: x.name || catalog.get(x.itemId)?.name, color};
+    const hex = color ? color.slice(0, 6) : catalog.get(x.itemId)?.defaultColor;  // dye, else the default stain
+    applyDye(o, hex ? new THREE.Color('#' + hex) : null);
+    o.traverse(l => l.isLight && setupGameLight(l));
+    root.add(o); objs.push(o);
+  }
+  // House shell (walls, floors, stairs, lamps, doors, windows) is in game coordinates.
+  // Front-face-only rendering hides walls/ceilings facing the camera: a "dollhouse" cutaway.
+  const gltf = await shellReq;
+  if (seq !== openSeq) return;
+  if (gltf) {
+    shell = gltf.scene;
+    shell.traverse(m => { if (m.isMesh) m.material.side = THREE.FrontSide; if (m.isLight) setupGameLight(m); });
+    applyDye(shell, null);
+    scene.add(shell);
+  }
+  status(); applyLighting(); buildColliders();
+  const ctr = new THREE.Box3().setFromObject(root).getCenter(new THREE.Vector3());
+  cam.position.copy(ctr).add(new THREE.Vector3(14, 16, 14)); fly.lookAt(ctr);
+}
+
+// ---------- Choosing a save: list from the server's saves folder, file picker, or drag & drop ----------
+const params = new URLSearchParams(location.search);
+async function openNamed(file) {
+  $('stat').textContent = 'Loading…';
+  const save = await (await fetch('/api/saves/' + encodeURIComponent(file))).json();
+  params.set('save', file); history.replaceState(null, '', '?' + params);
+  await openSave(save, file);
+}
+async function openLocal(f) {
+  try { await openSave(JSON.parse(await f.text()), f.name); $('saves').value = ''; }
+  catch (e) { $('stat').textContent = `Couldn't open ${f.name}: ${e.message}`; }
+}
+$('saves').onchange = () => $('saves').value && openNamed($('saves').value);
+$('open').onclick = () => $('file').click();
+$('file').onchange = () => $('file').files[0] && openLocal($('file').files[0]);
+addEventListener('dragover', e => { e.preventDefault(); $('drop').style.display = 'flex'; });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').style.display = 'none'; });
+addEventListener('drop', e => { e.preventDefault(); $('drop').style.display = 'none'; const f = e.dataTransfer.files[0]; if (f) openLocal(f); });
 
 // ---------- Collision world: every shell + furniture mesh, BVH-accelerated, double-sided ----------
-scene.updateMatrixWorld(true);
-const colliders = [];
-for (const g of [shell, root]) g?.traverse(m => {
-  if (!m.isMesh) return;
-  if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();  // geometry is shared between clones
-  const wb = new THREE.Box3().setFromObject(m);
-  colliders.push({m, wb, inv: m.matrixWorld.clone().invert(), nm: new THREE.Matrix3().getNormalMatrix(m.matrixWorld)});
-});
+function buildColliders() {
+  scene.updateMatrixWorld(true);
+  colliders = [];
+  for (const g of [shell, root]) g?.traverse(m => {
+    if (!m.isMesh) return;
+    if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();  // geometry is shared between clones
+    const wb = new THREE.Box3().setFromObject(m);
+    colliders.push({m, wb, inv: m.matrixWorld.clone().invert(), nm: new THREE.Matrix3().getNormalMatrix(m.matrixWorld)});
+  });
+}
 const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 const _ray = new THREE.Ray(), _lr = new THREE.Ray(), _p = new THREE.Vector3();
 /** Nearest hit along a world ray between `near` and `far` metres: {dist, point, normal, obj} or null.
@@ -178,17 +270,31 @@ const plc = new PointerLockControls(cam, renderer.domElement);
 const player = {feet: new THREE.Vector3(), vy: 0, grounded: false};
 const keys = {};
 let walking = false;
-addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyF' && !e.repeat) toggleWalk(); });
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+  keys[e.code] = true;
+  if (e.repeat) return;
+  if (e.code === 'KeyF') toggleWalk();
+  if (e.code === 'KeyL') toggleLit();
+});
 addEventListener('keyup', e => { keys[e.code] = false; });
-document.getElementById('walk').onclick = e => { e.currentTarget.blur(); toggleWalk(); };
-plc.addEventListener('unlock', () => { document.getElementById('keys').textContent = walkHelp('Click the view to look around again.'); });
-plc.addEventListener('lock', () => { document.getElementById('keys').textContent = walkHelp('Esc releases the mouse.'); });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+$('walk').onclick = e => { e.currentTarget.blur(); toggleWalk(); };
+plc.addEventListener('unlock', () => { if (walking) $('keys').textContent = walkHelp('Click the view to look around again.'); });
+plc.addEventListener('lock', () => { $('keys').textContent = walkHelp('Esc releases the mouse.'); });
+// Mouse capture for walk mode. Some embedded browsers refuse it; then dragging looks around instead.
+let lockRefused = false;
+function requestLock() {
+  try { const p = renderer.domElement.requestPointerLock(); if (p?.catch) p.catch(() => lockFailed()); } catch { lockFailed(); }
+}
+function lockFailed() { lockRefused = true; if (walking) $('keys').textContent = walkHelp('Drag to look around (mouse capture unavailable here).'); }
+document.addEventListener('pointerlockerror', lockFailed);
 const walkHelp = s => `Walk: WASD to move, Shift to run, Space to jump, mouse to look, click to name an item. ${s} F returns to fly mode.`;
 
 function toggleWalk() {
   walking = !walking;
-  document.getElementById('walk').classList.toggle('on', walking);
-  document.getElementById('cross').style.display = walking ? 'block' : 'none';
+  $('walk').classList.toggle('on', walking);
+  $('cross').style.display = walking ? 'block' : 'none';
   if (walking) {
     // Start where the camera is looking: the first surface hit, then drop to the floor beneath it.
     const dir = cam.getWorldDirection(new THREE.Vector3());
@@ -199,12 +305,12 @@ function toggleWalk() {
     cam.position.copy(player.feet).setY(player.feet.y + EYE);
     cam.lookAt(cam.position.clone().add(look));
     cam.fov = 70; cam.updateProjectionMatrix();
-    document.getElementById('keys').textContent = walkHelp('Click the view to capture the mouse.');
+    $('keys').textContent = walkHelp('Click the view to capture the mouse.');
   } else {
     plc.unlock();
     cam.fov = 50; cam.updateProjectionMatrix();
     fly.sync();  // keep the view: fly on from exactly where you were standing
-    document.getElementById('keys').textContent = "Fly: WASD to move, E/Space up, Q/C down, Shift for speed, drag to look, wheel to push forward/back, click an item to name it. F walks from where you're looking.";
+    $('keys').textContent = FLY_HELP;
   }
 }
 
@@ -260,13 +366,14 @@ function walkStep(dt) {
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
 function showPick(o) {
   while (o && !o.userData.isItem) o = o.parent;
-  document.getElementById('pick').textContent = o
+  $('pick').textContent = o
     ? `${o.userData.name} (item ${o.userData.id})` + (o.userData.color ? ` dye #${o.userData.color.slice(0,6)}` : '')
     : 'Nothing there.';
 }
 renderer.domElement.addEventListener('click', e => {
   if (walking) {
-    if (!plc.isLocked) { plc.lock(); return; }
+    if (drag && drag.moved > 4) return;
+    if (!plc.isLocked && !lockRefused) { requestLock(); return; }
     const hit = castFirst(cam.position, cam.getWorldDirection(new THREE.Vector3()), 30);
     showPick(hit?.obj); return;
   }
@@ -275,7 +382,9 @@ renderer.domElement.addEventListener('click', e => {
   const hit = ray.intersectObjects(objs.filter(o => o.visible), true)[0]; if (hit) showPick(hit.object);
 });
 
-window.__ready = true; window.__v = {cam, fly, flyStep, THREE, root, objs, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys};
+window.__v = {cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
+  toggleLit, gameLights, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
+applyLighting();
 const clock = new THREE.Clock();
 (function loop() {
   requestAnimationFrame(loop);
@@ -283,4 +392,12 @@ const clock = new THREE.Clock();
   if (walking) walkStep(dt); else flyStep(dt);
   renderer.render(scene, cam);
 })();
+
+// Start: fill the saves list, open ?save=… or the newest save.
+const saves = await (await fetch('/api/saves')).json().catch(() => []);
+$('saves').innerHTML = '<option value="">— MakePlace saves —</option>' + saves.map(s => `<option>${s.replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;')}</option>`).join('');
+const first = params.get('save') && saves.includes(params.get('save')) ? params.get('save') : saves[0];
+if (first) { $('saves').value = first; openNamed(first); }
+else $('stat').textContent = 'Open a MakePlace save (button or drag & drop).';
+window.__ready = true;
 </script></body></html>

@@ -154,6 +154,27 @@ These are layer files listing instanced objects. We don't parse the full layer s
 - The transform is the 9 floats at `p + 12`: translation xyz, rotation Euler XYZ (radians; matrix = Rx·Ry·Rz), scale xyz.
 - SharedGroups nest. We recurse up to depth 4 and skip `lightshaft` paths.
 
+**Lights** are layer instances of type 3, in the same files (furniture sgbs, lamp sgbs, door/window sgbs).
+- The common header and transform are as above. Then:
+
+  | Offset | Field |
+  |---|---|
+  | +48 | u32 light type: 1 directional, 2 point, 3 spot, 4 plane (area light, e.g. windows), 5 line, 6 fake specular, 7 aquarium effects |
+  | +52 | f32 attenuation |
+  | +56 | f32 range rate |
+  | +60 | u32 point light type |
+  | +64 | f32 cone attenuation coefficient |
+  | +68 | f32 cone degrees |
+  | +72 | u32 texture path offset |
+  | +76 | u8[4] colour (sRGB RGBA) |
+  | +80 | f32 intensity |
+
+- Spot and plane lights shine along the light's local **+Z**. They're mostly stored rotated +90° about X, i.e. pointing down.
+- We read them by scanning for type-3 objects with a plausible transform and parameters (`sgb.lights`).
+- Typical values: ceiling lamp = point, intensity 4, range 1. Window = plane, 10, cone 50°.
+- The interior level `bg.lgb` itself only has one helper light under the house. The room light comes from the fixtures and furniture.
+- Exported as glTF `KHR_lights_punctual` inside each model, with the raw game values in `extras.game`. The viewer maps them to three.js units (`LIGHT_SCALE`, `RANGE_SCALE` in `web/index.html`, tuned by eye).
+
 **Default stain (undyed colour) of dyeable furniture:**
 - Let `o = u32(0x14 + 11*4) + 0x14`. That is entry 11 of the scene header that starts at 0x14.
 - If `bytes[o+1..o+4] == 00 FF 00`, then `bytes[o]` is a **Stain row id**. 0 means no default; use the material colour.
@@ -215,6 +236,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - 0x8981D4D9: detail-texture layer index into `bgcommon/nature/detail/texture/detail_d_array.tex`. These are grain masks with no colour, so we ignore them.
 - **Shader keys:**
   - `0x4F4F0636 = 0xBD94649A`: diffuse × vertex colour × 2 (vertex colour 127 = neutral). Used e.g. for pink flowers.
+- **Normal maps** (`_n.tex`, mostly BC1): only X/Y are stored, in red/green, in the DirectX convention (blue is not Z). For glTF, rebuild Z = √(1 − x² − y²) and flip green.
 - **Shaders:**
   - `bgcolorchange.shpk`: dyeable. **Texture alpha is the dye mask**: `rgb × mix(1, dyeColor, alpha)`. dyeColor is the item's dye, else its default stain (section 5), else `g_DiffuseColor`.
   - `lightshaft.shpk`: light-beam geometry. Don't render it.
@@ -247,7 +269,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - `properties.material = {name, itemId}` is wallpaper/flooring applied to an item, e.g. Blank Minimalist Partition. Resolve the item via `Item[14]` → `HousingInterior` (key, type 9 = wall / 10 = floor). It replaces the placeholder material `bgcommon/hou/dyna/mat/wl/0000/…` (or `fl/0000`) on the item's material-change meshes.
 - **`interiorFixture[]`:** `{type, level, itemId, name}`. `type: "District"` gives the interior style. `level` is "Basement", "Ground Floor" or "Upper Floor".
 - **`houseSize`:** "Small", "Medium" or "Large".
-- **Units** are metres, the same as the game, with no ×100 Unreal scaling.
+- **Units:** locations are in metres × `interiorScale` (`exteriorScale` outdoors). Older saves use 100 (centimetres), newer ones 1. `scale` is not affected.
 - **Axes** are Unreal's: Z-up and left-handed.
   - Position: `(x, y, z)` → three.js `(x, z, y)`.
   - Quaternion: `(-qx, -qz, -qy, qw)`.
@@ -256,11 +278,12 @@ These are layer files listing instanced objects. We don't parse the full layer s
 
 ## 10. Known gaps
 
-- Normal/specular maps, ColorMap1 blending and crest textures are not used yet.
+- Specular maps, ColorMap1 blending and crest textures are not used yet. Lights cast no shadows, and the game's environment/ambient settings aren't read (the fill light is ours).
 
-## 11. Re-import checklist after a game patch
+## 11. After a game patch
 
-1. `python importer/catalog.py web/catalog.json` writes all housing items with the game version stamped. Diff it against the previous catalog to see new items.
-2. If it crashes or the names look wrong, a sheet's columns moved. Fix the constants at the top of `catalog.py`, `house.py` and `shell.py`, and update the table in section 3.
-3. If the furniture count drops sharply, check the SGB heuristic (section 5) and the asset path patterns (section 4).
-4. Re-export saves with `python importer/house.py <save.json> web/scenes/<name>` and `python importer/shell.py <save.json> web/scenes/<name>`.
+The editor server builds everything on demand from the installed game. The cache folder is named after the game version (`cache/<version>-b<build>/`), so a patch automatically means fresh builds. New items work as soon as the catalog is rebuilt, which also happens automatically.
+
+1. If the server log shows build errors or names look wrong, a sheet's columns probably moved. Fix the constants in `importer/catalog.py`, `library.py` and `shell.py`, and update section 3.
+2. If items go missing, check the SGB heuristic (section 5) and the asset paths (section 4).
+3. If you change what the builders output, bump `BUILD` in `importer/library.py` so old caches aren't reused.

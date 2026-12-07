@@ -1,6 +1,5 @@
-# Generated from the game install: rebuild with importer/ (see README)
-web/scenes/
-web/catalog.json
+# Built from the game install by server.py (see README)
+cache/
 
 # Python
 __pycache__/

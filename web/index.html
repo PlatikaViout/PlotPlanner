@@ -267,7 +267,8 @@ async function openSave(save, name, fromServer = false) {
   select(null); undoStack.length = 0; redoStack.length = 0; dirty.clear(); edited = false;
   if (walking) toggleWalk();
   root.clear(); if (shell) scene.remove(shell); shell = null; objs = []; colliders = []; gameLights.length = 0; glowMats.clear(); setAmbient(null);
-  cur = {save, name, server: fromServer, own: false}; updateTitle(); $('pick').textContent = 'Click an item to select it.';
+  // Locations are in metres × interiorScale (older saves use 100, i.e. centimetres; newer ones 1).
+  cur = {save, name, server: fromServer, own: false, unit: 1 / (save.interiorScale || 1)}; updateTitle(); $('pick').textContent = 'Click an item to select it.';
   if (!catalog) await loadCatalog();
   const items = saveItems(save.interiorFurniture);
   const urls = [...new Set(items.map(modelUrl))];
@@ -279,12 +280,11 @@ async function openSave(save, name, fromServer = false) {
   await Promise.all(urls.map(u => proto(u).then(() => { done++; status(); })));
   if (seq !== openSeq) return;  // another save was opened meanwhile
 
-  // Locations are in metres × interiorScale (older saves use 100, i.e. centimetres; newer ones 1).
-  cur.unit = 1 / (save.interiorScale || 1);
   // Attachments (items placed on a table etc.) are stored inside their parent's entry, with absolute transforms.
   async function place(list, parent) {
     for (const x of list) {
       const p = await proto(modelUrl(x));
+      if (seq !== openSeq) return;  // another save was opened while this one was being placed
       let o = null;
       if (p) {
         o = makeItem(p, x);
@@ -296,6 +296,7 @@ async function openSave(save, name, fromServer = false) {
     }
   }
   await place(save.interiorFurniture || [], null);
+  if (seq !== openSeq) return;
   // House shell (walls, floors, stairs, lamps, doors, windows) is in game coordinates.
   // Front-face-only rendering hides walls/ceilings facing the camera: a "dollhouse" cutaway.
   const gltf = await shellReq;
@@ -315,15 +316,23 @@ async function openSave(save, name, fromServer = false) {
 
 // ---------- Choosing a save: list from the server's saves folder, file picker, or drag & drop ----------
 const params = new URLSearchParams(location.search);
+/** Show an error with where it happened (first stack frame), and log it in full. */
+function openFailed(name, e) {
+  console.error(e);
+  const at = (e.stack || '').split('\n').map(l => l.match(/(\/[^/\s]*:\d+:\d+)\)?$/)?.[1]).find(Boolean);
+  $('stat').textContent = `Couldn't open ${name}: ${e.message}` + (at ? ` (at ${at})` : '');
+}
 async function openNamed(file) {
   $('stat').textContent = 'Loading…';
-  const save = await (await fetch('/api/saves/' + encodeURIComponent(file))).json();
-  params.set('save', file); history.replaceState(null, '', '?' + params);
-  await openSave(save, file, true);
+  try {
+    const save = await (await fetch('/api/saves/' + encodeURIComponent(file))).json();
+    params.set('save', file); history.replaceState(null, '', '?' + params);
+    await openSave(save, file, true);
+  } catch (e) { openFailed(file, e); }
 }
 async function openLocal(f) {
   try { await openSave(JSON.parse(await f.text()), f.name); $('saves').value = ''; }
-  catch (e) { $('stat').textContent = `Couldn't open ${f.name}: ${e.message}`; }
+  catch (e) { openFailed(f.name, e); }
 }
 $('saves').onchange = () => $('saves').value && openNamed($('saves').value);
 $('open').onclick = () => $('file').click();

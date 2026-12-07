@@ -571,16 +571,44 @@ renderer.domElement.addEventListener('click', e => {
 const tc = new TransformControls(cam, renderer.domElement);
 tc.setSpace('world'); tc.size = 0.8;
 scene.add(tc.getHelper());
-const selBox = new THREE.Box3Helper(new THREE.Box3(), 0xffcc33); selBox.visible = false; scene.add(selBox);
 let sel = null, gizmoUsed = false, snapOn = localStorage.getItem('snap') === '1';
 const SNAP_MOVE = 0.1, SNAP_TURN = THREE.MathUtils.degToRad(15);
 const undoStack = [], redoStack = [], dirty = new Set();  // dirty: items whose transform must be written on save
 
+// The selected item is tinted instead of boxed. Floor items, while Settle is on: red if letting go here settles
+// it onto the floor, green if it would float. Any other item, or with Settle off: yellow.
+const TINT_SNAP = new THREE.Color(0xdd3333), TINT_FLOAT = new THREE.Color(0x22cc55), TINT_SEL = new THREE.Color(0xddaa22);
+let tinted = null, tintedObj = null;  // [[mesh, its own material]] while the selected item wears tinted copies
+function tint(o, color) {
+  if (tintedObj !== o) {
+    untint();
+    tinted = []; tintedObj = o;
+    o.traverse(m => {
+      if (!m.isMesh) return;
+      tinted.push([m, m.material]);
+      m.material = Array.isArray(m.material) ? m.material.map(x => x.clone()) : m.material.clone();
+    });
+  }
+  for (const [m] of tinted) for (const mat of [].concat(m.material)) {
+    if (!mat.emissive) continue;
+    mat.emissive.copy(color); mat.emissiveMap = null; mat.emissiveIntensity = 0.5; mat.needsUpdate = true;
+  }
+}
+function untint() {
+  if (!tinted) return;
+  for (const [m, own] of tinted) { for (const x of [].concat(m.material)) x.dispose(); m.material = own; }
+  tinted = tintedObj = null;
+}
+function showSettle() {
+  if (!sel) return untint();
+  tint(sel, floatOn && sel.userData.minFloat ? (settleTarget(sel) ? TINT_SNAP : TINT_FLOAT) : TINT_SEL);
+}
 function select(o) {
   sel = o;
   if (o) { tc.attach(o); $('pick').textContent = describe(o); }
   else { tc.detach(); $('pick').textContent = 'Click an item to select it.'; }
-  tc.getHelper().visible = !!o && !walking; selBox.visible = !!o;
+  tc.getHelper().visible = !!o && !walking;
+  showSettle();
 }
 function describe(o) {
   const m = meta.get(o), n = m?.attached.length;
@@ -632,33 +660,6 @@ function settle(o) {
   if (p) o.position.copy(o.parent.worldToLocal(p));
 }
 
-// While a floor item is dragged it shows green if it will settle onto the floor when let go, red if it will float.
-const TINT_SNAP = new THREE.Color(0x22cc55), TINT_FLOAT = new THREE.Color(0xdd3333);
-let tinted = null;  // [[mesh, its own material]] while the dragged item wears tinted copies
-function tint(o, color) {
-  if (!tinted) {
-    tinted = [];
-    o.traverse(m => {
-      if (!m.isMesh) return;
-      tinted.push([m, m.material]);
-      m.material = Array.isArray(m.material) ? m.material.map(x => x.clone()) : m.material.clone();
-    });
-  }
-  for (const [m] of tinted) for (const mat of [].concat(m.material)) {
-    if (!mat.emissive) continue;
-    mat.emissive.copy(color); mat.emissiveMap = null; mat.emissiveIntensity = 0.5; mat.needsUpdate = true;
-  }
-}
-function untint() {
-  if (!tinted) return;
-  for (const [m, own] of tinted) { for (const x of [].concat(m.material)) x.dispose(); m.material = own; }
-  tinted = null;
-}
-function showSettle() {
-  if (dragState && sel && tc.mode === 'translate' && floatOn && sel.userData.minFloat)
-    tint(sel, settleTarget(sel) ? TINT_SNAP : TINT_FLOAT);
-  else untint();
-}
 function moveAttachments() {
   sel.updateMatrix();
   for (const [x, rel] of dragState.rel) {
@@ -675,8 +676,8 @@ tc.addEventListener('dragging-changed', e => {
     dragState = {before: snapshot(sel),
       rel: fam.slice(1).map(x => { x.updateMatrix(); return [x, inv.clone().multiply(x.matrix)]; })};
   } else if (dragState) {
-    untint();
     if (tc.mode === 'translate') { settle(sel); moveAttachments(); }  // let go: settle onto the floor if near it
+    showSettle();
     const after = snapshot(sel), before = dragState.before;
     if (after.some(([x, p, q], i) => !p.equals(before[i][1]) || !q.equals(before[i][2]))) {
       record({undo: () => restore(before), redo: () => restore(after)}, after.map(a => a[0]));
@@ -731,6 +732,7 @@ function deleteSelected() {
 }
 /** Copy of an item (and what stands on it) for a copied save entry. */
 function cloneItem(o, entry, list, parent) {
+  if (tintedObj === o) untint();  // copy the item's own materials, not the selection tint
   const c = o.clone(true);
   c.traverse(l => { if (l.isLight) setupGameLight(l, false); });
   const m = meta.get(o);
@@ -815,7 +817,6 @@ const clock = new THREE.Clock();
   requestAnimationFrame(loop);
   const dt = Math.min(clock.getDelta(), 0.05);
   if (walking) walkStep(dt); else flyStep(dt);
-  if (sel) selBox.box.setFromObject(sel);
   if (lit && useAO) composer.render(); else renderer.render(scene, cam);
 })();
 

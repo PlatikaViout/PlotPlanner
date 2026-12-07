@@ -575,8 +575,8 @@ let sel = null, gizmoUsed = false, snapOn = localStorage.getItem('snap') === '1'
 const SNAP_MOVE = 0.1, SNAP_TURN = THREE.MathUtils.degToRad(15);
 const undoStack = [], redoStack = [], dirty = new Set();  // dirty: items whose transform must be written on save
 
-// The selected item is tinted instead of boxed. Floor items, while Settle is on: red if letting go here settles
-// it onto the floor, green if it would float. Any other item, or with Settle off: yellow.
+// The selected item is tinted instead of boxed. Floor items, while Settle is on: red if letting go here would move
+// it (onto the floor), green if it stays put (already on the floor, or floating). Other items, or Settle off: yellow.
 const TINT_SNAP = new THREE.Color(0xdd3333), TINT_FLOAT = new THREE.Color(0x22cc55), TINT_SEL = new THREE.Color(0xddaa22);
 let tinted = null, tintedObj = null;  // [[mesh, its own material]] while the selected item wears tinted copies
 function tint(o, color) {
@@ -601,7 +601,9 @@ function untint() {
 }
 function showSettle() {
   if (!sel) return untint();
-  tint(sel, floatOn && sel.userData.minFloat ? (settleTarget(sel) ? TINT_SNAP : TINT_FLOAT) : TINT_SEL);
+  if (!floatOn || !sel.userData.minFloat) return tint(sel, TINT_SEL);
+  const t = settleTarget(sel), moves = t && Math.abs(t.y - sel.getWorldPosition(new THREE.Vector3()).y) > 0.005;
+  tint(sel, moves ? TINT_SNAP : TINT_FLOAT);
 }
 function select(o) {
   sel = o;

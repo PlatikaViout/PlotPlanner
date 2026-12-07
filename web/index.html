@@ -94,14 +94,16 @@ const hemi = new THREE.HemisphereLight(0xffffff, 0x555560, 1.8); scene.add(hemi)
 const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(10, 20, 6); scene.add(sun);
 const gameLights = [];  // three.js lights that came from the game (furniture, ceiling lamps, windows)
 // The interior's own ambient light: the level's environment probe (spherical harmonics from the game's .amb).
-// It carries the warm "bounce" the game adds everywhere, brighter from below (the floor) than from the ceiling.
+// It carries the warm fill the game adds everywhere: brighter from above, so ceilings and undersides stay dark.
 const probe = new THREE.LightProbe(); probe.visible = false; scene.add(probe);
 let hasProbe = false;
 function setAmbient(sh) {
   hasProbe = !!sh;
   if (!sh) return;
   // Only the overall level (L0) and the up/down term (L1 y) are used: the other terms are tiny and their axis order is unverified.
-  probe.sh.coefficients.forEach((c, i) => c.set(...(i <= 1 ? sh[i] : [0, 0, 0])));
+  // The game's SH basis carries the Condon-Shortley sign (Y1-1 = -0.488 y); three.js uses +0.488 y, so L1 is negated.
+  // Checked against an in-game screenshot: the ceiling under the upper floor is dark in game.
+  probe.sh.coefficients.forEach((c, i) => c.set(...(i === 0 ? sh[0] : i === 1 ? sh[1].map(x => -x) : [0, 0, 0])));
 }
 // Game light units -> three.js. The game's lamps fall off more gently than real (inverse-square) light,
 // so decay is 1 (inverse-distance). Tuned by eye; see docs/FORMATS.md.

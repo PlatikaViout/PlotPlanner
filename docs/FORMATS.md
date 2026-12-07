@@ -181,7 +181,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
 - +48 u32 is the offset, from the instance, of the ambient `.amb` path. +52 u32 is the offset of the environment cubemap `.tex` path. Example: `bg/ffxiv/hou_xx/ind/h1i2/level/envl/evl10853841.amb` / `.tex`.
 - `.amb`: magic `AMB\0`, version 1, 284 bytes. 27 f32 at byte 172 are 9 spherical-harmonic coefficients for red, then 9 for green, then 9 for blue (linear).
   - Read by `sgb.env_locations` / `sgb.ambient_sh`. The shell stores them in the root node's `extras.ambientSH` (`[[r,g,b] x 9]`) and `extras.envMap`.
-  - The order of the L1 and L2 terms is not fully verified. The viewer uses L0 and the L1 y term, so the light is warmer from above and darker below, via a three.js `LightProbe` (`AMBIENT_SCALE`).
+  - The order of the L1 and L2 terms is not fully verified. The viewer uses L0 and the L1 y term, via a three.js `LightProbe` (`AMBIENT_SCALE`). The game's basis has the Condon-Shortley sign (Y1-1 = -0.488·y) and three.js's doesn't, so L1 is negated. The negative stored L1y then means brighter from above, which matches the dark ceilings seen in game.
   - Values are nearly the same across all interiors. h1i2: L0 = (0.364, 0.276, 0.197), L1y = (-0.127, -0.113, -0.096).
 - The `.tex` is a 256² BC7 cubemap (6 faces, 9 mips): the pre-captured room used for reflections. It isn't used yet.
 - The game's look is this ambient plus its lights, plus SSAO. The viewer imitates the SSAO with three.js `GTAOPass`. The game's own shaders (`.shpk`, DX11 bytecode) can't run in WebGL, so the lighting is reproduced, not ported.

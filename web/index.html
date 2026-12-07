@@ -6,7 +6,7 @@ body{margin:0;background:#1d1e21;color:#ddd;font:13px system-ui,sans-serif;overf
 #hud b{color:#fff} button,select{background:#333;color:#ddd;border:1px solid #555;border-radius:4px;padding:3px 8px;margin:4px 2px 0 0;cursor:pointer;font:inherit}
 select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;font-size:12px;margin-top:4px}
 .row{display:flex;align-items:center;gap:4px;flex-wrap:wrap} label{color:#aaa;font-size:12px}
-#cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fffc;box-shadow:0 0 2px #000;display:none}
+.sep{width:1px;align-self:stretch;margin:4px 3px 0;background:#555} #keys[hidden]{display:none}
 #list{position:absolute;top:8px;right:10px;width:min(260px,40vw);max-height:calc(100vh - 16px);display:flex;flex-direction:column;background:#000a;border-radius:6px;padding:8px 0 4px}
 #list.closed #items,#list.closed #filter,#list.closed #cats{display:none}
 #listHead{padding:0 10px;display:flex;align-items:center;gap:2px} #listHead button{margin-top:0}
@@ -18,7 +18,7 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 #housePanel{margin-top:6px;border-top:1px solid #444;padding-top:4px} #housePanel[hidden]{display:none}
 .hgrid{display:grid;grid-template-columns:auto 1fr;gap:2px 6px;align-items:center} .hgrid select{max-width:none;margin:0}
 #hLevels button{padding:1px 6px;font-size:12px}
-#dyeRow{margin-top:4px} #dyeRow[hidden]{display:none} #dyeNow{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-3px;margin-right:4px;box-shadow:0 0 0 1px #0008}
+#expoRow[hidden]{display:none} #dyeRow{margin-top:4px} #dyeRow[hidden]{display:none} #dyeNow{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-3px;margin-right:4px;box-shadow:0 0 0 1px #0008}
 #dyes{display:grid;grid-template-columns:repeat(16,18px);gap:2px;margin-top:4px} #dyes[hidden]{display:none}
 #dyes span{width:18px;height:18px;border-radius:3px;cursor:pointer;box-shadow:0 0 0 1px #0008} #dyes span:hover,#dyes span.on{box-shadow:0 0 0 2px #fff}
 #filter{margin:6px 10px 4px;background:#222;color:#ddd;border:1px solid #555;border-radius:4px;padding:3px 6px;font:inherit}
@@ -34,13 +34,13 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
   "three-mesh-bvh":"https://unpkg.com/three-mesh-bvh@0.8.3/build/index.module.js"}}</script>
 </head><body>
 <div id="hud"><b id="title">HousingEditor</b>
-<div class="row"><button id="open" title="Open a MakePlace save (or drag one onto the page)">Open…</button><button id="newBtn" title="Start a new, empty house design">New</button><input id="file" type="file" accept=".json" hidden></div>
+<div class="row"><button id="newBtn" title="Start a new, empty house design">New</button><button id="open" title="Open a MakePlace save (or drag one onto the page)">Open…</button><button id="saveBtn" title="Save (Ctrl+S)">Save</button><button id="saveAsBtn" title="Save under a new name (Ctrl+Shift+S)">Save as…</button><input id="file" type="file" accept=".json" hidden></div>
 <div id="stat">Loading…</div>
 <div id="pick">Click an item to see its name.</div>
-<div class="row"><button id="walk">Walk (F)</button><button id="lit">Lit (L)</button>
-<span id="expoRow" class="row"><label title="House lights (ceiling lamps, windows) and ambient light, like the in-game lighting level">Room <input id="roomLvl" type="range" min="0" max="2" step="0.05" value="1"></label>
-<label title="Lights and glow of placed furniture">Furniture <input id="furnLvl" type="range" min="0" max="2" step="0.05" value="1"></label></span></div>
-<div class="row" id="editRow"><button id="tMove" class="on" title="Move the selected item (G)">Move (G)</button><button id="tRot" title="Turn the selected item (R)">Rotate (R)</button><button id="snap" title="Snap to a 10 cm grid and 15° steps (X)">Snap (X)</button><button id="float" title="Floor items settle onto a surface near their base, as in MakePlace's minimum float height (H)">Settle (H)</button><button id="saveBtn" title="Save a copy next to the original (Ctrl+S)">Save</button><button id="houseBtn" title="The house itself: style, size, walls, floors, lights, door and windows">House</button></div>
+<div class="row" id="editRow"><button id="tMove" class="on" title="Move the selected item (G)">Move (G)</button><button id="tRot" title="Turn the selected item (R)">Rotate (R)</button><span class="sep"></span><button id="snap" title="Snap to the house grid: 10 cm and 15° steps (X)">Snap (X)</button><button id="float" title="Floor items settle onto a surface near their base, as in MakePlace's minimum float height (H)">Settle (H)</button></div>
+<div class="row"><button id="houseBtn" title="The house itself: style, size, walls, floors, lights, door and windows">House</button><span class="sep"></span><button id="walk" title="Walk around the house (F)">Walk (F)</button><button id="lit" title="The game's own lighting (L)">Lit (L)</button><button id="helpBtn" title="Show or hide the controls">?</button></div>
+<div id="expoRow" class="row"><label title="House lights (ceiling lamps, windows) and ambient light, like the in-game lighting level">Room <input id="roomLvl" type="range" min="0" max="2" step="0.05" value="1"></label>
+<label title="Lights and glow of placed furniture">Furniture <input id="furnLvl" type="range" min="0" max="2" step="0.05" value="1"></label></div>
 <div id="housePanel" hidden>
 <div class="hgrid"><label>Style</label><select id="hDistrict" title="Interior style"></select>
 <label>Size</label><select id="hSize"></select>
@@ -53,14 +53,13 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 <div id="houseStat" class="keys"></div></div>
 <div id="dyeRow" hidden><button id="dyeBtn" title="Dye the selected item"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" title="Back to the item's own colour">Undye</button>
 <div id="dyes" hidden></div></div>
-<div class="keys" id="keys"></div></div>
+<div class="keys" id="keys" hidden></div></div>
 <div id="list"><div id="listHead"><button id="tabPlaced" class="on" title="Furniture in this house">Placed <span id="count"></span></button><button id="tabCat" title="Every housing item in the game: click one to place it">Catalog</button><span id="listHide" title="Hide or show the list">–</span></div>
 <input id="filter" placeholder="Filter by name" spellcheck="false"><div id="cats" class="row" hidden></div><div id="items"></div></div>
-<div id="cross"></div><div id="drop">Drop a MakePlace save to open it</div>
+<div id="drop">Drop a MakePlace save to open it</div>
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
@@ -83,8 +82,10 @@ vec3 ACESFilmicToneMapping( vec3 color ) {
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 
 const $ = id => document.getElementById(id);
-const FLY_HELP = "Fly: WASD to move, E/Space up, Q/C down, Shift for speed, drag to look, wheel to push forward/back. Click an item to select it: drag the arrows to move it, G/R move or rotate, X snap, Del deletes, Ctrl+D duplicates, Ctrl+Z/Y undo/redo, Ctrl+S saves, Esc deselects. F walks from where you're looking. L toggles game lighting.";
+const FLY_HELP = "Fly: WASD to move, E/Space up, Q/C down, Shift for speed, hold the right or middle mouse button to look, wheel to push forward/back. Click an item to select it: drag the arrows to move it, G/R move or rotate, X snap, Del deletes, Ctrl+D duplicates, Ctrl+Z/Y undo/redo, Ctrl+S saves, Esc deselects. F walks from where you're looking. L toggles game lighting.";
 $('keys').textContent = FLY_HELP;
+$('keys').hidden = localStorage.getItem('help') !== '1'; $('helpBtn').classList.toggle('on', !$('keys').hidden);
+$('helpBtn').onclick = e => { e.currentTarget.blur(); const k = $('keys'); k.hidden = !k.hidden; localStorage.setItem('help', k.hidden ? '0' : '1'); e.currentTarget.classList.toggle('on', !k.hidden); };
 
 const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight);
@@ -156,16 +157,21 @@ const fly = {
   sync() { const e = new THREE.Euler().setFromQuaternion(cam.quaternion, 'YXZ'); this.yaw = e.y; this.pitch = e.x; },
   apply() { cam.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ')); },
 };
-let drag = null;  // {x, y, moved} while a mouse button is held in fly mode
+let drag = null;  // {x, y, moved} while the right or middle button is held
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
-renderer.domElement.addEventListener('pointerdown', e => { if (!walking && (tc.dragging || tc.axis)) return; if (!walking || !plc.isLocked) { if (walking) fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; renderer.domElement.setPointerCapture(e.pointerId); } });
+// The left button is for items (select, gizmo); the right or middle button turns the camera, in fly and walk mode.
+renderer.domElement.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });  // no autoscroll
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (e.button !== 1 && e.button !== 2) return;
+  fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; renderer.domElement.setPointerCapture(e.pointerId);
+});
 renderer.domElement.addEventListener('pointermove', e => {
   if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
   drag.moved += Math.abs(dx) + Math.abs(dy);
   fly.yaw -= dx * 0.004; fly.pitch = THREE.MathUtils.clamp(fly.pitch - dy * 0.004, -1.55, 1.55); fly.apply();  // walk mode looks the same way
 });
-renderer.domElement.addEventListener('pointerup', () => { setTimeout(() => drag = null); });
+renderer.domElement.addEventListener('pointerup', e => { if (e.button === 1 || e.button === 2) drag = null; });
 renderer.domElement.addEventListener('wheel', e => {
   if (walking) return; e.preventDefault();
   cam.position.addScaledVector(cam.getWorldDirection(new THREE.Vector3()), -Math.sign(e.deltaY) * 0.8);
@@ -232,7 +238,7 @@ function applyLighting() {
   sun.visible = !lit;
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
   renderer.toneMappingExposure = lit ? EXPOSURE : 1;
-  $('lit').classList.toggle('on', lit); $('expoRow').style.display = lit ? '' : 'none';
+  $('lit').classList.toggle('on', lit); $('expoRow').hidden = !lit;
 }
 function setupGameLight(l, room) {
   const g = l.userData.game || {}; // raw game values from the glb (KHR_lights_punctual extras)
@@ -395,13 +401,20 @@ function blankSave() {
     interiorFurniture: [], exteriorScale: 1, exteriorFixture: [], exteriorFurniture: [], properties: {},
   };
 }
-/** Start an empty design. `atStart`: the page just opened, so nothing to discard and no panel popping up. */
+/** A file name from the user, without characters files can't have; null if cancelled. */
+function askName(what, suggested) {
+  return prompt(`${what}: name of the design`, suggested)?.trim().replace(/[\\/:*?"<>|]/g, '') || null;
+}
+/** Start an empty design. `atStart`: the page just opened, so nothing to discard, no name asked, no panel popping up. */
 async function newDesign(atStart = false) {
   if (edited && !confirm('Discard unsaved changes?')) return;
+  const n = atStart ? null : askName('New house', 'New house');
+  if (!atStart && !n) return;
+  const file = (n || 'New house') + '.json';
   edited = false;
-  await openSave(blankSave(), 'New house.json');
-  if (cur.name !== 'New house.json') return;  // something else was opened meanwhile
-  cur.isNew = true;
+  await openSave(blankSave(), file);
+  if (cur.name !== file) return;  // something else was opened meanwhile
+  cur.isNew = true; cur.named = !!n;
   if (atStart) return;
   edited = true; updateTitle();  // unsaved until it has a name
   if ($('housePanel').hidden) $('houseBtn').click();  // pick size, style, floors first
@@ -597,7 +610,6 @@ function findFloor(from) {
 
 // ---------- First-person walk mode ----------
 const EYE = 1.55, RADIUS = 0.3, STEP = 0.45, GRAVITY = 20, JUMP = 5.5;
-const plc = new PointerLockControls(cam, renderer.domElement);
 const player = {feet: new THREE.Vector3(), vy: 0, grounded: false};
 const keys = {};
 let walking = false;
@@ -607,11 +619,11 @@ addEventListener('keydown', e => {
     const k = e.code;
     if (k === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
     else if (k === 'KeyY') { e.preventDefault(); redo(); }
-    else if (k === 'KeyS') { e.preventDefault(); saveEdits(); }
+    else if (k === 'KeyS') { e.preventDefault(); saveEdits(e.shiftKey); }
     else if (k === 'KeyD') { e.preventDefault(); duplicateSelected(); }
     return;
   }
-  if (!walking && !e.repeat) {
+  if (!e.repeat) {
     if (e.code === 'KeyG') return setTool('translate');
     if (e.code === 'KeyR') return setTool('rotate');
     if (e.code === 'KeyX') return toggleSnap();
@@ -627,36 +639,20 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 $('walk').onclick = e => { e.currentTarget.blur(); toggleWalk(); };
-plc.addEventListener('unlock', () => { if (walking) $('keys').textContent = walkHelp('Click the view to look around again.'); });
-plc.addEventListener('lock', () => { $('keys').textContent = walkHelp('Esc releases the mouse.'); });
-// Mouse capture for walk mode. Some embedded browsers refuse it; then dragging looks around instead.
-let lockRefused = false;
-function requestLock() {
-  try { const p = renderer.domElement.requestPointerLock(); if (p?.catch) p.catch(() => lockFailed()); } catch { lockFailed(); }
-}
-function lockFailed() { lockRefused = true; if (walking) $('keys').textContent = walkHelp('Drag to look around (mouse capture unavailable here).'); }
-document.addEventListener('pointerlockerror', lockFailed);
-const walkHelp = s => `Walk: WASD to move, Shift to run, Space to jump, mouse to look, click to name an item. ${s} F returns to fly mode.`;
+const WALK_HELP = 'Walk: WASD to move, Shift to run, Space to jump, hold the right or middle mouse button to look. Items are edited as in fly mode: click to select, drag the arrows to move. F returns to fly mode.';
 
 function toggleWalk() {
   walking = !walking;
   $('walk').classList.toggle('on', walking);
-  $('cross').style.display = walking ? 'block' : 'none';
-  tc.getHelper().visible = !walking && !!sel; tc.enabled = !walking;
   if (walking) {
-    // Start where the camera is looking: the first surface hit, then drop to the floor beneath it.
-    const dir = cam.getWorldDirection(new THREE.Vector3());
-    const hit = castFirst(cam.position, dir, 500);
-    const at = hit ? hit.point.clone().addScaledVector(dir, -RADIUS * 2) : cam.position.clone().addScaledVector(dir, 5);
-    player.feet.copy(findFloor(at.clone().setY(at.y + 0.2)) || at); player.vy = 0;
-    const look = new THREE.Vector3(dir.x, 0, dir.z).normalize();
-    cam.position.copy(player.feet).setY(player.feet.y + EYE);
-    cam.lookAt(cam.position.clone().add(look));
-    cam.fov = 70; cam.updateProjectionMatrix();
-    $('keys').textContent = walkHelp('Click the view to capture the mouse.');
+    // Walk on from right where the camera is; gravity takes over from here. A floor less than eye height
+    // below the camera is stood on at once instead of fallen through.
+    const under = castFirst(cam.position, DOWN, EYE);
+    player.feet.copy(cam.position).setY(under ? under.point.y : cam.position.y - EYE);
+    player.vy = 0; player.grounded = false; player.start = cam.position.clone();
+    cam.position.setY(player.feet.y + EYE);
+    $('keys').textContent = WALK_HELP;
   } else {
-    plc.unlock();
-    cam.fov = 50; cam.updateProjectionMatrix();
     fly.sync();  // keep the view: fly on from exactly where you were standing
     $('keys').textContent = FLY_HELP;
   }
@@ -705,7 +701,7 @@ function walkStep(dt) {
     player.feet.y = ground.point.y; player.vy = 0; player.grounded = true;
   } else {
     player.feet.y += dy; player.grounded = false;
-    if (player.feet.y < -50) toggleWalk();  // fell out of the house
+    if (player.feet.y < -50) { cam.position.copy(player.start); toggleWalk(); return; }  // fell out of the house: back to where the walk began
   }
   cam.position.set(player.feet.x, player.feet.y + EYE, player.feet.z);
 }
@@ -719,13 +715,6 @@ function showPick(o) {
     : 'Nothing there.';
 }
 renderer.domElement.addEventListener('click', e => {
-  if (walking) {
-    if (drag && drag.moved > 4) return;
-    if (!plc.isLocked && !lockRefused) { requestLock(); return; }
-    const hit = castFirst(cam.position, cam.getWorldDirection(new THREE.Vector3()), 30);
-    showPick(hit?.obj); return;
-  }
-  if (drag && drag.moved > 4) return;  // that was a look-drag, not a click
   if (gizmoUsed) { gizmoUsed = false; return; }  // the end of a gizmo drag, not a click
   mouse.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); ray.setFromCamera(mouse, cam);
   const hit = ray.intersectObjects(objs.filter(o => o.visible), true)[0];
@@ -782,7 +771,7 @@ function select(o) {
   sel = o;
   if (o) { tc.attach(o); $('pick').textContent = describe(o); }
   else { tc.detach(); $('pick').textContent = 'Click an item to select it.'; }
-  tc.getHelper().visible = !!o && !walking;
+  tc.getHelper().visible = !!o;
   showSettle(); markListSelection(); showDye();
 }
 function describe(o) {
@@ -804,6 +793,7 @@ $('tMove').onclick = e => { e.currentTarget.blur(); setTool('translate'); };
 $('tRot').onclick = e => { e.currentTarget.blur(); setTool('rotate'); };
 $('snap').onclick = e => { e.currentTarget.blur(); toggleSnap(); };
 $('saveBtn').onclick = e => { e.currentTarget.blur(); saveEdits(); };
+$('saveAsBtn').onclick = e => { e.currentTarget.blur(); saveEdits(true); };
 setTool('translate'); applySnap();
 
 /** An item and everything standing on it, recursively. */
@@ -972,13 +962,14 @@ function formatSave(v, ind = '') {
  *  - Where the browser has a save dialog (Chrome, Edge), it suggests "<name> (edited).json"; later saves go to
  *    the file chosen there without asking again.
  *  - Elsewhere (Firefox) the file is downloaded; the browser numbers repeated downloads of the same name. */
-async function saveEdits() {
+async function saveEdits(saveAs = false) {
   if (!cur.save) return;
   for (const o of dirty) if (meta.has(o)) writeTransform(o);
   dirty.clear();
   const text = formatSave(cur.save);
   const stem = cur.name.replace(/\.json$/i, '');
   let name = cur.own || cur.isNew || /\(edited\)$/.test(stem) ? cur.name : stem + ' (edited).json';
+  if (saveAs) cur.handle = null;  // ask where and under what name, even if this design was saved before
   const done = (written, how) => {
     cur.own = true; cur.isNew = false; cur.name = written;
     edited = false; updateTitle(); $('stat').textContent = `${how} ${written}`;
@@ -993,8 +984,8 @@ async function saveEdits() {
       console.warn('save dialog failed, downloading instead', e); cur.handle = null;
     }
   }
-  if (cur.isNew) {  // a new design gets its name here (the download dialog may not ask)
-    const n = prompt('Name for this design', stem)?.trim().replace(/[\\/:*?"<>|]/g, '');
+  if (saveAs || (cur.isNew && !cur.named)) {  // the name is asked here: the download may not ask
+    const n = askName('Save as', name.replace(/\.json$/i, ''));
     if (!n) return;
     name = n + '.json';
   }
@@ -1175,7 +1166,7 @@ function dyeItem(o, hex) {
   record({undo: () => apply(before), redo: () => apply(after)});
 }
 function showDye() {
-  const ok = sel && !walking && isDyeable(sel);
+  const ok = sel && isDyeable(sel);
   $('dyeRow').hidden = !ok;
   if (!ok) return;
   const c = sel.userData.color?.slice(0, 6).toLowerCase();

@@ -156,7 +156,10 @@ function setAmbient(sh) {
 // so decay is 1 (inverse-distance). Tuned by eye; see docs/FORMATS.md.
 const LIGHT_SCALE = {point: 4, spot: 7, plane: 1, line: 2};
 const RANGE_SCALE = 9;  // metres of reach per game "range" unit; limits light leaking through floors
-const LIGHT_DECAY = 1, AMBIENT_SCALE = 3.2;
+const LIGHT_DECAY = 1, AMBIENT_SCALE = 4.8;
+// The house fixtures' lights (windows, ceiling lamps) read too directional at full strength next to the game,
+// which looks flatter: they get half strength, and the ambient probe makes up the difference.
+const ROOM_DIRECT = 0.5;
 let useAO = localStorage.getItem('ao') !== '0';
 let lit = localStorage.getItem('lit') === '1';
 // Two levels, as in game: the room level (house fixtures + ambient; the game's lighting-level setting) and the
@@ -165,7 +168,7 @@ const EXPOSURE = 1.0;
 for (const id of ['roomLvl', 'furnLvl']) $(id).value = localStorage.getItem(id) ?? 1;
 function applyLighting() {
   const room = +$('roomLvl').value, furn = +$('furnLvl').value;
-  for (const l of gameLights) { l.visible = lit; l.intensity = l.userData.baseIntensity * (l.userData.room ? room : furn); }
+  for (const l of gameLights) { l.visible = lit; l.intensity = l.userData.baseIntensity * (l.userData.room ? room * ROOM_DIRECT : furn); }
   for (const m of glowMats) m.emissiveIntensity = lit ? m.userData.glow * GLOW_SCALE * furn : 0;
   probe.visible = lit && hasProbe; probe.intensity = AMBIENT_SCALE * room;
   hemi.visible = !lit || !hasProbe;  // no probe (no shell): fall back to a neutral fill

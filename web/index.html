@@ -7,9 +7,13 @@ body{margin:0;background:#1d1e21;color:#ddd;font:13px system-ui,sans-serif;overf
 select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;font-size:12px;margin-top:4px}
 .row{display:flex;align-items:center;gap:4px;flex-wrap:wrap} label{color:#aaa;font-size:12px}
 #cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fffc;box-shadow:0 0 2px #000;display:none}
-#list{position:absolute;top:8px;right:10px;width:260px;max-height:calc(100vh - 16px);display:flex;flex-direction:column;background:#000a;border-radius:6px;padding:8px 0 4px}
-#list.closed #items,#list.closed #filter{display:none}
-#listHead{padding:0 10px;cursor:pointer;user-select:none} #listHead b{color:#fff}
+#list{position:absolute;top:8px;right:10px;width:min(260px,40vw);max-height:calc(100vh - 16px);display:flex;flex-direction:column;background:#000a;border-radius:6px;padding:8px 0 4px}
+#list.closed #items,#list.closed #filter,#list.closed #cats{display:none}
+#listHead{padding:0 10px;display:flex;align-items:center;gap:2px} #listHead button{margin-top:0}
+#listHide{margin-left:auto;cursor:pointer;color:#aaa;padding:0 4px;font-size:16px;user-select:none}
+#cats{padding:0 10px 2px} #cats[hidden]{display:none} #cats button{padding:1px 6px;font-size:12px}
+#items img{width:32px;height:32px;vertical-align:middle;margin-right:6px}
+#items div.cat{padding:2px 10px}
 #filter{margin:6px 10px 4px;background:#222;color:#ddd;border:1px solid #555;border-radius:4px;padding:3px 6px;font:inherit}
 #items{overflow-y:auto;flex:1;min-height:0}
 #items div{padding:2px 10px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -31,8 +35,8 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 <label title="Lights and glow of placed furniture">Furniture <input id="furnLvl" type="range" min="0" max="2" step="0.05" value="1"></label></span></div>
 <div class="row" id="editRow"><button id="tMove" class="on" title="Move the selected item (G)">Move (G)</button><button id="tRot" title="Turn the selected item (R)">Rotate (R)</button><button id="snap" title="Snap to a 10 cm grid and 15° steps (X)">Snap (X)</button><button id="float" title="Floor items settle onto a surface near their base, as in MakePlace's minimum float height (H)">Settle (H)</button><button id="saveBtn" title="Save a copy next to the original (Ctrl+S)">Save</button></div>
 <div class="keys" id="keys"></div></div>
-<div id="list"><div id="listHead" title="Click to show or hide the list"><b>Furniture</b> <span id="count"></span></div>
-<input id="filter" placeholder="Filter by name" spellcheck="false"><div id="items"></div></div>
+<div id="list"><div id="listHead"><button id="tabPlaced" class="on" title="Furniture in this house">Placed <span id="count"></span></button><button id="tabCat" title="Every housing item in the game: click one to place it">Catalog</button><span id="listHide" title="Hide or show the list">–</span></div>
+<input id="filter" placeholder="Filter by name" spellcheck="false"><div id="cats" class="row" hidden></div><div id="items"></div></div>
 <div id="cross"></div><div id="drop">Drop a MakePlace save to open it</div>
 <script type="module">
 import * as THREE from 'three';
@@ -248,12 +252,14 @@ function proto(url) {
   return protos.get(url);
 }
 let catalog = null;  // itemId -> {name, category, defaultColor}
+let catalogList = [];  // indoor housing items, by name: the Catalog tab
 let minFloatOverride = new Map();  // itemId -> metres, MakePlace's exceptions to the default (minfloat.json)
 async function loadCatalog() {
   const [c, mf] = await Promise.all([fetch('/api/catalog').then(r => r.json()), fetch('minfloat.json').then(r => r.json())]);
   minFloatOverride = new Map(Object.entries(mf.items).map(([k, v]) => [+k, v]));
   const stains = new Map(c.stains.map(s => [s.id, s.color]));
   catalog = new Map(c.furniture.map(f => [f.item, {name: f.name, category: f.category, defaultColor: f.defaultStain ? stains.get(f.defaultStain) : null}]));
+  catalogList = c.furniture.filter(f => !f.outdoor && f.name).sort((a, b) => a.name.localeCompare(b.name));
 }
 /** Every furniture entry of a MakePlace save, attachments (items on tables etc.) included. */
 function saveItems(list) { return (list || []).flatMap(x => [x, ...saveItems(x.attachments)]); }
@@ -823,7 +829,9 @@ async function saveEdits() {
 
 // ---------- Furniture list: every placed item in save order, items on tables indented under them ----------
 const rowOf = new Map();  // item -> its row in the list
+let listMode = 'placed', catFilter = 0;  // 0 = every category
 function renderList() {
+  if (listMode === 'catalog') return renderCatalog();
   const box = $('items'), q = $('filter').value.trim().toLowerCase();
   box.textContent = ''; rowOf.clear();
   const byEntry = new Map(objs.map(o => [meta.get(o)?.entry, o]));
@@ -865,12 +873,90 @@ function focusItem(o) {
   const dir = cam.getWorldDirection(new THREE.Vector3()).setY(Math.min(cam.getWorldDirection(new THREE.Vector3()).y, -0.3)).normalize();
   cam.position.copy(c).addScaledVector(dir, -dist); fly.lookAt(c);
 }
+// Catalog tab: every indoor housing item in the game, with its game icon. Clicking one places it.
+const CATEGORIES = [[0, 'All'], [12, 'Furnishings'], [13, 'Tables'], [14, 'Tabletop'], [15, 'Wall-mounted'], [16, 'Rugs']];
+for (const [c, label] of CATEGORIES) {
+  const b = document.createElement('button'); b.textContent = label; b.dataset.cat = c;
+  b.onclick = () => { catFilter = c; renderList(); };
+  $('cats').append(b);
+}
+const CATALOG_PAGE = 300;  // rows drawn at once; more are added as the list is scrolled
+function renderCatalog() {
+  const box = $('items'), q = $('filter').value.trim().toLowerCase();
+  for (const b of $('cats').children) b.classList.toggle('on', +b.dataset.cat === catFilter);
+  const list = catalogList.filter(f => (!catFilter || f.category === catFilter) && (!q || f.name.toLowerCase().includes(q)));
+  box.textContent = ''; box.scrollTop = 0;
+  let shown = 0;
+  const more = () => {
+    for (const f of list.slice(shown, shown + CATALOG_PAGE)) {
+      const r = document.createElement('div'); r.className = 'cat';
+      const img = document.createElement('img'); img.loading = 'lazy'; img.src = `/api/icon/${f.icon}`; img.alt = '';
+      r.append(img, f.name); r.title = 'Click to place it in front of you';
+      r.onclick = () => placeNew(f);
+      box.append(r);
+    }
+    shown = Math.min(list.length, shown + CATALOG_PAGE);
+  };
+  more();
+  box.onscroll = () => { if (listMode === 'catalog' && shown < list.length && box.scrollTop + box.clientHeight > box.scrollHeight - 400) more(); };
+}
+function setListMode(mode) {
+  listMode = mode;
+  $('tabPlaced').classList.toggle('on', mode === 'placed'); $('tabCat').classList.toggle('on', mode === 'catalog');
+  $('cats').hidden = mode !== 'catalog';
+  $('filter').placeholder = mode === 'catalog' ? 'Search all furniture' : 'Filter by name';
+  $('filter').value = ''; $('items').onscroll = null;
+  renderList(); if (mode === 'placed') markListSelection();
+}
+$('tabPlaced').onclick = e => { e.currentTarget.blur(); setListMode('placed'); };
+$('tabCat').onclick = e => { e.currentTarget.blur(); setListMode('catalog'); };
+
+/** Add a new item to the house: where the middle of the view meets a surface (the floor, a table, a wall),
+ *  turned to face the camera, then selected. One undo step. */
+let placing = false;
+async function placeNew(f) {
+  if (!cur.save) return;
+  if (placing) return;
+  placing = true; const was = $('pick').textContent; $('pick').textContent = `Loading ${f.name}…`;
+  try {
+    const entry = {transform: {location: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1]}, properties: {}, attachments: [], name: f.name, itemId: f.item};
+    const p = await proto(modelUrl(entry));
+    if (!p) { $('pick').textContent = `Couldn't build ${f.name}.`; return; }
+    const o = makeItem(p, entry);
+    const list = cur.save.interiorFurniture ??= [];
+    meta.set(o, {entry, list, parent: null, attached: []});
+    // Where to put it: the first surface in the middle of the view, else a few metres ahead on the floor.
+    ray.setFromCamera(new THREE.Vector2(0, 0), cam);
+    const hit = ray.intersectObjects([shell, ...objs].filter(Boolean), true).find(h => h.object.visible && h.distance < 40);
+    const yaw = new THREE.Euler().setFromQuaternion(cam.quaternion, 'YXZ').y;
+    let pos, turn = yaw;
+    if (hit) {
+      pos = hit.point.clone();
+      const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : UP;
+      if (f.category === 15 && Math.abs(n.y) < 0.5) turn = Math.atan2(n.x, n.z);  // wall-mounted on a wall: face out of it
+    } else {
+      const ahead = cam.position.clone().addScaledVector(cam.getWorldDirection(new THREE.Vector3()).setY(0).normalize(), 3);
+      pos = findFloor(ahead) || ahead;
+    }
+    o.position.copy(pos); o.quaternion.setFromAxisAngle(UP, Math.round(THREE.MathUtils.radToDeg(turn)) * Math.PI / 180);
+    const index = list.length;
+    o.traverse(l => { if (l.isLight) gameLights.splice(gameLights.indexOf(l), 1); });  // attach() registers them
+    attach(o, index);
+    settle(o); refreshColliders(o);
+    record({undo: () => { if (sel === o) select(null); detach(o); }, redo: () => attach(o, index)}, [o]);
+    select(o);
+    $('pick').textContent = describe(o) + ' (new)';
+  } catch (e) {
+    console.error(e); $('pick').textContent = `Couldn't place ${f.name}: ${e.message}`;
+  } finally { placing = false; }
+}
+
 $('filter').oninput = renderList;
 $('filter').onkeydown = e => { if (e.key === 'Escape') { e.target.value = ''; renderList(); e.target.blur(); } };
-$('listHead').onclick = () => { $('list').classList.toggle('closed'); localStorage.setItem('listClosed', $('list').classList.contains('closed') ? '1' : '0'); };
+$('listHide').onclick = () => { $('list').classList.toggle('closed'); localStorage.setItem('listClosed', $('list').classList.contains('closed') ? '1' : '0'); };
 if (localStorage.getItem('listClosed') === '1') $('list').classList.add('closed');
 
-window.__v = {renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
+window.__v = {placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
   toggleLit, gameLights, glowMats, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();

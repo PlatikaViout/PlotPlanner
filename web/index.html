@@ -19,7 +19,8 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 <div id="stat">Loading…</div>
 <div id="pick">Click an item to see its name.</div>
 <div class="row"><button id="walk">Walk (F)</button><button id="lit">Lit (L)</button>
-<label id="expoRow">Brightness <input id="expo" type="range" min="0.2" max="3" step="0.05" value="1.2"></label></div>
+<span id="expoRow" class="row"><label title="House lights (ceiling lamps, windows) and ambient light, like the in-game lighting level">Room <input id="roomLvl" type="range" min="0" max="2" step="0.05" value="1"></label>
+<label title="Lights and glow of placed furniture">Furniture <input id="furnLvl" type="range" min="0" max="2" step="0.05" value="1"></label></span></div>
 <div class="keys" id="keys"></div></div>
 <div id="cross"></div><div id="drop">Drop a MakePlace save to open it</div>
 <script type="module">
@@ -158,22 +159,27 @@ const RANGE_SCALE = 9;  // metres of reach per game "range" unit; limits light l
 const LIGHT_DECAY = 1, AMBIENT_SCALE = 3.2;
 let useAO = localStorage.getItem('ao') !== '0';
 let lit = localStorage.getItem('lit') === '1';
-$('expo').value = localStorage.getItem('exposure') || 1.2;
+// Two levels, as in game: the room level (house fixtures + ambient; the game's lighting-level setting) and the
+// furniture level (placed lamps and glowing parts, which the game's setting leaves alone).
+const EXPOSURE = 1.0;
+for (const id of ['roomLvl', 'furnLvl']) $(id).value = localStorage.getItem(id) ?? 1;
 function applyLighting() {
-  for (const l of gameLights) l.visible = lit;
-  for (const m of glowMats) m.emissiveIntensity = lit ? m.userData.glow * GLOW_SCALE : 0;
-  probe.visible = lit && hasProbe; probe.intensity = AMBIENT_SCALE;
+  const room = +$('roomLvl').value, furn = +$('furnLvl').value;
+  for (const l of gameLights) { l.visible = lit; l.intensity = l.userData.baseIntensity * (l.userData.room ? room : furn); }
+  for (const m of glowMats) m.emissiveIntensity = lit ? m.userData.glow * GLOW_SCALE * furn : 0;
+  probe.visible = lit && hasProbe; probe.intensity = AMBIENT_SCALE * room;
   hemi.visible = !lit || !hasProbe;  // no probe (no shell): fall back to a neutral fill
-  hemi.intensity = lit ? 0.6 : 1.8;
+  hemi.intensity = lit ? 0.6 * room : 1.8;
   hemi.color.set(lit ? 0xfff2e0 : 0xffffff); hemi.groundColor.set(lit ? 0x3a3530 : 0x555560);
   sun.visible = !lit;
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
-  renderer.toneMappingExposure = lit ? +$('expo').value : 1;
+  renderer.toneMappingExposure = lit ? EXPOSURE : 1;
   $('lit').classList.toggle('on', lit); $('expoRow').style.display = lit ? '' : 'none';
 }
-function setupGameLight(l) {
+function setupGameLight(l, room) {
   const g = l.userData.game || {}; // raw game values from the glb (KHR_lights_punctual extras)
-  l.intensity = (g.intensity ?? 1) * (LIGHT_SCALE[g.type] ?? 4);
+  l.userData.room = room;  // house fixture (room level) or placed furniture (furniture level)
+  l.userData.baseIntensity = l.intensity = (g.intensity ?? 1) * (LIGHT_SCALE[g.type] ?? 4);
   l.distance = Math.max(2, (g.range || 1) * RANGE_SCALE);
   l.decay = LIGHT_DECAY;
   if (l.isSpotLight) {  // after cloning, point the light at its own (cloned) target child again
@@ -184,7 +190,7 @@ function setupGameLight(l) {
   gameLights.push(l);
 }
 $('lit').onclick = e => { e.currentTarget.blur(); toggleLit(); };
-$('expo').oninput = () => { localStorage.setItem('exposure', $('expo').value); applyLighting(); };
+for (const id of ['roomLvl', 'furnLvl']) $(id).oninput = () => { localStorage.setItem(id, $(id).value); applyLighting(); };
 function toggleLit() { lit = !lit; localStorage.setItem('lit', lit ? '1' : '0'); applyLighting(); }
 
 // MakePlace saves use Unreal axes (Z up, left-handed). three.js is Y up, right-handed.
@@ -260,7 +266,7 @@ async function openSave(save, name) {
     o.userData = {isItem: true, id: x.itemId, name: x.name || catalog.get(x.itemId)?.name, color};
     const hex = color ? color.slice(0, 6) : catalog.get(x.itemId)?.defaultColor;  // dye, else the default stain
     applyDye(o, hex ? new THREE.Color('#' + hex) : null);
-    o.traverse(l => l.isLight && setupGameLight(l));
+    o.traverse(l => l.isLight && setupGameLight(l, false));
     registerGlow(o);
     root.add(o); objs.push(o);
   }
@@ -270,7 +276,7 @@ async function openSave(save, name) {
   if (seq !== openSeq) return;
   if (gltf) {
     shell = gltf.scene;
-    shell.traverse(m => { if (m.isMesh) m.material.side = THREE.FrontSide; if (m.isLight) setupGameLight(m); });
+    shell.traverse(m => { if (m.isMesh) m.material.side = THREE.FrontSide; if (m.isLight) setupGameLight(m, true); });
     setAmbient(shell.getObjectByName('shell')?.userData.ambientSH);
     applyDye(shell, null);
     registerGlow(shell);

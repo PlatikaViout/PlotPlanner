@@ -7,7 +7,7 @@ directly from your own game install.
 - `web/index.html`: the editor (three.js). It opens MakePlace saves directly: pick one from the list, use "Open file…", or drag one in. Saves are only read, never changed.
   - **Fly** (default): WASD, E/Q up/down, drag to look.
   - **Walk** (F): first person with collision.
-  - **Lit** (L): the game's own lamps and windows light the house, with a brightness slider. Flat is even lighting for editing.
+  - **Lit** (L): the game's own lamps and windows light the house. Two sliders, as in game: **Room** (house fixtures and ambient light, like the in-game lighting level) and **Furniture** (placed lamps and glowing parts). Flat is even lighting for editing.
 - `importer/`: Python 3 + Pillow, reads the game's SqPack archives.
   - `library.py`: on-demand builds and cache. `python library.py warm <save.json>` pre-builds a save.
   - `house.py`: the glTF builder.

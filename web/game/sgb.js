@@ -1,0 +1,91 @@
+// Scene files (.sgb shared groups, .lgb level layers): the models and groups they place, their lights, and the
+// interior's ambient light. A port of importer/sgb.py (heuristic readers, same rules).
+
+const TYPES = {1: 'mdl', 6: 'sgb'};
+const latin1 = new TextDecoder('latin1');
+const dv = d => new DataView(d.buffer, d.byteOffset, d.byteLength);
+const floats = (v, o, n) => Array.from({length: n}, (_, i) => v.getFloat32(o + i * 4, true));
+
+/** [{path, t, r, s}] for every model/group path in the file, with its transform if an instance points at it. */
+export function parts(data) {
+  const v = dv(data), text = latin1.decode(data), out = [];
+  for (const m of text.matchAll(/[a-z0-9_/]+\.(mdl|sgb)\0/g)) {
+    const s = m.index, kind = m[1], path = m[0].slice(0, -1);
+    let found = false;
+    for (let p = 0; p < s; p += 4) {
+      if (TYPES[v.getUint32(p, true)] !== kind) continue;
+      if (p + 52 <= data.length && p + v.getUint32(p + 48, true) === s) {
+        const f = floats(v, p + 12, 9);
+        out.push({path, t: f.slice(0, 3), r: f.slice(3, 6), s: f.slice(6, 9)});
+        found = true;
+      }
+    }
+    if (!found) out.push({path, t: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1]});
+  }
+  return out;
+}
+
+// Layer instance type 3 = Light. LightType: 1 directional, 2 point, 3 spot, 4 plane (area, e.g. windows),
+// 5 line, 6 fake specular, 7 aquarium caustics/effects.
+const LIGHT_TYPES = {2: 'point', 3: 'spot', 4: 'plane', 5: 'line'};
+
+/** Light instances: transform plus the game's light parameters (see importer/sgb.py for the layout). */
+export function lights(data) {
+  const v = dv(data), out = [];
+  for (let p = 0; p < data.length - 96; p += 4) {
+    if (v.getUint32(p, true) !== 3) continue;
+    const t = floats(v, p + 12, 9);
+    if (!t.slice(6).every(s => Math.abs(s) > 0.01 && Math.abs(s) < 100) || t.slice(0, 6).some(x => Math.abs(x) > 500)) continue;
+    const ltype = v.getUint32(p + 48, true), att = v.getFloat32(p + 52, true), rng = v.getFloat32(p + 56, true), cone = v.getFloat32(p + 68, true);
+    if (!(ltype in LIGHT_TYPES)) continue;
+    const intensity = v.getFloat32(p + 80, true);
+    if (!(att >= 0 && att < 100 && rng >= 0 && rng < 100 && cone >= 0 && cone <= 180 && intensity >= 0 && intensity < 1000)) continue;
+    out.push({type: LIGHT_TYPES[ltype], t: t.slice(0, 3), r: t.slice(3, 6), s: t.slice(6, 9),
+              color: [data[p + 76] / 255, data[p + 77] / 255, data[p + 78] / 255], intensity, range: rng, attenuation: att, cone});
+  }
+  return out;
+}
+
+/** EnvLocation instances (layer type 47) in an lgb: [{t, amb, tex}] (ambient .amb path, env cubemap .tex path). */
+export function envLocations(data) {
+  const v = dv(data), out = [];
+  const cstr = a => { const e = data.indexOf(0, a); return e < 0 ? null : latin1.decode(data.subarray(a, e)); };
+  for (let p = 0; p < data.length - 60; p += 4) {
+    if (v.getUint32(p, true) !== 47) continue;
+    const t = floats(v, p + 12, 9);
+    if (!t.slice(6).every(s => Math.abs(s) > 0.01 && Math.abs(s) < 100)) continue;
+    const a = p + v.getUint32(p + 48, true), b = p + v.getUint32(p + 52, true);
+    if (a >= data.length || b >= data.length) continue;
+    const amb = cstr(a), tex = cstr(b);
+    if (amb?.endsWith('.amb') && tex !== null) out.push({t: t.slice(0, 3), amb, tex});
+  }
+  return out;
+}
+
+/** Spherical-harmonic ambient light from an .amb file: [[r, g, b] ×9] (linear), or null. */
+export function ambientSh(amb) {
+  if (amb.length < 172 + 27 * 4 || latin1.decode(amb.subarray(0, 4)) !== 'AMB\0') return null;
+  const f = floats(dv(amb), 172, 27);
+  return Array.from({length: 9}, (_, i) => [f[i], f[9 + i], f[18 + i]]);
+}
+
+const k4 = k => String(k).padStart(4, '0');
+/** Shared-group (scene) file for a HousingFurniture / HousingYardObject model key. */
+export function furnitureSgb(key, outdoor = false) {
+  return outdoor ? `bgcommon/hou/outdoor/general/${k4(key)}/asset/gar_b0_m${k4(key)}.sgb`
+                 : `bgcommon/hou/indoor/general/${k4(key)}/asset/fun_b0_m${k4(key)}.sgb`;
+}
+
+/** Undyed colour of a dyeable item: a Stain row id stored in the SGB scene settings (0 = none). */
+export function defaultStain(sgb) {
+  const o = dv(sgb).getUint32(0x14 + 11 * 4, true) + 0x14;
+  return sgb[o + 1] === 0 && sgb[o + 2] === 0xFF && sgb[o + 3] === 0 ? sgb[o] : 0;
+}
+
+/** XYZ euler (radians) -> quaternion [x, y, z, w], matrix = Rx·Ry·Rz. */
+export function eulerToQuat(rx, ry, rz) {
+  const q = (ax, a) => { const v = [0, 0, 0, Math.cos(a / 2)]; v[ax] = Math.sin(a / 2); return v; };
+  const mul = ([ax, ay, az, aw], [bx, by, bz, bw]) => [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+    aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
+  return mul(mul(q(0, rx), q(1, ry)), q(2, rz));
+}

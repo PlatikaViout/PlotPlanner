@@ -34,7 +34,7 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
   "three-mesh-bvh":"https://unpkg.com/three-mesh-bvh@0.8.3/build/index.module.js"}}</script>
 </head><body>
 <div id="hud"><b id="title">HousingEditor</b>
-<div class="row"><select id="saves" title="MakePlace saves"></select><button id="open">Open file…</button><button id="newBtn" title="Start a new, empty house design">New</button><input id="file" type="file" accept=".json" hidden></div>
+<div class="row"><button id="open" title="Open a MakePlace save (or drag one onto the page)">Open…</button><button id="newBtn" title="Start a new, empty house design">New</button><input id="file" type="file" accept=".json" hidden></div>
 <div id="stat">Loading…</div>
 <div id="pick">Click an item to see its name.</div>
 <div class="row"><button id="walk">Walk (F)</button><button id="lit">Lit (L)</button>
@@ -67,6 +67,19 @@ import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {computeBoundsTree} from 'three-mesh-bvh';
+// ACES clips the darkest values to black (its "toe": anything under ~0.4% comes out 0), which turns near-black
+// game textures such as the Dark Minimalist walls pitch black; the game keeps them visible. Below the point where
+// ACES meets the straight line (0.113) we keep the straight line, above it plain ACES. Renderer and OutputPass
+// both build their tone mapping from this chunk.
+{
+  const sig = 'vec3 ACESFilmicToneMapping( vec3 color ) {';
+  const chunk = THREE.ShaderChunk.tonemapping_pars_fragment;
+  if (chunk.includes(sig)) THREE.ShaderChunk.tonemapping_pars_fragment = chunk.replace(sig, 'vec3 ACESFilmicCurve( vec3 color ) {') + `
+vec3 ACESFilmicToneMapping( vec3 color ) {
+	return max( ACESFilmicCurve( color ), min( color * toneMappingExposure, vec3( 0.1133 ) ) );
+}`;
+  else console.warn('three.js tone mapping chunk changed: dark tones keep the ACES toe');
+}
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 
 const $ = id => document.getElementById(id);
@@ -325,17 +338,17 @@ function isFloorPart(m) {
   for (let o = m; o; o = o.parent) if (/_fl_|_slp\d|_ter\d|stair/i.test(o.name)) return true;
   return false;
 }
-let cur = {save: null, name: '', server: false, own: false, unit: 1};  // the open save; own = a file this editor wrote
+let cur = {save: null, name: '', own: false, handle: null, unit: 1};  // the open save; own = a file this editor wrote
 const meta = new WeakMap();  // item object -> {entry (its JSON in the save), list (the array holding it), parent, attached}
 
-async function openSave(save, name, fromServer = false) {
+async function openSave(save, name) {
   if (edited && !confirm('Discard unsaved changes?')) return;
   const seq = ++openSeq;
   select(null); undoStack.length = 0; redoStack.length = 0; dirty.clear(); edited = false;
   if (walking) toggleWalk();
   root.clear(); removeShell(); shellSeq++; objs = []; colliders = []; floorMeshes.clear(); renderList(); gameLights.length = 0; glowMats.clear(); setAmbient(null);
   // Locations are in metres × interiorScale (older saves use 100, i.e. centimetres; newer ones 1).
-  cur = {save, name, server: fromServer, own: false, unit: 1 / (save.interiorScale || 1)}; updateTitle(); $('pick').textContent = 'Click an item to select it.';
+  cur = {save, name, own: false, handle: null, unit: 1 / (save.interiorScale || 1)}; updateTitle(); $('pick').textContent = 'Click an item to select it.';
   if (!catalog) await loadCatalog();
   const items = saveItems(save.interiorFurniture);
   const urls = [...new Set(items.map(modelUrl))];
@@ -382,14 +395,15 @@ function blankSave() {
     interiorFurniture: [], exteriorScale: 1, exteriorFixture: [], exteriorFurniture: [], properties: {},
   };
 }
-async function newDesign() {
+/** Start an empty design. `atStart`: the page just opened, so nothing to discard and no panel popping up. */
+async function newDesign(atStart = false) {
   if (edited && !confirm('Discard unsaved changes?')) return;
   edited = false;
-  params.delete('save'); history.replaceState(null, '', location.pathname + (params.size ? '?' + params : ''));
-  $('saves').value = '';
-  await openSave(blankSave(), 'New house.json', true);
+  await openSave(blankSave(), 'New house.json');
   if (cur.name !== 'New house.json') return;  // something else was opened meanwhile
-  cur.isNew = true; edited = true; updateTitle();  // unsaved until it has a name
+  cur.isNew = true;
+  if (atStart) return;
+  edited = true; updateTitle();  // unsaved until it has a name
   if ($('housePanel').hidden) $('houseBtn').click();  // pick size, style, floors first
 }
 $('newBtn').onclick = e => { e.currentTarget.blur(); newDesign(); };
@@ -507,29 +521,19 @@ $('houseBtn').onclick = e => {
   e.currentTarget.classList.toggle('on', !$('housePanel').hidden); fillHousePanel();
 };
 
-// ---------- Choosing a save: list from the server's saves folder, file picker, or drag & drop ----------
-const params = new URLSearchParams(location.search);
+// ---------- Opening a save: the user's own file, by file picker or drag & drop ----------
 /** Show an error with where it happened (first stack frame), and log it in full. */
 function openFailed(name, e) {
   console.error(e);
   const at = (e.stack || '').split('\n').map(l => l.match(/(\/[^/\s]*:\d+:\d+)\)?$/)?.[1]).find(Boolean);
   $('stat').textContent = `Couldn't open ${name}: ${e.message}` + (at ? ` (at ${at})` : '');
 }
-async function openNamed(file) {
-  $('stat').textContent = 'Loading…';
-  try {
-    const save = await (await fetch('/api/saves/' + encodeURIComponent(file))).json();
-    params.set('save', file); history.replaceState(null, '', '?' + params);
-    await openSave(save, file, true);
-  } catch (e) { openFailed(file, e); }
-}
 async function openLocal(f) {
-  try { await openSave(JSON.parse(await f.text()), f.name); $('saves').value = ''; }
+  try { await openSave(JSON.parse(await f.text()), f.name); }
   catch (e) { openFailed(f.name, e); }
 }
-$('saves').onchange = () => $('saves').value && openNamed($('saves').value);
-$('open').onclick = () => $('file').click();
-$('file').onchange = () => $('file').files[0] && openLocal($('file').files[0]);
+$('open').onclick = e => { e.currentTarget.blur(); $('file').click(); };
+$('file').onchange = () => { const f = $('file').files[0]; $('file').value = ''; if (f) openLocal(f); };
 addEventListener('dragover', e => { e.preventDefault(); $('drop').style.display = 'flex'; });
 addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').style.display = 'none'; });
 addEventListener('drop', e => { e.preventDefault(); $('drop').style.display = 'none'; const f = e.dataTransfer.files[0]; if (f) openLocal(f); });
@@ -793,7 +797,7 @@ function setTool(mode) {
 }
 function toggleSnap() { snapOn = !snapOn; localStorage.setItem('snap', snapOn ? '1' : '0'); applySnap(); }
 function applySnap() {
-  tc.setTranslationSnap(snapOn ? SNAP_MOVE : null); tc.setRotationSnap(snapOn ? SNAP_TURN : null);
+  // TransformControls' own snap counts from where the drag started; snapToGrid() snaps to the house grid instead.
   $('snap').classList.toggle('on', snapOn);
 }
 $('tMove').onclick = e => { e.currentTarget.blur(); setTool('translate'); };
@@ -831,6 +835,17 @@ function settle(o) {
   if (p) o.position.copy(o.parent.worldToLocal(p));
 }
 
+/** Snap to the house's own grid, not steps from where the item started: positions to whole 10 cm on the
+ *  floor plan (height is left to dragging Y and to Settle), turns to whole 15° from the house's axes. */
+function snapToGrid(o) {
+  if (tc.mode === 'translate' && tc.axis !== 'Y') {
+    o.position.x = Math.round(o.position.x / SNAP_MOVE) * SNAP_MOVE;
+    o.position.z = Math.round(o.position.z / SNAP_MOVE) * SNAP_MOVE;
+  } else if (tc.mode === 'rotate') {
+    const e = new THREE.Euler().setFromQuaternion(o.quaternion, 'YXZ');
+    e.y = Math.round(e.y / SNAP_TURN) * SNAP_TURN; o.quaternion.setFromEuler(e);
+  }
+}
 function moveAttachments() {
   sel.updateMatrix();
   for (const [x, rel] of dragState.rel) {
@@ -859,6 +874,7 @@ tc.addEventListener('dragging-changed', e => {
 });
 tc.addEventListener('objectChange', () => {
   if (!dragState || !sel) return;
+  if (snapOn) snapToGrid(sel);
   moveAttachments();
   showSettle();
 });
@@ -952,39 +968,40 @@ function formatSave(v, ind = '') {
   }
   return JSON.stringify(v);
 }
+/** Save the design. The opened file is never written over unless the user picks it in the save dialog:
+ *  - Where the browser has a save dialog (Chrome, Edge), it suggests "<name> (edited).json"; later saves go to
+ *    the file chosen there without asking again.
+ *  - Elsewhere (Firefox) the file is downloaded; the browser numbers repeated downloads of the same name. */
 async function saveEdits() {
   if (!cur.save) return;
   for (const o of dirty) if (meta.has(o)) writeTransform(o);
   dirty.clear();
   const text = formatSave(cur.save);
-  // The original is never replaced: the first save writes "<name> (edited).json" (the server picks a free name),
-  // later saves in this session update that copy.
-  let name = cur.own ? cur.name : cur.name.replace(/\.json$/i, '') + (/\(edited\)$/.test(cur.name.replace(/\.json$/i, '')) ? '' : ' (edited)') + '.json';
-  if (cur.isNew) {  // a new design: ask for its name (an existing file is never replaced: the server adds " 2", …)
-    const n = prompt('Name for this design', cur.name.replace(/\.json$/i, ''))?.trim().replace(/[\\/:*?"<>|]/g, '');
+  const stem = cur.name.replace(/\.json$/i, '');
+  let name = cur.own || cur.isNew || /\(edited\)$/.test(stem) ? cur.name : stem + ' (edited).json';
+  const done = (written, how) => {
+    cur.own = true; cur.isNew = false; cur.name = written;
+    edited = false; updateTitle(); $('stat').textContent = `${how} ${written}`;
+  };
+  if (window.showSaveFilePicker) {
+    try {
+      cur.handle ??= await showSaveFilePicker({suggestedName: name, types: [{description: 'MakePlace save', accept: {'application/json': ['.json']}}]});
+      const w = await cur.handle.createWritable(); await w.write(text); await w.close();
+      return done(cur.handle.name, 'Saved');
+    } catch (e) {
+      if (e.name === 'AbortError') return;  // the user closed the dialog
+      console.warn('save dialog failed, downloading instead', e); cur.handle = null;
+    }
+  }
+  if (cur.isNew) {  // a new design gets its name here (the download dialog may not ask)
+    const n = prompt('Name for this design', stem)?.trim().replace(/[\\/:*?"<>|]/g, '');
     if (!n) return;
     name = n + '.json';
   }
-  if (cur.server) {
-    const r = await fetch('/api/saves/' + encodeURIComponent(name) + (cur.own ? '?overwrite=1' : ''), {method: 'POST', body: text});
-    if (r.ok) {
-      const {name: written} = await r.json();
-      if (!cur.own) {
-        cur.own = true; cur.isNew = false; cur.name = written;
-        if (![...$('saves').options].some(o => o.value === written)) $('saves').add(new Option(written, written), 1);
-        $('saves').value = written; params.set('save', written); history.replaceState(null, '', '?' + params);
-      }
-      edited = false; updateTitle(); $('stat').textContent = `Saved ${written}`;
-      return;
-    }
-    $('stat').textContent = `Save failed: ${(await r.json().catch(() => ({}))).error || r.status}`;
-    if (r.status !== 400) return;
-  }
-  // No saves folder on the server (or a file opened from disk): download the edited copy instead.
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], {type: 'application/json'})); a.download = name; a.click();
-  URL.revokeObjectURL(a.href);
-  edited = false; updateTitle(); $('stat').textContent = `Downloaded ${name}`;
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  done(name, 'Downloaded');
 }
 
 // ---------- Furniture list: every placed item in save order, items on tables indented under them ----------
@@ -1171,7 +1188,7 @@ function showDye() {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); if (sel) dyeItem(sel, null); };
 
-window.__v = {dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
+window.__v = {openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
   toggleLit, gameLights, glowMats, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();
@@ -1182,11 +1199,8 @@ const clock = new THREE.Clock();
   if (lit && useAO) composer.render(); else renderer.render(scene, cam);
 })();
 
-// Start: fill the saves list, open ?save=… or the newest save.
-const saves = await (await fetch('/api/saves')).json().catch(() => []);
-$('saves').innerHTML = '<option value="">— MakePlace saves —</option>' + saves.map(s => `<option>${s.replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;')}</option>`).join('');
-const first = params.get('save') && saves.includes(params.get('save')) ? params.get('save') : saves[0];
-if (first) { $('saves').value = first; openNamed(first); }
-else $('stat').textContent = 'Open a MakePlace save (button or drag & drop).';
+// Start with an empty house; the user opens their own save (Open… or drag & drop) or starts designing.
+await newDesign(true);
+if (cur.isNew && !objs.length) $('stat').textContent = 'Open a MakePlace save (Open… or drag one in), or start designing here.';
 window.__ready = true;
 </script></body></html>

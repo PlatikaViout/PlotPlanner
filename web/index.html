@@ -26,6 +26,10 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 #items div{padding:2px 10px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #items div:hover{background:#fff1} #items div.sel{background:#4a6;color:#fff}
 #items .dye{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px;box-shadow:0 0 0 1px #0008}
+#gameDlg{position:fixed;inset:0;background:#1d1e21f0;display:flex;align-items:center;justify-content:center;z-index:10} #gameDlg[hidden]{display:none}
+#gameDlg>div{max-width:520px;background:#000a;border:1px solid #444;border-radius:8px;padding:18px 22px;line-height:1.5}
+#gameDlg h2{margin:0 0 8px;font-size:18px;color:#fff} #gameDlg code{color:#cfc} #gameDlg button{padding:5px 12px;margin-top:10px}
+#gameErr{color:#f99;margin-top:8px} #gameErr[hidden]{display:none} #gameRow[hidden]{display:none} #gameRow button{padding:0 6px;font-size:12px;margin:0 0 0 4px}
 #drop{position:absolute;inset:0;border:3px dashed #4a6;background:#4a62;display:none;align-items:center;justify-content:center;font-size:20px;color:#fff;pointer-events:none}
 </style>
 <script type="importmap">{"imports":{
@@ -53,13 +57,26 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 <div id="houseStat" class="keys"></div></div>
 <div id="dyeRow" hidden><button id="dyeBtn" title="Dye the selected item"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" title="Back to the item's own colour">Undye</button>
 <div id="dyes" hidden></div></div>
-<div class="keys" id="keys" hidden></div></div>
+<div class="keys" id="keys" hidden></div>
+<div class="keys" id="gameRow" hidden>Game data: <span id="gameVer"></span><button id="gameBtn" title="Read the game from another folder">Change…</button></div></div>
 <div id="list"><div id="listHead"><button id="tabPlaced" class="on" title="Furniture in this house">Placed <span id="count"></span></button><button id="tabCat" title="Every housing item in the game: click one to place it">Catalog</button><span id="listHide" title="Hide or show the list">–</span></div>
 <input id="filter" placeholder="Filter by name" spellcheck="false"><div id="cats" class="row" hidden></div><div id="items"></div></div>
 <div id="drop">Drop a MakePlace save to open it</div>
+<div id="gameDlg" hidden><div><h2>Where is Final Fantasy XIV installed?</h2>
+HousingEditor builds every piece of furniture and every house from your own copy of the game. Choose the game's
+<b>game</b> folder, usually <code>C:\Program Files (x86)\SquareEnix\FINAL FANTASY XIV - A Realm Reborn\game</code>
+(Steam: <code>steamapps\common\FINAL FANTASY XIV Online\game</code>).
+<div class="keys">Nothing is uploaded: the files are only read, on your computer. Models built from them are kept in this
+browser's cache, so later visits are quick.</div>
+<div id="gameKeep" class="keys" hidden>Your browser will ask to let this page view the folder.</div>
+<div id="gameErr" hidden></div>
+<div><button id="gameAgain" hidden>Use the folder from last time</button><button id="gamePick">Choose game folder…</button>
+<input id="gameFiles" type="file" webkitdirectory hidden></div></div></div>
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {GameClient, canKeepFolder, savedFolder, saveFolder} from './game/client.js';
+import {gameDirFromHandle, sourceFromFileList} from './game/folder.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
@@ -84,8 +101,8 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 const $ = id => document.getElementById(id);
 const FLY_HELP = "Fly: WASD to move, E/Space up, Q/C down, Shift for speed, hold the right or middle mouse button to look, wheel to push forward/back. Click an item to select it: drag the arrows to move it, G/R move or rotate, X snap, Del deletes, Ctrl+D duplicates, Ctrl+Z/Y undo/redo, Ctrl+S saves, Esc deselects. F walks from where you're looking. L toggles game lighting.";
 $('keys').textContent = FLY_HELP;
-$('keys').hidden = localStorage.getItem('help') !== '1'; $('helpBtn').classList.toggle('on', !$('keys').hidden);
-$('helpBtn').onclick = e => { e.currentTarget.blur(); const k = $('keys'); k.hidden = !k.hidden; localStorage.setItem('help', k.hidden ? '0' : '1'); e.currentTarget.classList.toggle('on', !k.hidden); };
+$('keys').hidden = $('gameRow').hidden = localStorage.getItem('help') !== '1'; $('helpBtn').classList.toggle('on', !$('keys').hidden);
+$('helpBtn').onclick = e => { e.currentTarget.blur(); const k = $('keys'); k.hidden = $('gameRow').hidden = !k.hidden; localStorage.setItem('help', k.hidden ? '0' : '1'); e.currentTarget.classList.toggle('on', !k.hidden); };
 
 const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight);
@@ -282,19 +299,89 @@ function applyDye(obj, dye) {
   });
 }
 
-// ---------- Assets from the local server (built from the game install on first use) ----------
+// ---------- The game folder: where every model, texture and icon comes from ----------
+// The importer (game/*.js) runs in a worker and reads the user's own game install; nothing comes from a server.
+let game = null;
+async function startGame(source, label) {
+  const g = new GameClient();
+  try { const {version} = await g.init(source); game = g; $('gameVer').textContent = `${label}, version ${version}`; }
+  catch (e) { g.close(); throw e; }
+}
+/** Ask for the game folder until one works (or reuse last visit's, where the browser allows). */
+async function connectGame() {
+  const dlg = $('gameDlg'), err = $('gameErr');
+  const saved = canKeepFolder ? await savedFolder() : null;
+  const asked = sessionStorage.getItem('askGame'); sessionStorage.removeItem('askGame');
+  if (saved && !asked && await saved.queryPermission({mode: 'read'}).catch(() => 'denied') === 'granted') {
+    try { return await startGame({handle: saved}, saved.name); } catch (e) { err.textContent = `${saved.name}: ${e.message}`; err.hidden = false; }
+  }
+  $('gameAgain').hidden = !saved; $('gameAgain').textContent = saved ? `Use "${saved.name}" again` : '';
+  $('gameKeep').hidden = !canKeepFolder;
+  dlg.hidden = false;
+  return new Promise(done => {
+    const attempt = async (what, fn) => {
+      err.hidden = true; $('gamePick').disabled = $('gameAgain').disabled = true;
+      try { await fn(); dlg.hidden = true; done(); }
+      catch (e) { if (e.name !== 'AbortError') { err.textContent = `${what}: ${e.message}`; err.hidden = false; } }
+      finally { $('gamePick').disabled = $('gameAgain').disabled = false; }
+    };
+    $('gameAgain').onclick = () => attempt(saved.name, async () => {
+      if (await saved.requestPermission({mode: 'read'}) !== 'granted') throw new Error('the browser was not allowed to read it');
+      await startGame({handle: saved}, saved.name);
+    });
+    $('gamePick').onclick = () => {
+      if (!canKeepFolder) return $('gameFiles').click();
+      attempt('That folder', async () => {
+        const picked = await showDirectoryPicker({id: 'ffxiv-game', mode: 'read'});
+        const dir = await gameDirFromHandle(picked);
+        if (!dir) throw new Error(`"${picked.name}" has no ffxivgame.ver, nor a "game" folder with one. Choose the folder called game in the install.`);
+        await startGame({handle: dir}, dir.name);
+        await saveFolder(dir);
+      });
+    };
+    $('gameFiles').onchange = () => attempt('That folder', async () => {
+      const src = sourceFromFileList($('gameFiles').files); $('gameFiles').value = '';
+      if (!src) throw new Error('it has no ffxivgame.ver. Choose the folder called game in the install.');
+      await startGame({files: src.files}, src.name);
+    });
+  });
+}
+$('gameBtn').onclick = e => {
+  e.currentTarget.blur();
+  if (edited && !confirm('Changing the game folder reloads the page. Discard unsaved changes?')) return;
+  edited = false; sessionStorage.setItem('askGame', '1'); location.reload();
+};
+
 const loader = new GLTFLoader();
-const protos = new Map();  // model url -> Promise<THREE.Object3D|null>, shared by every save
-function proto(url) {
-  if (!protos.has(url)) protos.set(url, loader.loadAsync(url).then(g => g.scene).catch(e => { console.warn(url, e); return null; }));
-  return protos.get(url);
+const parseGlb = b => b && loader.parseAsync(b, '');
+const protos = new Map();  // model key ("<item>-<material item>") -> Promise<THREE.Object3D|null>, shared by every save
+function proto(key) {
+  if (!protos.has(key)) {
+    const [item, material] = key.split('-').map(Number);
+    protos.set(key, game.model(item, material).then(parseGlb).then(g => g?.scene ?? null).catch(e => { console.warn(key, e); return null; }));
+  }
+  return protos.get(key);
+}
+// Item icons, read from the game when their row scrolls into view.
+const iconUrls = new Map();  // icon id -> Promise<object URL or ''>
+const iconSeen = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { iconSeen.unobserve(e.target); showIcon(e.target); } }, {rootMargin: '200px'});
+function iconImg(iconId, cls) {
+  const img = document.createElement('img'); img.alt = ''; img.dataset.icon = iconId;
+  if (cls) img.className = cls;
+  iconSeen.observe(img);
+  return img;
+}
+function showIcon(img) {
+  const id = +img.dataset.icon;
+  if (!iconUrls.has(id)) iconUrls.set(id, game.icon(id).then(b => b ? URL.createObjectURL(b) : '').catch(() => ''));
+  iconUrls.get(id).then(u => { if (u) img.src = u; });
 }
 let catalog = null;  // itemId -> {name, category, defaultColor}
 let catalogList = [];  // indoor housing items, by name: the Catalog tab
 let stainList = [];    // the game's dyes (Stain sheet): {id, name, color}
 let minFloatOverride = new Map();  // itemId -> metres, MakePlace's exceptions to the default (minfloat.json)
 async function loadCatalog() {
-  const [c, mf] = await Promise.all([fetch('/api/catalog').then(r => r.json()), fetch('minfloat.json').then(r => r.json())]);
+  const [c, mf] = await Promise.all([game.catalog(), fetch('minfloat.json').then(r => r.json())]);
   minFloatOverride = new Map(Object.entries(mf.items).map(([k, v]) => [+k, v]));
   const stains = new Map(c.stains.map(s => [s.id, s.color]));
   catalog = new Map(c.furniture.map(f => [f.item, {name: f.name, category: f.category, icon: f.icon, defaultColor: f.defaultStain ? stains.get(f.defaultStain) : null}]));
@@ -303,7 +390,7 @@ async function loadCatalog() {
 }
 /** Every furniture entry of a MakePlace save, attachments (items on tables etc.) included. */
 function saveItems(list) { return (list || []).flatMap(x => [x, ...saveItems(x.attachments)]); }
-const modelUrl = x => `/api/model/${x.itemId}` + (x.properties?.material?.itemId ? `?material=${x.properties.material.itemId}` : '');
+const modelKey = x => `${x.itemId}-${x.properties?.material?.itemId || 0}`;
 
 // MakePlace's minimum float height: when a floor item is let go within this distance of the floor above or below
 // its base, it drops (or rises) onto the floor; further away it may float. The distance is half the shorter
@@ -355,9 +442,9 @@ async function openSave(save, name) {
   root.clear(); removeShell(); shellSeq++; objs = []; colliders = []; floorMeshes.clear(); renderList(); gameLights.length = 0; glowMats.clear(); setAmbient(null);
   // Locations are in metres × interiorScale (older saves use 100, i.e. centimetres; newer ones 1).
   cur = {save, name, own: false, handle: null, unit: 1 / (save.interiorScale || 1)}; updateTitle(); $('pick').textContent = 'Click an item to select it.';
-  if (!catalog) await loadCatalog();
+  if (!catalog) { $('stat').textContent = 'Reading the item list from the game…'; await loadCatalog(); }
   const items = saveItems(save.interiorFurniture);
-  const urls = [...new Set(items.map(modelUrl))];
+  const urls = [...new Set(items.map(modelKey))];
   let done = 0;
   const status = () => $('stat').textContent = done < urls.length ? `Loading models ${done}/${urls.length}…` : `${objs.length} items, ${urls.length} unique models`;
   status();
@@ -368,7 +455,7 @@ async function openSave(save, name) {
   // Attachments (items placed on a table etc.) are stored inside their parent's entry, with absolute transforms.
   async function place(list, parent) {
     for (const x of list) {
-      const p = await proto(modelUrl(x));
+      const p = await proto(modelKey(x));
       if (seq !== openSeq) return;  // another save was opened while this one was being placed
       let o = null;
       if (p) {
@@ -421,11 +508,10 @@ async function newDesign(atStart = false) {
 }
 $('newBtn').onclick = e => { e.currentTarget.blur(); newDesign(); };
 
-/** The house interior for a save, built by the server from its size and fixtures (a parsed glTF, or null). */
+/** The house interior for a save, built from the game by its size and fixtures (a parsed glTF, or null). */
 function requestShell(save) {
-  const body = {houseSize: save.houseSize, interiorFixture: save.interiorFixture || [], exteriorFixture: save.exteriorFixture || []};
-  return fetch('/api/shell', {method: 'POST', body: JSON.stringify(body)})
-    .then(r => r.ok ? r.arrayBuffer() : null).then(b => b && loader.parseAsync(b, '')).catch(e => { console.warn('shell', e); return null; });
+  const spec = {houseSize: save.houseSize, interiorFixture: save.interiorFixture || [], exteriorFixture: save.exteriorFixture || []};
+  return game.shell(spec).then(parseGlb).catch(e => { console.warn('shell', e); return null; });
 }
 // House shell (walls, floors, stairs, lamps, doors, windows) is in game coordinates.
 // Front-face-only rendering hides walls/ceilings facing the camera: a "dollhouse" cutaway.
@@ -454,7 +540,7 @@ function removeShell() {
 // interior style (level ""). Wall/Floor/Light are per level. Door/Window are house-wide: newer saves keep them in
 // interiorFixture (level "Main"), older ones in exteriorFixture. Missing entries mean the game's default.
 let fixtures = null, houseLevel = 'Ground Floor', shellSeq = 0;
-async function loadFixtures() { fixtures ??= await fetch('/api/fixtures').then(r => r.json()); return fixtures; }
+async function loadFixtures() { fixtures ??= await game.fixtures(); return fixtures; }
 function findFixture(type, level) {
   const s = cur.save;
   if (type === 'Window' || type === 'Door')
@@ -542,6 +628,7 @@ function openFailed(name, e) {
   $('stat').textContent = `Couldn't open ${name}: ${e.message}` + (at ? ` (at ${at})` : '');
 }
 async function openLocal(f) {
+  if (!game) return;  // still asking for the game folder
   try { await openSave(JSON.parse(await f.text()), f.name); }
   catch (e) { openFailed(f.name, e); }
 }
@@ -1001,7 +1088,7 @@ let listMode = 'placed', catFilter = 0;  // 0 = every category
 function renderList() {
   if (listMode === 'catalog') return renderCatalog();
   const box = $('items'), q = $('filter').value.trim().toLowerCase();
-  box.textContent = ''; rowOf.clear();
+  box.textContent = ''; rowOf.clear(); iconSeen.disconnect();
   const byEntry = new Map(objs.map(o => [meta.get(o)?.entry, o]));
   let n = 0;
   (function walk(list, depth) {
@@ -1013,7 +1100,7 @@ function renderList() {
           const r = document.createElement('div');
           r.style.paddingLeft = 10 + 14 * depth + 'px';
           const icon = catalog?.get(o.userData.id)?.icon;
-          if (icon) { const img = document.createElement('img'); img.className = 'ic'; img.loading = 'lazy'; img.src = `/api/icon/${icon}`; img.alt = ''; r.append(img); }
+          if (icon) r.append(iconImg(icon, 'ic'));
           if (o.userData.color) {
             const d = document.createElement('span'); d.className = 'dye'; d.style.background = '#' + o.userData.color.slice(0, 6); r.append(d);
           }
@@ -1055,13 +1142,12 @@ function renderCatalog() {
   const box = $('items'), q = $('filter').value.trim().toLowerCase();
   for (const b of $('cats').children) b.classList.toggle('on', +b.dataset.cat === catFilter);
   const list = catalogList.filter(f => (!catFilter || f.category === catFilter) && (!q || f.name.toLowerCase().includes(q)));
-  box.textContent = ''; box.scrollTop = 0;
+  box.textContent = ''; box.scrollTop = 0; iconSeen.disconnect();
   let shown = 0;
   const more = () => {
     for (const f of list.slice(shown, shown + CATALOG_PAGE)) {
       const r = document.createElement('div'); r.className = 'cat';
-      const img = document.createElement('img'); img.loading = 'lazy'; img.src = `/api/icon/${f.icon}`; img.alt = '';
-      r.append(img, f.name); r.title = 'Click to place it in front of you';
+      r.append(iconImg(f.icon), f.name); r.title = 'Click to place it in front of you';
       r.onclick = () => placeNew(f);
       box.append(r);
     }
@@ -1090,7 +1176,7 @@ async function placeNew(f) {
   placing = true; const was = $('pick').textContent; $('pick').textContent = `Loading ${f.name}…`;
   try {
     const entry = {transform: {location: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1]}, properties: {}, attachments: [], name: f.name, itemId: f.item};
-    const p = await proto(modelUrl(entry));
+    const p = await proto(modelKey(entry));
     if (!p) { $('pick').textContent = `Couldn't build ${f.name}.`; return; }
     const o = makeItem(p, entry);
     const list = cur.save.interiorFurniture ??= [];
@@ -1191,6 +1277,7 @@ const clock = new THREE.Clock();
 })();
 
 // Start with an empty house; the user opens their own save (Open… or drag & drop) or starts designing.
+await connectGame();
 await newDesign(true);
 if (cur.isNew && !objs.length) $('stat').textContent = 'Open a MakePlace save (Open… or drag one in), or start designing here.';
 window.__ready = true;

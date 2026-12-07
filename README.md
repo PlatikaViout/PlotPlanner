@@ -1,10 +1,9 @@
 # HousingEditor
 
-A cross-platform FFXIV house viewer for MakePlace saves. It reads models, textures and item data
-directly from your own game install.
+A cross-platform FFXIV house editor for MakePlace saves that runs in the browser. It reads models, textures and
+item data directly from your own game install: nothing from the game is shipped with it or uploaded anywhere.
 
-- `server.py`: a small local server. It serves the editor and builds game assets on demand: each item's model (with its game lights), the house interior and the item catalog. Everything is cached per game version under `cache/`. The browser can't read the game install itself, so this is the part that does.
-- `web/index.html`: the editor (three.js). It opens your own MakePlace saves: use **Open…** or drag one in. It starts on an empty design.
+- `web/index.html`: the editor (three.js). On first start it asks for the game's `game` folder (the one with `ffxivgame.ver` and `sqpack/`; picking the install folder above it works too). Chrome and Edge remember it, and only ask to allow access again on later visits. Firefox and others ask for the folder each visit. **Change…** next to the game version (under **?**) picks another folder. It opens your own MakePlace saves: use **Open…** or drag one in. It starts on an empty design.
   - **Fly** (default): WASD, E/Q up/down, hold the right or middle mouse button to look. The left button is only for items.
   - **Walk** (F): first person with collision and gravity, starting right where the camera is. Looking and editing items work as in fly mode.
   - **?** shows the controls.
@@ -22,7 +21,11 @@ directly from your own game install.
   - **Dye**: a dyeable selected item shows its dye. Click it for the game's dye palette; Undye goes back to the item's own colour. Undo works. Saved as MakePlace's `properties.color`.
   - **Del** deletes, **Ctrl+D** duplicates, **Ctrl+Z / Ctrl+Y** undo/redo, **Esc** deselects.
   - **Ctrl+S** / Save suggests `<name> (edited).json` so the original stays as it was. Chrome and Edge show a save dialog, and later saves update the same file. Firefox downloads the file each time. **Save as…** (Ctrl+Shift+S) asks for a new name first. Only edited items' transforms are rewritten; everything else in the save is kept.
-- `importer/`: Python 3 + Pillow, reads the game's SqPack archives.
+- `web/game/`: the importer, in JavaScript, run in a worker. Item models (with their game lights, wallpaper/flooring on partitions), the house interior, the item catalog, house options and icons are built from the game folder when first needed, then kept in the browser's cache per game version (a game patch starts a fresh one).
+  - `client.js`: the page's side (requests, remembering the folder). `worker.js`: runs the requests and caches results. `folder.js`: the folder as the browser hands it over.
+  - `library.js` (what the editor asks for), `build.js` (glTF builder), `shell.js` (house interior), `encode.js` (PNG/JPEG).
+  - `sqpack.js`, `excel.js`, `mdl.js`, `sgb.js`, `textures.js`: game file formats.
+- `importer/` and `server.py`: the original Python 3 + Pillow importer and server. The editor no longer needs them; they are the reference the JavaScript importer is checked against (`tools/check_port.mjs`, `tools/build_js.mjs`, `tools/compare_builds.py`).
   - `library.py`: on-demand builds and cache. `python library.py warm <save.json>` pre-builds a save.
   - `house.py`: the glTF builder.
   - `shell.py`: the house interior.
@@ -30,14 +33,16 @@ directly from your own game install.
   - `sqpack.py`, `excel.py`, `mdl.py`, `sgb.py`, `textures.py`: game file formats.
 - `docs/FORMATS.md`: every file format, sheet column and path we use, and what to check after a game patch.
 
-Set `FFXIV_SQPACK` if the game isn't at `G:/Steam/steamapps/common/FINAL FANTASY XIV Online/game/sqpack`.
-
 ## Usage
 
+The editor is a static page: serve `web/` with any web server, for example
+
 ```
-python server.py
+python -m http.server 8766 -d web
 ```
 
-Then open http://localhost:8766/. The server only reads the game; your saves stay your own files, opened and saved by the page. The first time a house is opened, its models are built (a few seconds). After that they load from the cache.
+and open http://localhost:8766/ (browsers only allow folder access on `localhost` or `https://`, not from `file://`). `python server.py` also still serves it. Choose the game folder; the first visit reads the item list (a few seconds) and builds each model the first time it is needed. After that they load from the browser's cache. Your saves stay your own files, opened and saved by the page.
+
+For the Python importer and the comparison tools, set `FFXIV_SQPACK` if the game isn't at `G:/Steam/steamapps/common/FINAL FANTASY XIV Online/game/sqpack`.
 
 Exported game assets are for personal use; don't redistribute them.

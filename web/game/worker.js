@@ -1,0 +1,93 @@
+// The importer, run in a worker so the page stays responsive while it reads the game. Requests come from
+// client.js as {id, op, args}; answers go back as {id, result} or {id, error}.
+//
+// Everything built is kept in the browser's Cache Storage, per game version: the next visit (or the next time a
+// model is needed) reads it from there instead of the game. A game patch means a new version and a fresh cache.
+
+import {Repo} from './sqpack.js';
+import {GameLibrary} from './library.js';
+import {fileGetter} from './folder.js';
+import {encodeImage} from './encode.js';
+
+const FORMAT = 1;  // bump when the builder's output changes, so old cached files are not used
+const PREFIX = 'housing-editor-game/';
+let lib = null, store = null, version = null;
+const inflight = new Map();  // cache key -> Promise, so the same model asked for twice is built once
+
+const log = msg => postMessage({log: msg});
+
+async function openStore() {
+  if (!self.caches) return null;  // e.g. a page opened from file://
+  try {
+    const name = `${PREFIX}${FORMAT}/${version}`;
+    for (const n of await caches.keys()) if (n.startsWith(PREFIX) && n !== name) await caches.delete(n);
+    return await caches.open(name);
+  } catch (e) { log(`no cache: ${e.message}`); return null; }  // private windows may refuse
+}
+
+/** The cached bytes for `key` (ArrayBuffer, or null for "nothing there"), else make(), store and return it. */
+function cached(key, type, make) {
+  if (inflight.has(key)) return inflight.get(key);
+  const url = `${self.location.origin}/${PREFIX}${key}`;
+  const p = (async () => {
+    const hit = store && await store.match(url);
+    if (hit) return hit.headers.get('x-none') ? null : hit.arrayBuffer();
+    const bytes = await make();
+    const res = bytes ? new Response(bytes, {headers: {'content-type': type}}) : new Response('', {headers: {'x-none': '1'}});
+    if (store) await store.put(url, res.clone()).catch(e => log(`cache: ${e.message}`));
+    return bytes ? res.arrayBuffer() : null;
+  })();
+  inflight.set(key, p);
+  p.finally(() => inflight.delete(key));
+  return p;
+}
+const enc = new TextEncoder(), dec = new TextDecoder();
+async function cachedJson(key, make) {
+  const b = await cached(key, 'application/json', async () => enc.encode(JSON.stringify(await make())));
+  return JSON.parse(dec.decode(b));
+}
+async function digest(obj) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(JSON.stringify(obj))));
+  return [...h.subarray(0, 12)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+const OPS = {
+  /** Use the game folder `source` (see folder.js): {version}, or an error saying what is wrong with it. */
+  async init(source) {
+    const getFile = fileGetter(source), repo = new Repo(getFile);
+    version = await repo.version();
+    if (!version) throw new Error('this is not the game folder: there is no ffxivgame.ver in it');
+    if (!await getFile('sqpack/ffxiv/0a0000.win32.index'))
+      throw new Error('the game data (sqpack/ffxiv) is missing from this folder');
+    lib = new GameLibrary(repo, {encodeImage, log});
+    store = await openStore();
+    return {version};
+  },
+  catalog: () => cachedJson('catalog.json', () => lib.catalog()),
+  fixtures: () => cachedJson('fixtures.json', () => lib.fixtures()),
+  async icon(iconId) {
+    const b = await cached(`icon/${iconId}.png`, 'image/png', async () => (await lib.icon(iconId))?.bytes);
+    return b && new Blob([b], {type: 'image/png'});
+  },
+  model(itemId, materialItem) {
+    return cached(`model/${itemId}-${materialItem || 0}.glb`, 'model/gltf-binary', () => lib.model(itemId, materialItem || null));
+  },
+  async shell(spec) {
+    const key = {houseSize: spec.houseSize, interiorFixture: spec.interiorFixture ?? [],
+                 exteriorFixture: (spec.exteriorFixture ?? []).filter(f => f.type === 'Window' || f.type === 'Door')};
+    return cached(`shell/${await digest(key)}.glb`, 'model/gltf-binary', () => lib.shell(key));
+  },
+};
+
+onmessage = async ({data: {id, op, args}}) => {
+  try {
+    if (op !== 'init' && !lib) throw new Error('no game folder yet');
+    const result = await OPS[op](...args);
+    // Keep the textures encoded for one house from piling up over a long session.
+    if (lib && lib.images.size > 3000) lib.images.clear();
+    postMessage({id, result});  // copied, not transferred: a buffer may go to two requests for the same model
+  } catch (e) {
+    console.error(e);
+    postMessage({id, error: e.message || String(e)});
+  }
+};

@@ -11,6 +11,7 @@ directly from your own game install.
 - Editing (fly mode): click an item to select it (it turns yellow, red or green), then drag the gizmo arrows to move it.
   - **G** move, **R** rotate (about the vertical axis, as in game), **X** snap to a 10 cm grid and 15° steps.
   - **Settle (H)**, on by default: as in MakePlace, a floor item (furnishings, tables, rugs) let go within its minimum float height of the floor drops onto it, or rises onto it if sunk in. The selected item is tinted: red if letting go there would move it onto the floor, green if it stays put (on the floor or floating), yellow for other items or with Settle off. That height is half its shorter side, or MakePlace's own value for a few items. Further up it floats. Items placed on a table (MakePlace "attachments") move with it.
+  - **Furniture list** (right): every placed item in save order, with items on tables indented under them and a dye swatch. Type to filter by name. Click to select, double-click to fly the camera to it. Click the header to hide it.
   - **Del** deletes, **Ctrl+D** duplicates, **Ctrl+Z / Ctrl+Y** undo/redo, **Esc** deselects.
   - **Ctrl+S** / Save writes `<name> (edited).json` next to the original (never over it; a taken name gets " 2", " 3", …). Later saves in the same session update that copy. Only edited items' transforms are rewritten; everything else in the save is kept. Without a saves folder the copy is downloaded instead.
 - `importer/`: Python 3 + Pillow, reads the game's SqPack archives.

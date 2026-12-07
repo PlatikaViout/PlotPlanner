@@ -7,6 +7,14 @@ body{margin:0;background:#1d1e21;color:#ddd;font:13px system-ui,sans-serif;overf
 select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;font-size:12px;margin-top:4px}
 .row{display:flex;align-items:center;gap:4px;flex-wrap:wrap} label{color:#aaa;font-size:12px}
 #cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fffc;box-shadow:0 0 2px #000;display:none}
+#list{position:absolute;top:8px;right:10px;width:260px;max-height:calc(100vh - 16px);display:flex;flex-direction:column;background:#000a;border-radius:6px;padding:8px 0 4px}
+#list.closed #items,#list.closed #filter{display:none}
+#listHead{padding:0 10px;cursor:pointer;user-select:none} #listHead b{color:#fff}
+#filter{margin:6px 10px 4px;background:#222;color:#ddd;border:1px solid #555;border-radius:4px;padding:3px 6px;font:inherit}
+#items{overflow-y:auto;flex:1;min-height:0}
+#items div{padding:2px 10px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#items div:hover{background:#fff1} #items div.sel{background:#4a6;color:#fff}
+#items .dye{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px;box-shadow:0 0 0 1px #0008}
 #drop{position:absolute;inset:0;border:3px dashed #4a6;background:#4a62;display:none;align-items:center;justify-content:center;font-size:20px;color:#fff;pointer-events:none}
 </style>
 <script type="importmap">{"imports":{
@@ -23,6 +31,8 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 <label title="Lights and glow of placed furniture">Furniture <input id="furnLvl" type="range" min="0" max="2" step="0.05" value="1"></label></span></div>
 <div class="row" id="editRow"><button id="tMove" class="on" title="Move the selected item (G)">Move (G)</button><button id="tRot" title="Turn the selected item (R)">Rotate (R)</button><button id="snap" title="Snap to a 10 cm grid and 15° steps (X)">Snap (X)</button><button id="float" title="Floor items settle onto a surface near their base, as in MakePlace's minimum float height (H)">Settle (H)</button><button id="saveBtn" title="Save a copy next to the original (Ctrl+S)">Save</button></div>
 <div class="keys" id="keys"></div></div>
+<div id="list"><div id="listHead" title="Click to show or hide the list"><b>Furniture</b> <span id="count"></span></div>
+<input id="filter" placeholder="Filter by name" spellcheck="false"><div id="items"></div></div>
 <div id="cross"></div><div id="drop">Drop a MakePlace save to open it</div>
 <script type="module">
 import * as THREE from 'three';
@@ -296,7 +306,7 @@ async function openSave(save, name, fromServer = false) {
   const seq = ++openSeq;
   select(null); undoStack.length = 0; redoStack.length = 0; dirty.clear(); edited = false;
   if (walking) toggleWalk();
-  root.clear(); if (shell) scene.remove(shell); shell = null; objs = []; colliders = []; floorMeshes.clear(); gameLights.length = 0; glowMats.clear(); setAmbient(null);
+  root.clear(); if (shell) scene.remove(shell); shell = null; objs = []; colliders = []; floorMeshes.clear(); renderList(); gameLights.length = 0; glowMats.clear(); setAmbient(null);
   // Locations are in metres × interiorScale (older saves use 100, i.e. centimetres; newer ones 1).
   cur = {save, name, server: fromServer, own: false, unit: 1 / (save.interiorScale || 1)}; updateTitle(); $('pick').textContent = 'Click an item to select it.';
   if (!catalog) await loadCatalog();
@@ -340,7 +350,7 @@ async function openSave(save, name, fromServer = false) {
     registerGlow(shell);
     scene.add(shell);
   }
-  status(); applyLighting(); buildColliders();
+  status(); applyLighting(); buildColliders(); renderList();
   const ctr = new THREE.Box3().setFromObject(root).getCenter(new THREE.Vector3());
   cam.position.copy(ctr).add(new THREE.Vector3(14, 16, 14)); fly.lookAt(ctr);
 }
@@ -610,7 +620,7 @@ function select(o) {
   if (o) { tc.attach(o); $('pick').textContent = describe(o); }
   else { tc.detach(); $('pick').textContent = 'Click an item to select it.'; }
   tc.getHelper().visible = !!o && !walking;
-  showSettle();
+  showSettle(); markListSelection();
 }
 function describe(o) {
   const m = meta.get(o), n = m?.attached.length;
@@ -714,7 +724,7 @@ function detach(o) {
   const index = m.list.indexOf(m.entry); m.list.splice(index, 1);
   if (m.parent) meta.get(m.parent).attached.splice(meta.get(m.parent).attached.indexOf(o), 1);
   for (const x of fam) { root.remove(x); removeColliders(x); }
-  objs = objs.filter(x => !gone.has(x));
+  objs = objs.filter(x => !gone.has(x)); renderList();
   const lights = []; for (const x of fam) x.traverse(l => l.isLight && lights.push(l));
   for (const l of lights) gameLights.splice(gameLights.indexOf(l), 1);
   return index;
@@ -724,7 +734,7 @@ function attach(o, index) {
   m.list.splice(index, 0, m.entry);
   if (m.parent) meta.get(m.parent).attached.push(o);
   for (const x of fam) { root.add(x); objs.push(x); addColliders(x); x.traverse(l => l.isLight && gameLights.push(l)); }
-  applyLighting();
+  applyLighting(); renderList();
 }
 function deleteSelected() {
   if (!sel) return;
@@ -811,7 +821,56 @@ async function saveEdits() {
   edited = false; updateTitle(); $('stat').textContent = `Downloaded ${name}`;
 }
 
-window.__v = {settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
+// ---------- Furniture list: every placed item in save order, items on tables indented under them ----------
+const rowOf = new Map();  // item -> its row in the list
+function renderList() {
+  const box = $('items'), q = $('filter').value.trim().toLowerCase();
+  box.textContent = ''; rowOf.clear();
+  const byEntry = new Map(objs.map(o => [meta.get(o)?.entry, o]));
+  let n = 0;
+  (function walk(list, depth) {
+    for (const x of list || []) {
+      const o = byEntry.get(x);
+      if (o) {
+        n++;
+        if (!q || o.userData.name?.toLowerCase().includes(q)) {
+          const r = document.createElement('div');
+          r.style.paddingLeft = 10 + 14 * depth + 'px';
+          if (o.userData.color) {
+            const d = document.createElement('span'); d.className = 'dye'; d.style.background = '#' + o.userData.color.slice(0, 6); r.append(d);
+          }
+          r.append(o.userData.name || `item ${o.userData.id}`);
+          r.title = 'Click to select, double-click to look at it';
+          r.onclick = () => select(o);
+          r.ondblclick = () => focusItem(o);
+          if (o === sel) r.classList.add('sel');
+          box.append(r); rowOf.set(o, r);
+        }
+      }
+      walk(x.attachments, depth + (o ? 1 : 0));
+    }
+  })(cur.save?.interiorFurniture, 0);
+  $('count').textContent = q ? `(${rowOf.size} of ${n})` : `(${n})`;
+}
+function markListSelection() {
+  for (const r of $('items').querySelectorAll('.sel')) r.classList.remove('sel');
+  const r = sel && rowOf.get(sel);
+  if (r) { r.classList.add('sel'); r.scrollIntoView({block: 'nearest'}); }
+}
+/** Fly the camera to look at an item from a little way off, keeping roughly the current viewing direction. */
+function focusItem(o) {
+  if (walking) return;
+  const b = new THREE.Box3().setFromObject(o), c = b.getCenter(new THREE.Vector3());
+  const dist = Math.max(1.5, b.getSize(new THREE.Vector3()).length() * 1.5);
+  const dir = cam.getWorldDirection(new THREE.Vector3()).setY(Math.min(cam.getWorldDirection(new THREE.Vector3()).y, -0.3)).normalize();
+  cam.position.copy(c).addScaledVector(dir, -dist); fly.lookAt(c);
+}
+$('filter').oninput = renderList;
+$('filter').onkeydown = e => { if (e.key === 'Escape') { e.target.value = ''; renderList(); e.target.blur(); } };
+$('listHead').onclick = () => { $('list').classList.toggle('closed'); localStorage.setItem('listClosed', $('list').classList.contains('closed') ? '1' : '0'); };
+if (localStorage.getItem('listClosed') === '1') $('list').classList.add('closed');
+
+window.__v = {renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
   toggleLit, gameLights, glowMats, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();

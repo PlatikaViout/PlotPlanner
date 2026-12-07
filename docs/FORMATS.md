@@ -285,7 +285,17 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - `attachments[]` holds nested items, such as things on tables.
   - `properties.material = {name, itemId}` is wallpaper/flooring applied to an item, e.g. Blank Minimalist Partition. Resolve the item via `Item[14]` → `HousingInterior` (key, type 9 = wall / 10 = floor). It replaces the placeholder material `bgcommon/hou/dyna/mat/wl/0000/…` (or `fl/0000`) on the item's material-change meshes.
 - **`interiorFixture[]`:** `{type, level, itemId, name}`. `type: "District"` gives the interior style. `level` is "Basement", "Ground Floor" or "Upper Floor".
-- **`houseSize`:** "Small", "Medium" or "Large".
+- **`houseSize`:** "Small", "Medium" or "Large". Small has only Ground Floor and Basement.
+- **Fixture entries:**
+  - `District` (level `""`): the interior style. MakePlace writes "Mist", "Lavender Beds", "Goblet", "Shirogane", "Empyreum", "Minimalist", "Dark Minimalist".
+  - `Wall`/`Floor`/`Light`: one per level.
+  - `Door`/`Window`: one per house. Newer saves keep them in `interiorFixture` (level "Main"), older ones in `exteriorFixture`.
+  - Older saves add `color: ""` to every entry.
+- **Choices, from the game (Item columns 9 name, 10 icon, 14 AdditionalData, 15 ItemUICategory):**
+  - Walls, floors and ceiling lights: UI category 73/74/75. AdditionalData is a `HousingInterior` row (type 9/10/11).
+  - Windows and doors: UI category 67/68. AdditionalData is a `HousingExterior` row (type 3/4).
+  - Exterior wall sets: UI category 66, a `HousingUnitedExterior` row. Each brings its own door and windows.
+- **Interior placeholders:** each interior places its district's door and window with key 0001 (`bgcommon/hou/dyna/<s1h0|w1h0|…>/(dor|wid)/0001/…_c?_…`). The house's own door and window replace them.
 - **Units:** locations are in metres × `interiorScale` (`exteriorScale` outdoors). Older saves use 100 (centimetres), newer ones 1. `scale` is not affected.
 - **Axes** are Unreal's: Z-up and left-handed.
   - Position: `(x, y, z)` → three.js `(x, z, y)`.

@@ -15,6 +15,9 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 #items img{width:32px;height:32px;vertical-align:middle;margin-right:6px}
 #items div.cat{padding:2px 10px}
 #items img.ic{width:20px;height:20px;margin-right:5px;vertical-align:-5px}
+#housePanel{margin-top:6px;border-top:1px solid #444;padding-top:4px} #housePanel[hidden]{display:none}
+.hgrid{display:grid;grid-template-columns:auto 1fr;gap:2px 6px;align-items:center} .hgrid select{max-width:none;margin:0}
+#hLevels button{padding:1px 6px;font-size:12px}
 #dyeRow{margin-top:4px} #dyeRow[hidden]{display:none} #dyeNow{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-3px;margin-right:4px;box-shadow:0 0 0 1px #0008}
 #dyes{display:grid;grid-template-columns:repeat(16,18px);gap:2px;margin-top:4px} #dyes[hidden]{display:none}
 #dyes span{width:18px;height:18px;border-radius:3px;cursor:pointer;box-shadow:0 0 0 1px #0008} #dyes span:hover,#dyes span.on{box-shadow:0 0 0 2px #fff}
@@ -37,7 +40,17 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 <div class="row"><button id="walk">Walk (F)</button><button id="lit">Lit (L)</button>
 <span id="expoRow" class="row"><label title="House lights (ceiling lamps, windows) and ambient light, like the in-game lighting level">Room <input id="roomLvl" type="range" min="0" max="2" step="0.05" value="1"></label>
 <label title="Lights and glow of placed furniture">Furniture <input id="furnLvl" type="range" min="0" max="2" step="0.05" value="1"></label></span></div>
-<div class="row" id="editRow"><button id="tMove" class="on" title="Move the selected item (G)">Move (G)</button><button id="tRot" title="Turn the selected item (R)">Rotate (R)</button><button id="snap" title="Snap to a 10 cm grid and 15° steps (X)">Snap (X)</button><button id="float" title="Floor items settle onto a surface near their base, as in MakePlace's minimum float height (H)">Settle (H)</button><button id="saveBtn" title="Save a copy next to the original (Ctrl+S)">Save</button></div>
+<div class="row" id="editRow"><button id="tMove" class="on" title="Move the selected item (G)">Move (G)</button><button id="tRot" title="Turn the selected item (R)">Rotate (R)</button><button id="snap" title="Snap to a 10 cm grid and 15° steps (X)">Snap (X)</button><button id="float" title="Floor items settle onto a surface near their base, as in MakePlace's minimum float height (H)">Settle (H)</button><button id="saveBtn" title="Save a copy next to the original (Ctrl+S)">Save</button><button id="houseBtn" title="The house itself: style, size, walls, floors, lights, door and windows">House</button></div>
+<div id="housePanel" hidden>
+<div class="hgrid"><label>Style</label><select id="hDistrict" title="Interior style"></select>
+<label>Size</label><select id="hSize"></select>
+<label>Door</label><select id="hDoor"></select>
+<label>Windows</label><select id="hWindow"></select></div>
+<div class="row" id="hLevels"></div>
+<div class="hgrid"><label>Walls</label><select id="hWall"></select>
+<label>Floor</label><select id="hFloor"></select>
+<label>Lights</label><select id="hLight" title="Ceiling lights of this floor"></select></div>
+<div id="houseStat" class="keys"></div></div>
 <div id="dyeRow" hidden><button id="dyeBtn" title="Dye the selected item"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" title="Back to the item's own colour">Undye</button>
 <div id="dyes" hidden></div></div>
 <div class="keys" id="keys"></div></div>
@@ -320,7 +333,7 @@ async function openSave(save, name, fromServer = false) {
   const seq = ++openSeq;
   select(null); undoStack.length = 0; redoStack.length = 0; dirty.clear(); edited = false;
   if (walking) toggleWalk();
-  root.clear(); if (shell) scene.remove(shell); shell = null; objs = []; colliders = []; floorMeshes.clear(); renderList(); gameLights.length = 0; glowMats.clear(); setAmbient(null);
+  root.clear(); removeShell(); shellSeq++; objs = []; colliders = []; floorMeshes.clear(); renderList(); gameLights.length = 0; glowMats.clear(); setAmbient(null);
   // Locations are in metres × interiorScale (older saves use 100, i.e. centimetres; newer ones 1).
   cur = {save, name, server: fromServer, own: false, unit: 1 / (save.interiorScale || 1)}; updateTitle(); $('pick').textContent = 'Click an item to select it.';
   if (!catalog) await loadCatalog();
@@ -329,8 +342,7 @@ async function openSave(save, name, fromServer = false) {
   let done = 0;
   const status = () => $('stat').textContent = done < urls.length ? `Loading models ${done}/${urls.length}…` : `${objs.length} items, ${urls.length} unique models`;
   status();
-  const shellReq = fetch('/api/shell', {method: 'POST', body: JSON.stringify({houseSize: save.houseSize, interiorFixture: save.interiorFixture})})
-    .then(r => r.ok ? r.arrayBuffer() : null).then(b => b && loader.parseAsync(b, '')).catch(e => console.warn('shell', e));
+  const shellReq = requestShell(save);
   await Promise.all(urls.map(u => proto(u).then(() => { done++; status(); })));
   if (seq !== openSeq) return;  // another save was opened meanwhile
 
@@ -351,23 +363,126 @@ async function openSave(save, name, fromServer = false) {
   }
   await place(save.interiorFurniture || [], null);
   if (seq !== openSeq) return;
-  // House shell (walls, floors, stairs, lamps, doors, windows) is in game coordinates.
-  // Front-face-only rendering hides walls/ceilings facing the camera: a "dollhouse" cutaway.
   const gltf = await shellReq;
   if (seq !== openSeq) return;
-  if (gltf) {
-    shell = gltf.scene;
-    shell.traverse(m => { if (m.isMesh) m.material.side = THREE.FrontSide; if (m.isLight) setupGameLight(m, true); });
-    shell.traverse(m => m.isMesh && isFloorPart(m) && floorMeshes.add(m));
-    setAmbient(shell.getObjectByName('shell')?.userData.ambientSH);
-    applyDye(shell, null);
-    registerGlow(shell);
-    scene.add(shell);
-  }
-  status(); applyLighting(); buildColliders(); renderList();
+  installShell(gltf);
+  status(); applyLighting(); buildColliders(); renderList(); fillHousePanel();
   const ctr = new THREE.Box3().setFromObject(root).getCenter(new THREE.Vector3());
   cam.position.copy(ctr).add(new THREE.Vector3(14, 16, 14)); fly.lookAt(ctr);
 }
+
+/** The house interior for a save, built by the server from its size and fixtures (a parsed glTF, or null). */
+function requestShell(save) {
+  const body = {houseSize: save.houseSize, interiorFixture: save.interiorFixture || [], exteriorFixture: save.exteriorFixture || []};
+  return fetch('/api/shell', {method: 'POST', body: JSON.stringify(body)})
+    .then(r => r.ok ? r.arrayBuffer() : null).then(b => b && loader.parseAsync(b, '')).catch(e => { console.warn('shell', e); return null; });
+}
+// House shell (walls, floors, stairs, lamps, doors, windows) is in game coordinates.
+// Front-face-only rendering hides walls/ceilings facing the camera: a "dollhouse" cutaway.
+function installShell(gltf) {
+  if (!gltf) return;
+  shell = gltf.scene;
+  shell.traverse(m => { if (m.isMesh) m.material.side = THREE.FrontSide; if (m.isLight) setupGameLight(m, true); });
+  shell.traverse(m => m.isMesh && isFloorPart(m) && floorMeshes.add(m));
+  setAmbient(shell.getObjectByName('shell')?.userData.ambientSH);
+  applyDye(shell, null);
+  registerGlow(shell);
+  scene.add(shell);
+}
+/** Take the house shell out of the scene, with its lights, glow, floors and collision. */
+function removeShell() {
+  if (!shell) return;
+  const mine = new Set(); shell.traverse(m => mine.add(m));
+  for (let i = gameLights.length - 1; i >= 0; i--) if (mine.has(gameLights[i])) gameLights.splice(i, 1);
+  shell.traverse(m => { if (m.isMesh) glowMats.delete(m.material); });
+  removeColliders(shell); floorMeshes.clear();
+  scene.remove(shell); shell = null; setAmbient(null);
+}
+
+// ---------- The house itself: style, size, per-level walls/floors/lights, door and windows ----------
+// Stored as MakePlace does: houseSize, and interiorFixture entries {level, type, name, itemId}. District is the
+// interior style (level ""). Wall/Floor/Light are per level. Door/Window are house-wide: newer saves keep them in
+// interiorFixture (level "Main"), older ones in exteriorFixture. Missing entries mean the game's default.
+let fixtures = null, houseLevel = 'Ground Floor', shellSeq = 0;
+async function loadFixtures() { fixtures ??= await fetch('/api/fixtures').then(r => r.json()); return fixtures; }
+function findFixture(type, level) {
+  const s = cur.save;
+  if (type === 'Window' || type === 'Door')
+    return (s.interiorFixture || []).find(f => f.type === type) || (s.exteriorFixture || []).find(f => f.type === type);
+  return (s.interiorFixture || []).find(f => f.type === type && (type === 'District' || f.level === level));
+}
+function setFixture(type, level, opt) {  // opt: {name, itemId} or null (back to the default)
+  const s = cur.save, list = s.interiorFixture ??= [];
+  const f = findFixture(type, level);
+  if (!opt) {
+    for (const l of [s.interiorFixture, s.exteriorFixture]) { const i = l?.indexOf(f); if (i >= 0) l.splice(i, 1); }
+    return;
+  }
+  if (f) { f.name = opt.name; f.itemId = opt.itemId; return; }
+  const withColor = list.some(x => 'color' in x);
+  const lvl = type === 'District' ? '' : type === 'Window' || type === 'Door' ? 'Main' : level;
+  list.push({level: lvl, type, name: opt.name, itemId: opt.itemId, ...(withColor ? {color: ''} : {})});
+}
+const houseSnap = () => structuredClone({houseSize: cur.save.houseSize, interiorFixture: cur.save.interiorFixture, exteriorFixture: cur.save.exteriorFixture});
+function houseRestore(snap) {
+  const c = structuredClone(snap);
+  for (const k of ['houseSize', 'interiorFixture', 'exteriorFixture']) { if (c[k] === undefined) delete cur.save[k]; else cur.save[k] = c[k]; }
+}
+/** Change the house (one undo step) and rebuild it. */
+function houseEdit(change) {
+  if (!cur.save) return;
+  const before = houseSnap(); change(); const after = houseSnap();
+  if (JSON.stringify(before) === JSON.stringify(after)) return;
+  const apply = snap => { houseRestore(snap); fillHousePanel(); reloadShell(); };
+  record({undo: () => apply(before), redo: () => apply(after)});
+  fillHousePanel(); reloadShell();
+}
+async function reloadShell() {
+  const seq = ++shellSeq, save = cur.save;
+  $('houseStat').textContent = 'Building the house…';
+  const gltf = await requestShell(save);
+  if (seq !== shellSeq || save !== cur.save) return;  // changed again, or another save opened, meanwhile
+  removeShell(); installShell(gltf); if (shell) addColliders(shell); applyLighting();
+  $('houseStat').textContent = gltf ? '' : "Couldn't build the house.";
+  if (sel) showSettle();
+}
+function fillSelect(sel, items, value, none) {
+  sel.textContent = '';
+  if (none) sel.add(new Option(none, ''));
+  for (const it of items) sel.add(new Option(it.name ?? it, it.item ?? it));
+  sel.value = value ?? '';
+  if (sel.value !== String(value ?? '') && value) sel.add(new Option(`(item ${value})`, value, true, true));  // not in the game list
+}
+async function fillHousePanel() {
+  if (!cur.save || $('housePanel').hidden) return;
+  const fx = await loadFixtures(), s = cur.save, size = s.houseSize || 'Medium';
+  fillSelect($('hDistrict'), fx.districts, findFixture('District')?.name || 'Mist');
+  fillSelect($('hSize'), fx.sizes, size);
+  fillSelect($('hWindow'), fx.options.Window, findFixture('Window')?.itemId || '', 'Default');
+  fillSelect($('hDoor'), fx.options.Door, findFixture('Door')?.itemId || '', 'Default');
+  const levels = fx.levels[size] || fx.levels.Medium;
+  if (!levels.includes(houseLevel)) houseLevel = levels[0];
+  $('hLevels').textContent = '';
+  for (const l of levels) {
+    const b = document.createElement('button'); b.textContent = l; b.classList.toggle('on', l === houseLevel);
+    b.onclick = e => { e.currentTarget.blur(); houseLevel = l; fillHousePanel(); };
+    $('hLevels').append(b);
+  }
+  fillSelect($('hWall'), fx.options.Wall, findFixture('Wall', houseLevel)?.itemId || '', 'Default');
+  fillSelect($('hFloor'), fx.options.Floor, findFixture('Floor', houseLevel)?.itemId || '', 'Default');
+  fillSelect($('hLight'), fx.options.Light, findFixture('Light', houseLevel)?.itemId || '', 'Default');
+}
+const pickOpt = (type, id) => { const o = fixtures.options[type].find(x => x.item === +id); return o ? {name: o.name, itemId: o.item} : null; };
+$('hDistrict').onchange = e => houseEdit(() => setFixture('District', '', {name: e.target.value, itemId: 0}));
+$('hSize').onchange = e => houseEdit(() => { cur.save.houseSize = e.target.value; });
+for (const [id, type] of [['hWindow', 'Window'], ['hDoor', 'Door']])
+  $(id).onchange = e => houseEdit(() => setFixture(type, '', pickOpt(type, e.target.value)));
+for (const [id, type] of [['hWall', 'Wall'], ['hFloor', 'Floor'], ['hLight', 'Light']])
+  $(id).onchange = e => houseEdit(() => setFixture(type, houseLevel, pickOpt(type, e.target.value)));
+$('houseBtn').onclick = e => {
+  e.currentTarget.blur(); $('housePanel').hidden = !$('housePanel').hidden;
+  e.currentTarget.classList.toggle('on', !$('housePanel').hidden); fillHousePanel();
+};
 
 // ---------- Choosing a save: list from the server's saves folder, file picker, or drag & drop ----------
 const params = new URLSearchParams(location.search);

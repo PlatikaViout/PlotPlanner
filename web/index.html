@@ -261,12 +261,22 @@ const fly = {
 let drag = null;  // {x, y, moved} while the right or middle button is held
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
 // The left button is for items (select, gizmo); the right or middle button turns the camera, in fly and walk mode.
-renderer.domElement.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });  // no autoscroll
 // While turning, the pointer is locked (hidden, and it can't run off onto another screen); it comes back where it was.
-renderer.domElement.addEventListener('pointerdown', e => {
+// Turning starts and ends on mouse events: with another button already held, the browser sends no pointerdown or
+// pointerup for the right button, only mousedown and mouseup.
+renderer.domElement.addEventListener('mousedown', e => {
+  if (e.button === 1) e.preventDefault();  // no autoscroll
   if (e.button !== 1 && e.button !== 2) return;
-  fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; renderer.domElement.setPointerCapture(e.pointerId);
-  renderer.domElement.requestPointerLock?.()?.catch?.(() => {});
+  if (!drag) { fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; }
+  if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock?.()?.catch?.(() => {});
+});
+renderer.domElement.addEventListener('pointerdown', e => {  // keeps the moves coming outside the canvas if the lock fails
+  if (e.button === 1 || e.button === 2) renderer.domElement.setPointerCapture(e.pointerId);
+});
+document.addEventListener('mouseup', e => {
+  if ((e.button !== 1 && e.button !== 2) || (e.buttons & 6)) return;  // still turning with the other one
+  drag = null;
+  if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
 });
 renderer.domElement.addEventListener('pointermove', e => {
   if (!drag) return;
@@ -285,11 +295,6 @@ for (const type of ['mousedown', 'mouseup']) document.addEventListener(type, e =
   else if (type === 'mousedown' && e.buttons === 1) chordUsed = false;  // a plain left press: a click again
 }, true);
 addEventListener('blur', () => { bothButtons = false; });
-renderer.domElement.addEventListener('pointerup', e => {
-  if (e.button !== 1 && e.button !== 2) return;
-  drag = null;
-  if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
-});
 renderer.domElement.addEventListener('wheel', e => {
   e.preventDefault();
   if (walking) { if (view === 'third') chara.dist = THREE.MathUtils.clamp(chara.dist * (e.deltaY > 0 ? 1.15 : 1 / 1.15), 0.8, 8); return; }

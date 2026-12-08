@@ -1,5 +1,4 @@
-// glTF (.glb) builder for the game's scene files: meshes, materials, textures and lights. A port of
-// importer/house.py, producing the same glb the Python server made, so the editor loads either the same way.
+// glTF (.glb) builder for the game's scene files: meshes, materials, textures and lights.
 //
 // Images are encoded by `encodeImage(img, kind)` -> Promise<{bytes: Uint8Array, mime}>, with img = {width, height,
 // data (RGBA)} and kind 'png' (keeps alpha) or 'jpg': a canvas in the browser (see encode.js), anything in tests.

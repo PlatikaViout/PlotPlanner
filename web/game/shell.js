@@ -1,5 +1,5 @@
 // The house interior shell (walls, floors, stairs, lamps) as one glb, with a save's fixtures applied, and the
-// options a house can be fitted with. A port of importer/shell.py.
+// options a house can be fitted with.
 
 import {sheet} from './excel.js';
 import {parts, envLocations, ambientSh} from './sgb.js';
@@ -76,7 +76,7 @@ export async function fixtureOptions(repo) {
     else if (ui === UI_DOOR && he.has(add) && he.row(add)[1] === 4) opts.Door.push(e);
     else if (ui === UI_EXTERIOR_WALL && hu.has(add)) { opts.Window.push(e); opts.Door.push(e); }
   }
-  // Same order as Python's sort (by code point).
+  // Sorted by code point, so the order doesn't depend on the browser's locale.
   for (const v of Object.values(opts)) v.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   return {districts: DISTRICT_CHOICES, sizes: Object.keys(SIZE_LEVELS), levels: SIZE_LEVELS, options: opts};
 }

@@ -1,5 +1,5 @@
 // Scene files (.sgb shared groups, .lgb level layers): the models and groups they place, their lights, and the
-// interior's ambient light. A port of importer/sgb.py (heuristic readers, same rules).
+// interior's ambient light. The readers are heuristic, see docs/FORMATS.md.
 
 const TYPES = {1: 'mdl', 6: 'sgb'};
 const latin1 = new TextDecoder('latin1');
@@ -29,7 +29,7 @@ export function parts(data) {
 // 5 line, 6 fake specular, 7 aquarium caustics/effects.
 const LIGHT_TYPES = {2: 'point', 3: 'spot', 4: 'plane', 5: 'line'};
 
-/** Light instances: transform plus the game's light parameters (see importer/sgb.py for the layout). */
+/** Light instances: transform plus the game's light parameters (layout in docs/FORMATS.md). */
 export function lights(data) {
   const v = dv(data), out = [];
   for (let p = 0; p < data.length - 96; p += 4) {

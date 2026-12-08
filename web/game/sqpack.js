@@ -1,5 +1,5 @@
 // FFXIV SqPack reader (index1 + standard, model and texture files), for the browser and for Node.
-// A port of importer/sqpack.py. The game folder is reached through `getFile(relPath)`, which returns a Blob
+// The game folder is reached through `getFile(relPath)`, which returns a Blob
 // (a File from a picked folder in the browser, fs.openAsBlob in Node): only the bytes a file needs are read.
 
 export const CATEGORIES = {common: 0x00, bgcommon: 0x01, bg: 0x02, cut: 0x03, chara: 0x04, shader: 0x05, ui: 0x06,

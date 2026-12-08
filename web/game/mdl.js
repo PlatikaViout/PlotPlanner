@@ -1,5 +1,4 @@
 // Models (.mdl, as rebuilt by sqpack.js): meshes of LOD 0 with positions, normals, UVs and vertex colours.
-// A port of importer/mdl.py.
 
 const utf8 = new TextDecoder();
 

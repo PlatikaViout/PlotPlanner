@@ -1,5 +1,4 @@
 // The game's Excel sheets (EXH header + EXD pages): item names, icons, categories, dyes, house parts.
-// A port of importer/excel.py.
 
 const NUM = {1: ['getUint8', 1], 2: ['getInt8', 1], 3: ['getUint8', 1], 4: ['getInt16', 2], 5: ['getUint16', 2],
   6: ['getInt32', 4], 7: ['getUint32', 4], 9: ['getFloat32', 4], 0xA: ['getBigInt64', 8], 0xB: ['getBigUint64', 8]};

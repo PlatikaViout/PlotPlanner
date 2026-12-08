@@ -1,5 +1,5 @@
 // Image encoding for the builder in the browser (the `encodeImage` of build.js): PNG for images with alpha, JPEG
-// (quality 85, as the Python importer) for the rest.
+// (quality 85) for the rest.
 //
 // PNGs are written here rather than by a canvas: a canvas keeps colours premultiplied by alpha, which turns the
 // colour under transparent pixels black, and texture filtering then shows dark fringes around cut-out leaves.

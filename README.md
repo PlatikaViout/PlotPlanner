@@ -79,10 +79,6 @@ furniture and houses into glTF models, in a web worker. The editor itself (`web/
 
 `docs/FORMATS.md` documents every file format, sheet column and path used, and what to check after a game patch.
 
-`importer/` and `server.py` are the original Python importer. The editor doesn't need them; they are kept as the
-reference the JavaScript importer is tested against (`tools/`). For those, set `FFXIV_SQPACK` to your game's
-`sqpack` folder.
-
 ## License
 
 Licensed under the [GNU General Public License v3.0 or later](LICENSE).

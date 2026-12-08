@@ -1,4 +1,4 @@
-// Materials (.mtrl) and textures (.tex): a port of importer/textures.py. Textures decode to RGBA pixels here;
+// Materials (.mtrl) and textures (.tex). Textures decode to RGBA pixels here;
 // turning them into image files is left to the caller (a canvas in the browser).
 
 export const S_COLOR0 = 0x1E6FEF9C, S_NORMAL0 = 0xAAB4D9E9;
@@ -52,7 +52,7 @@ export function emissiveMaskChannel(m) {
 }
 
 // ---------- Block decoders: each writes one 4×4 block as RGBA into `px` (64 bytes) ----------
-// They follow Pillow's BCn decoder (what the Python importer uses), integer rounding included.
+// They follow Pillow's BCn decoder, integer rounding included.
 
 function c565(c, p, i) {
   let r = (c & 0xF800) >> 8, g = (c & 0x7E0) >> 3, b = (c & 0x1F) << 3;
@@ -159,7 +159,7 @@ export function texInfo(data) {
   return {format: v.getUint32(4, true), width: v.getUint16(8, true), height: v.getUint16(10, true)};
 }
 
-/** Decode mip 0 to RGBA: {width, height, data: Uint8Array}, scaled down to fit in `maxSize` (as the Python importer). */
+/** Decode mip 0 to RGBA: {width, height, data: Uint8Array}, scaled down to fit in `maxSize`. */
 export function decodeTex(data, maxSize = 512) {
   const {format, width: w, height: h} = texInfo(data);
   const surf = view(data).getUint32(0x1C, true) || 0x50;
@@ -186,7 +186,7 @@ export function decodeTex(data, maxSize = 512) {
   return shrink({width: w, height: h, data: out}, maxSize);
 }
 
-/** Scale down to fit in `maxSize` (sizes as Pillow's importer code: int(w * scale)), averaging the covered pixels. */
+/** Scale down to fit in `maxSize` (sizes rounded down: int(w * scale)), averaging the covered pixels. */
 export function shrink(img, maxSize) {
   const {width: w, height: h} = img;
   if (Math.max(w, h) <= maxSize) return img;

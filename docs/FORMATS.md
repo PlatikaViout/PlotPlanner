@@ -1,8 +1,8 @@
 # FFXIV housing data: where everything lives
 
-Everything the viewer shows comes straight from the game install, so after a patch you only need to
-re-run the importer. This file records what we read, from where, and how to decode it, so the
-Python proof (`importer/`) can be ported (Go, JS, …) and fixed when a patch moves something.
+Everything the editor shows comes straight from the game install. This file records what the importer
+(`web/game/`) reads, from where, and how to decode it, so it can be fixed when a patch moves something
+(or ported to another language).
 
 Verified against game version **2026.11.25.0000.0000**.
 
@@ -173,18 +173,18 @@ These are layer files listing instanced objects. We don't parse the full layer s
 - We read them by scanning for type-3 objects with a plausible transform and parameters (`sgb.lights`).
 - Typical values: ceiling lamp = point, intensity 4, range 1. Window = plane, 10, cone 50°.
 - The interior level `bg.lgb` itself only has one helper light under the house. The room light comes from the fixtures and furniture.
-- Exported as glTF `KHR_lights_punctual` inside each model, with the raw game values in `extras.game`. The viewer maps them to three.js units (`LIGHT_SCALE`, `RANGE_SCALE` in `web/index.html`, tuned by eye).
-- The viewer uses linear falloff (`decay = 1`) rather than physical inverse-square. The game's lights are soft and wide, and inverse-square left dark gaps between lamps.
+- Exported as glTF `KHR_lights_punctual` inside each model, with the raw game values in `extras.game`. The editor maps them to three.js units (`LIGHT_SCALE`, `RANGE_SCALE` in `web/index.html`, tuned by eye).
+- The editor uses linear falloff (`decay = 1`) rather than physical inverse-square. The game's lights are soft and wide, and inverse-square left dark gaps between lamps.
 
 **Ambient light (EnvLocation, layer type 47)** in the interior level `bg.lgb`:
 - Every interior has one EnvLocation, at about y = -14.
 - +48 u32 is the offset, from the instance, of the ambient `.amb` path. +52 u32 is the offset of the environment cubemap `.tex` path. Example: `bg/ffxiv/hou_xx/ind/h1i2/level/envl/evl10853841.amb` / `.tex`.
 - `.amb`: magic `AMB\0`, version 1, 284 bytes. 27 f32 at byte 172 are 9 spherical-harmonic coefficients for red, then 9 for green, then 9 for blue (linear).
   - Read by `sgb.env_locations` / `sgb.ambient_sh`. The shell stores them in the root node's `extras.ambientSH` (`[[r,g,b] x 9]`) and `extras.envMap`.
-  - The order of the L1 and L2 terms is not fully verified. The viewer uses L0 and the L1 y term, via a three.js `LightProbe` (`AMBIENT_SCALE`). The game's basis has the Condon-Shortley sign (Y1-1 = -0.488·y) and three.js's doesn't, so L1 is negated. The negative stored L1y then means brighter from above, which matches the dark ceilings seen in game.
+  - The order of the L1 and L2 terms is not fully verified. The editor uses L0 and the L1 y term, via a three.js `LightProbe` (`AMBIENT_SCALE`). The game's basis has the Condon-Shortley sign (Y1-1 = -0.488·y) and three.js's doesn't, so L1 is negated. The negative stored L1y then means brighter from above, which matches the dark ceilings seen in game.
   - Values are nearly the same across all interiors. h1i2: L0 = (0.364, 0.276, 0.197), L1y = (-0.127, -0.113, -0.096).
 - The `.tex` is a 256² BC7 cubemap (6 faces, 9 mips): the pre-captured room used for reflections. It isn't used yet.
-- The game's look is this ambient plus its lights, plus SSAO. The viewer imitates the SSAO with three.js `GTAOPass`. The game's own shaders (`.shpk`, DX11 bytecode) can't run in WebGL, so the lighting is reproduced, not ported.
+- The game's look is this ambient plus its lights, plus SSAO. The editor imitates the SSAO with three.js `GTAOPass`. The game's own shaders (`.shpk`, DX11 bytecode) can't run in WebGL, so the lighting is reproduced, not ported.
 
 **Default stain (undyed colour) of dyeable furniture:**
 - Let `o = u32(0x14 + 11*4) + 0x14`. That is entry 11 of the scene header that starts at 0x14.
@@ -248,7 +248,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
     - Default layout: the mask is **specular alpha**.
     - With key `0xB616DC5A = 0x941820BE` (newer texture layout; specular alpha is always 1 there): the mask is **specular blue**.
     - This was found from data, not from the shader. In about 500 emissive furniture materials, the masks pick out exactly the lamp shades, bulbs, screens and the clock face. Many non-glowing materials still have `g_EmissiveColor = 1,1,1` with an empty mask, e.g. the Cask Rack.
-    - Exported as glTF `emissiveTexture` = diffuse × mask, `emissiveFactor` = colour / max, and `KHR_materials_emissive_strength` = max. The raw value goes in `extras.emissive`. The viewer shows the glow in Lit mode only.
+    - Exported as glTF `emissiveTexture` = diffuse × mask, `emissiveFactor` = colour / max, and `KHR_materials_emissive_strength` = max. The raw value goes in `extras.emissive`. The editor shows the glow in Lit mode only.
   - 0x8981D4D9: detail-texture layer index into `bgcommon/nature/detail/texture/detail_d_array.tex`. These are grain masks with no colour, so we ignore them.
 - **Shader keys:**
   - `0x4F4F0636 = 0xBD94649A`: diffuse × vertex colour × 2 (vertex colour 127 = neutral). Used e.g. for pink flowers.
@@ -328,8 +328,8 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
 
 ## 11. After a game patch
 
-The editor server builds everything on demand from the installed game. The cache folder is named after the game version (`cache/<version>-b<build>/`), so a patch automatically means fresh builds. New items work as soon as the catalog is rebuilt, which also happens automatically.
+The importer builds everything on demand from the installed game, in a web worker. Results are kept in the browser's Cache Storage under `housing-editor-game/<FORMAT>/<game version>`, so a patch automatically means fresh builds, and new items show up as soon as the catalog is rebuilt, which also happens automatically.
 
-1. If the server log shows build errors or names look wrong, a sheet's columns probably moved. Fix the constants in `importer/catalog.py`, `library.py` and `shell.py`, and update section 3.
+1. If the browser console shows build errors or names look wrong, a sheet's columns probably moved. Fix the column constants in `web/game/library.js` and `shell.js`, and update section 3.
 2. If items go missing, check the SGB heuristic (section 5) and the asset paths (section 4).
-3. If you change what the builders output, bump `BUILD` in `importer/library.py` so old caches aren't reused.
+3. If you change what the builders output, bump `FORMAT` in `web/game/worker.js` so old caches aren't reused.

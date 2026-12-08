@@ -1,5 +1,5 @@
 // What the editor asks the game for: the item catalog, house options, icons, item models and house shells.
-// A port of importer/library.py and catalog.py, minus the caching (the caller keeps results, see the editor).
+// No caching here: worker.js keeps the results.
 
 import {sheet} from './excel.js';
 import {furnitureSgb, defaultStain} from './sgb.js';
@@ -39,7 +39,7 @@ export class GameLibrary {
     })();
   }
 
-  /** Every housing item (indoor + outdoor) and the dyes: the same catalog.json the Python server made. */
+  /** Every housing item (indoor + outdoor) and the dyes. */
   async catalog() {
     const item = await sheet(this.repo, 'Item'), stain = await sheet(this.repo, 'Stain');
     const stains = [];

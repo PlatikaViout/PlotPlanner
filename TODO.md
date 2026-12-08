@@ -6,7 +6,7 @@
 - [x] Camera: remove the middle mouse button
 - [x] Show the Controls box by default for new users
 - [x] Controls box: mark Move and Rotate as "(furniture)" so they don't read as character movement
-- [ ] Option to cap the FPS
+- [x] Option to cap the FPS (Settings: Off, 30, 60, 120, 144)
 - [ ] Manual coordinate entry for the selected item
 - [ ] Preview mode: look at one item at a time
 - [ ] Doors: the open animation

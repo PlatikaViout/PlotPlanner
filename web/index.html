@@ -124,7 +124,9 @@ canvas{display:block}
 <footer id="foot"><span id="stat">Loading…</span><span id="pick">Click an item to select it.</span><span id="fps" title="Frames per second">– fps</span><span>Game version <span id="gameVer">–</span> · <button id="gameBtn" title="Use a different game folder">change folder</button></span></footer>
 <div id="settings" hidden><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div>
 <h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
-<div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div></div>
+<div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
+<h6 class="mt-3"><i class="fa-solid fa-gauge-high"></i>Frame rate limit</h6>
+<div id="fpsCaps" class="btn-group w-100" title="Fewer frames per second keep the computer cooler and quieter"></div></div>
 <div id="drop">Drop a MakePlace save to open it</div>
 <div id="gameDlg" hidden><div class="box">
 <h5 class="mb-3">Choose your game folder</h5>
@@ -1700,11 +1702,26 @@ window.__v = {wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, g
 applyLighting();
 const clock = new THREE.Clock();
 // Frames per second in the bottom bar, counted over each second.
-const fps = {frames: 0, since: performance.now()};
+// A frame rate limit (Settings) skips screen refreshes: a frame is drawn once its interval has passed, keeping the
+// leftover so 60 on a 144 Hz screen still averages 60.
+const fps = {frames: 0, since: performance.now(), cap: +localStorage.getItem('fpsCap') || 0, last: 0};
+for (const c of [0, 30, 60, 120, 144]) {
+  const b = Object.assign(document.createElement('button'), {className: 'btn btn-tool btn-sm', textContent: c ? String(c) : 'Off'});
+  b.dataset.cap = c;
+  b.onclick = () => { fps.cap = c; localStorage.setItem('fpsCap', c); markCap(); };
+  $('fpsCaps').append(b);
+}
+const markCap = () => { for (const b of $('fpsCaps').children) b.classList.toggle('on', +b.dataset.cap === fps.cap); };
+markCap();
 (function loop() {
   requestAnimationFrame(loop);
-  fps.frames++;
   const now = performance.now();
+  if (fps.cap) {
+    const step = 1000 / fps.cap, since = now - fps.last;
+    if (since < step - 1) return;  // 1 ms early is close enough: refreshes don't come exactly on time
+    fps.last = since > step * 3 ? now : now - (since >= step ? since % step : 0);
+  }
+  fps.frames++;
   if (now - fps.since >= 1000) {
     $('fps').textContent = `${Math.round(fps.frames * 1000 / (now - fps.since))} fps`;
     fps.frames = 0; fps.since = now;

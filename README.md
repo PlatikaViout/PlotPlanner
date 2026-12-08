@@ -8,13 +8,15 @@ anywhere: everything happens on your computer.
 
 ## Getting started
 
-The editor is a static page. Serve the `web/` folder with any web server, for example:
+Open **https://platikaviout.github.io/PlotPlanner/** in Chrome, Edge or Firefox. Nothing to install.
+
+To run it yourself instead: the editor is a static page, so serve the `web/` folder with any web server, for example
 
 ```
 python -m http.server 8766 -d web
 ```
 
-Then open http://localhost:8766/. Browsers only allow folder access on `localhost` or `https://`, so opening
+and open http://localhost:8766/. Browsers only allow folder access on `localhost` or `https://`, so opening
 `index.html` directly from disk doesn't work.
 
 On first start, choose the game's `game` folder (the one containing `ffxivgame.ver` and `sqpack`), for example

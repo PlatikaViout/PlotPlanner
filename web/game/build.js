@@ -5,7 +5,7 @@
 
 import {parseMdl, lodMeshes, meshArrays} from './mdl.js';
 import {parts, lights, eulerToQuat} from './sgb.js';
-import {parseMtrl, decodeTex, emissiveMaskChannel, resize, shrink} from './textures.js';
+import {parseMtrl, decodeTex, emissiveMaskChannel, resize, shrink, K_LAYERS, V_LAYERS_MULTI} from './textures.js';
 const latin1 = new TextDecoder('latin1');
 
 const SKIP_SHADERS = new Set(['lightshaft.shpk']);
@@ -81,11 +81,17 @@ export class GlbBuilder {
       const m = info.meshes[i];
       const extras = m.mat < info.materials.length ? this.mats[matbase + m.mat].extras ?? {} : {};
       if (SKIP_SHADERS.has(extras.shader)) continue;  // light-beam / effect geometry, not a visible surface
-      const {pos, nrm, uv, col, idx} = meshArrays(data, m, lod);
+      const {pos, nrm, uv, uv1, col, idx} = meshArrays(data, m, lod);
       if (!pos || !pos.length || !idx.length) continue;
       const attributes = {POSITION: this._add(pos, 5126, 'VEC3', 34962, true)};
       if (nrm) attributes.NORMAL = this._add(nrm, 5126, 'VEC3', 34962);
       if (uv) attributes.TEXCOORD_0 = this._add(uv, 5126, 'VEC2', 34962);
+      if (extras.layer1 && uv1 && col) {  // the second layer's UVs and blend weight (vertex alpha)
+        attributes._UV1 = this._add(uv1, 5126, 'VEC2', 34962);
+        const w = new Float32Array(col.length / 4);
+        for (let v = 0; v < w.length; v++) w[v] = col[v * 4 + 3];
+        attributes._BLEND = this._add(w, 5126, 'SCALAR', 34962);
+      }
       if (col && extras.vertexTint) {
         // Vertex colour tints the diffuse; 0.5 (127) is neutral, so scale by 2.
         const c3 = new Float32Array(col.length / 4 * 3);
@@ -155,6 +161,23 @@ export class GlbBuilder {
     }, 'jpg');
   }
 
+  /** Roughness and metalness from the specular map, as a glTF metallicRoughness texture: the game's Dawntrail maps
+   *  already pack roughness in green and metalness in blue (red is specular detail, alpha 1 or the glow mask).
+   *  Older maps (alpha well below 1 overall) are left out: their channels mean something else. `noMetal`: the
+   *  "alpha multi" layout, where blue is the glow mask instead. null if the map doesn't fit. */
+  specularImage(path, noMetal) {
+    const size = Math.max(NORMAL_MAP_SIZE, this.textureSize / 2);
+    return this._texture(`${path}|orm${noMetal ? '0' : ''}|${size}`, async () => {
+      const img = decodeTex(await this.repo.read(path), size), d = img.data;
+      let alpha = 0;
+      for (let i = 3; i < d.length; i += 4) alpha += d[i];
+      if (alpha / (d.length / 4) < 0.9 * 255) return null;
+      const out = new Uint8Array(d.length);
+      for (let i = 0; i < d.length; i += 4) { out[i] = 255; out[i + 1] = d[i + 1]; out[i + 2] = noMetal ? 0 : d[i + 2]; out[i + 3] = 255; }
+      return {width: img.width, height: img.height, data: out};
+    }, 'jpg');
+  }
+
   async material(name) {
     for (const [slot, key] of Object.entries(this.swaps)) if (name.includes(slot)) name = interiorMaterial(slot, key);
     const mat = {name: name.slice(name.lastIndexOf('/') + 1), doubleSided: true,
@@ -176,6 +199,24 @@ export class GlbBuilder {
     if (m.normal && !m.normal.endsWith('dummy_n.tex')) {
       try { mat.normalTexture = {index: await this.image(m.normal, 'normal')}; }
       catch (e) { this.warnings.push(`normal ${m.normal}: ${e.message}`); }
+    }
+    if (m.specular && !m.specular.endsWith('dummy_s.tex')) {
+      try {
+        const ti = await this.specularImage(m.specular, emissiveMaskChannel(m) === 2);
+        if (ti !== null) Object.assign(mat.pbrMetallicRoughness, {metallicRoughnessTexture: {index: ti}, metallicFactor: 1, roughnessFactor: 1});
+      } catch (e) { this.warnings.push(`specular ${m.specular}: ${e.message}`); }
+    }
+    // Two-layer materials (bg.shpk "multi"): a second colour, normal and specular map over the second UV set,
+    // blended in by the vertex colour's alpha (0 = first layer only). Many name the same textures twice: nothing to do.
+    const L = m.layer1, real = t => t && !/dummy_[dns]\.tex$/.test(t);
+    if (L && m.shader === 'bg.shpk' && m.keys.some(([k, v]) => k === K_LAYERS && v === V_LAYERS_MULTI) && real(L.diffuse) &&
+        (L.diffuse !== m.diffuse || L.normal !== m.normal || L.specular !== m.specular)) {
+      try {
+        const layer = {map: await this.image(L.diffuse, 'rgb')};
+        if (real(L.normal)) layer.normal = await this.image(L.normal, 'normal');
+        if (real(L.specular)) { const ti = await this.specularImage(L.specular, false); if (ti !== null) layer.orm = ti; }
+        mat.extras.layer1 = layer;
+      } catch (e) { this.warnings.push(`second layer ${L.diffuse}: ${e.message}`); }
     }
     const strength = Math.max(...m.emissive);
     if (strength > 0.001 && m.specular) {
@@ -227,14 +268,14 @@ export class GlbBuilder {
     } else if (depth < 4) {
       const data = await this.repo.read(path), kids = [];
       // Doors (partition doors and the like) play an open sound; their leaves are the extra models with a letter
-      // after the key (fun_b0_m0405a.mdl), unturned. A leaf off the middle is placed at its hinge and swings; one
+      // after the key (fun_b0_m0405a.mdl, or fun_b0_m0584_a.mdl on the Trick Bookshelf Partition), unturned. A leaf off the middle is placed at its hinge and swings; one
       // in the middle slides (some doors keep their leaves in a group of their own). Marked in the node's extras for
       // the viewer to animate.
       const door = inDoor || latin1.decode(data).includes('_open.scd');
       for (const p of parts(data)) {
         if (p.path.includes('lightshaft')) continue;
         const kid = await this.nodeFor(p.path, p.t, p.r, p.s, depth + 1, door);
-        if (door && /m\d{4}[a-z]\.mdl$/.test(p.path) && p.r.every(x => Math.abs(x) < 1e-3))
+        if (door && /m\d{4}_?[a-z]\.mdl$/.test(p.path) && p.r.every(x => Math.abs(x) < 1e-3))
           this.nodes[kid].extras = {door: Math.hypot(p.t[0], p.t[2]) > 0.2 ? 'swing' : 'slide'};
         kids.push(kid);
       }

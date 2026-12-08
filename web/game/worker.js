@@ -8,8 +8,9 @@ import {Repo} from './sqpack.js';
 import {GameLibrary} from './library.js';
 import {fileGetter} from './folder.js';
 import {encodeImage} from './encode.js';
+import {decodeTex} from './textures.js';
 
-const FORMAT = 2;  // bump when the builder's output changes, so old cached files are not used
+const FORMAT = 3;  // bump when the builder's output changes, so old cached files are not used
 const PREFIX = 'plot-planner-game/';
 const CHARA_FORMAT = 6;  // bump when chara.js output changes (characters only, the furniture cache stays)
 let lib = null, store = null, version = null;
@@ -79,6 +80,18 @@ const OPS = {
   },
   async character(spec) {
     return cached(`character/${CHARA_FORMAT}-${await digest(spec)}.glb`, 'model/gltf-binary', () => lib.character(spec));
+  },
+  /** The room's reflection cubemap (an EnvLocation .tex): six RGBA faces of `size`², one after the other
+   *  (+x, -x, +y, -y, +z, -z, as the game stores them), after a u32 size. */
+  envMap(path) {
+    return cached(`env/${path}.bin`, 'application/octet-stream', async () => {
+      const data = await lib.repo.read(path, {allLods: true});
+      const faces = [0, 1, 2, 3, 4, 5].map(i => decodeTex(data, 256, i)), size = faces[0].width;
+      const out = new Uint8Array(4 + size * size * 4 * 6);
+      new DataView(out.buffer).setUint32(0, size, true);
+      faces.forEach((f, i) => out.set(f.data, 4 + i * size * size * 4));
+      return out;
+    });
   },
   async shell(spec) {
     const key = {houseSize: spec.houseSize, interiorFixture: spec.interiorFixture ?? [],

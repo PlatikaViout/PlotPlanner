@@ -55,7 +55,10 @@ and then cached in the browser for that game version. After a game patch the cac
   The selected item shows red when letting go would move it, green when it stays where it is.
 - **Dyes** from the game's palette.
 - **Wallpaper and flooring on items** that take one, such as partitions: pick any interior wall or flooring from the game.
-- **Lighting** with the game's own lamps and windows, and sliders for room and furniture light.
+- **Lighting** with the game's own lamps and windows, and sliders for room and furniture light. The strongest lamps near
+  you cast soft shadows (a Settings switch turns them off). Materials use the game's roughness and metalness maps and
+  reflect the room's own reflection map, so gold, brass and polished floors look like it; two-layer materials (the
+  Valentione cake's icing, Queen's Rest) blend their layers as in the game.
 - **Walk mode** with collision and gravity, in first person or third person as a Miqo'te built from the game (models, gear and dyes),
   with the game's idle, run, walk and jump animations. Partition doors and the like open as you come near and close
   behind you. Walking out of the house puts you back inside (a Settings
@@ -63,7 +66,7 @@ and then cached in the browser for that game version. After a game patch the cac
 - **Settings** (gear in the toolbar): the accent colour (eight themes), first or third person for walk mode, a
   frame rate limit (30, 60 by default, 120 or 144 fps, or off) to keep the computer cooler, texture detail (Standard, or Full: the
   game's own sizes, so sharper surface relief for more video memory) and sharp textures at an angle (anisotropic
-  filtering, on by default). The choices are remembered.
+  filtering, on by default) and lamp shadows (on by default). The choices are remembered.
 - **Easy on the computer.** With nothing happening for two seconds the view is drawn only a few times a second
   (the bottom bar says "idle"); any input brings the full frame rate back. High-DPI screens render at most at 2×.
 - **Folding sidebars.** Both sidebars fold away to a thin strip with an arrow for more room.

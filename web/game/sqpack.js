@@ -71,8 +71,9 @@ export class Repo {
 
   async exists(path) { return (await this._locate(path)).data !== undefined; }
 
-  /** The file's bytes (Uint8Array). Textures come back with their first LOD only (the full-size mip). */
-  async read(path) {
+  /** The file's bytes (Uint8Array). Textures come back with their first LOD only (the full-size mip), unless
+   *  `allLods` (cubemaps and arrays: their first LOD holds only the first face). */
+  async read(path, {allLods = false} = {}) {
     const {base, data} = await this._locate(path);
     if (data === undefined) throw new Error(`not in the game: ${path}`);
     const dat = await this.getFile(`${base}.dat${(data >>> 1) & 7}`);
@@ -83,7 +84,7 @@ export class Repo {
     const at = offset + hsize;  // the blocks start here
     if (type === 2) return this._standard(dat, at, header, usize);
     if (type === 3) return this._model(dat, at, header);
-    if (type === 4) return this._texture(dat, at, header);
+    if (type === 4) return this._texture(dat, at, header, allLods);
     throw new Error(`file type ${type} for ${path}`);
   }
 
@@ -114,15 +115,19 @@ export class Repo {
     return Repo._concat(await Repo._blocks(dat, at, end, offs), usize);
   }
 
-  async _texture(dat, at, h) {
+  async _texture(dat, at, h, allLods = false) {
     // LOD entries: compressed offset, compressed size, decompressed size, first block, block count.
     const nlod = h.getUint32(0x14, true), bstart = 0x18 + nlod * 20;
     const lod = i => [0, 1, 2, 3, 4].map(k => h.getUint32(0x18 + i * 20 + k * 4, true));
-    const [coff, csize, , bofs, bcnt] = lod(0);  // LOD 0 holds the full-size mip; that is all we need
-    const offs = []; let pos = coff;
-    for (let b = 0; b < bcnt; b++) { offs.push(pos); pos += h.getUint16(bstart + (bofs + b) * 2, true); }
-    const texHeader = new Uint8Array(await dat.slice(at, at + coff).arrayBuffer());  // the .tex header, stored raw
-    const blocks = await Repo._blocks(dat, at, Math.max(coff + csize, pos), offs);
+    const offs = []; let end = 0;
+    for (let i = 0; i < (allLods ? nlod : 1); i++) {  // LOD 0 holds the full-size mip; usually that is all we need
+      const [coff, csize, , bofs, bcnt] = lod(i);
+      let pos = coff;
+      for (let b = 0; b < bcnt; b++) { offs.push(pos); pos += h.getUint16(bstart + (bofs + b) * 2, true); }
+      end = Math.max(end, coff + csize, pos);
+    }
+    const texHeader = new Uint8Array(await dat.slice(at, at + lod(0)[0]).arrayBuffer());  // the .tex header, stored raw
+    const blocks = await Repo._blocks(dat, at, end, offs);
     return Repo._concat([texHeader, ...blocks]);
   }
 

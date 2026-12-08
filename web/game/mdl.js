@@ -116,7 +116,7 @@ export function meshSkin(data, m, lod) {
 /** One mesh's arrays: {pos, nrm, uv, col} (Float32Array or null) and idx (Uint16Array). */
 export function meshArrays(data, m, lod) {
   const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  const out = {pos: null, nrm: null, uv: null, col: null};
+  const out = {pos: null, nrm: null, uv: null, uv1: null, col: null};
   for (const {stream, offset, type, usage, usageIndex} of m.decl) {
     if (!(usage in KEEP) || ((usage === 4 || usage === 7) && usageIndex !== 0)) continue;
     const [name, keep] = KEEP[usage], [n, read] = READ[type];
@@ -124,6 +124,10 @@ export function meshArrays(data, m, lod) {
     const k = Math.min(keep, n), arr = new Float32Array(m.vc * k);
     for (let i = 0; i < m.vc; i++) for (let c = 0; c < k; c++) arr[i * k + c] = read(v, base + i * stride, c);
     out[name] = arr;
+    if (usage === 4 && n === 4) {  // a second UV set in z/w (two-layer bg materials)
+      out.uv1 = new Float32Array(m.vc * 2);
+      for (let i = 0; i < m.vc; i++) for (let c = 0; c < 2; c++) out.uv1[i * 2 + c] = read(v, base + i * stride, 2 + c);
+    }
   }
   const at = data.byteOffset + lod.idxOff + m.start * 2;
   out.idx = at % 2 === 0 ? new Uint16Array(data.buffer.slice(at, at + m.ic * 2)) : new Uint16Array(data.slice(lod.idxOff + m.start * 2, lod.idxOff + m.start * 2 + m.ic * 2).buffer);

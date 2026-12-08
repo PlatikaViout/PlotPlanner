@@ -149,7 +149,9 @@ canvas{display:block}
 <h6 class="mt-3"><i class="fa-regular fa-image"></i>Textures</h6>
 <div id="texSizes" class="btn-group w-100"></div>
 <div class="form-check form-switch mt-2 small"><input id="texSharp" class="form-check-input" type="checkbox"><label class="form-check-label" for="texSharp" title="Floors and walls seen at a slant stay crisp instead of blurring (anisotropic filtering)">Sharp at an angle</label></div>
-<div id="texStat" class="small text-body-secondary"></div></div>
+<div id="texStat" class="small text-body-secondary"></div>
+<h6 class="mt-3"><i class="fa-solid fa-circle-half-stroke"></i>Shadows</h6>
+<div class="form-check form-switch small"><input id="shadowsOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="shadowsOn" title="With Lighting on, the strongest lamps near you cast shadows, as in the game. Turn it off on a slower computer.">Lamps cast shadows</label></div></div>
 <div id="drop">Drop a MakePlace save to open it</div>
 <div id="gameDlg" hidden><div class="box">
 <h5 class="mb-3">Choose your game folder</h5>
@@ -173,6 +175,7 @@ import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {computeBoundsTree} from 'three-mesh-bvh';
 // ACES clips the darkest values to black (its "toe": anything under ~0.4% comes out 0), which turns near-black
 // game textures such as the Dark Minimalist walls pitch black; the game keeps them visible. Below the point where
@@ -368,11 +371,34 @@ function setAmbient(sh) {
   // Checked against an in-game screenshot: the ceiling under the upper floor is dark in game.
   probe.sh.coefficients.forEach((c, i) => c.set(...(i === 0 ? sh[0] : i === 1 ? sh[1].map(x => -x) : [0, 0, 0])));
 }
+// Reflections: the room's own cubemap from the game (its EnvLocation .tex, a capture of the lit room), as the
+// scene's environment. It only gives reflections: the diffuse ambient stays the game's probe above (or the flat
+// fill), so the environment's diffuse part is taken out of three.js's shader. Without a room (the preview stage,
+// before a house loads) a neutral studio environment stands in, so metal isn't black.
+THREE.ShaderChunk.lights_fragment_maps = THREE.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '');
+const pmrem = new THREE.PMREMGenerator(renderer);
+const neutralEnv = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+let roomEnv = null, envSeq = 0;
+async function setEnvMap(path) {
+  const seq = ++envSeq;
+  roomEnv?.dispose(); roomEnv = null; applyLighting();
+  if (!path || !game) return;
+  const buf = await game.envMap(path).catch(e => { console.warn('reflections', path, e); return null; });
+  if (seq !== envSeq || !buf) return;
+  const size = new DataView(buf).getUint32(0, true), n = size * size * 4;
+  const faces = [0, 1, 2, 3, 4, 5].map(i => {
+    const t = new THREE.DataTexture(new Uint8Array(buf, 4 + i * n, n), size, size);
+    t.colorSpace = THREE.SRGBColorSpace; return t;
+  });
+  const cube = new THREE.CubeTexture(faces); cube.colorSpace = THREE.SRGBColorSpace; cube.generateMipmaps = false; cube.needsUpdate = true;
+  roomEnv = pmrem.fromCubemap(cube).texture; cube.dispose();
+  applyLighting();
+}
 // Game light units -> three.js. The game's lamps fall off more gently than real (inverse-square) light,
 // so decay is 1 (inverse-distance). Tuned by eye; see docs/FORMATS.md.
 const LIGHT_SCALE = {point: 4, spot: 7, plane: 1, line: 2};
 const RANGE_SCALE = 9;  // metres of reach per game "range" unit; limits light leaking through floors
-const LIGHT_DECAY = 1, AMBIENT_SCALE = 4.8;
+const LIGHT_DECAY = 1, AMBIENT_SCALE = 4.8, ENV_SCALE = 0.35;
 // The house fixtures' lights (windows, ceiling lamps) read too directional at full strength next to the game,
 // which looks flatter: they get half strength, and the ambient probe makes up the difference.
 const ROOM_DIRECT = 0.5;
@@ -391,6 +417,8 @@ function applyLighting() {
   hemi.intensity = lit ? 0.6 * room : 1.8;
   hemi.color.set(lit ? 0xfff2e0 : 0xffffff); hemi.groundColor.set(lit ? 0x3a3530 : 0x555560);
   sun.visible = !lit;
+  scene.environment = roomEnv ?? neutralEnv;
+  scene.environmentIntensity = roomEnv ? (lit ? room : 1) * ENV_SCALE : 0.5;
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
   renderer.toneMappingExposure = lit ? EXPOSURE : 1;
   $('lit').classList.toggle('on', lit); $('expoRow').hidden = !lit;
@@ -491,7 +519,61 @@ $('gameBtn').onclick = async e => {
 };
 
 const loader = new GLTFLoader();
-const parseGlb = b => b && loader.parseAsync(b, '').then(g => { sharpen(g.scene); return g; });
+// Two-layer materials (the game's bg.shpk "multi"): the glb names a second colour, normal and roughness/metalness
+// texture in the material's extras.layer1, and gives the meshes a second UV set (_UV1) and a blend weight (_BLEND,
+// the game's vertex alpha). The shader mixes the two layers per pixel.
+loader.register(parser => ({
+  name: 'plotplanner_layers',
+  async afterRoot(result) {
+    const defs = parser.json.materials ?? [], loaded = new Map(), jobs = [];
+    result.scene.traverse(m => {
+      if (!m.isMesh || !m.geometry.attributes._blend || !m.geometry.attributes._uv1) return;
+      const idx = parser.associations.get(m.material)?.materials, layer = defs[idx]?.extras?.layer1;
+      if (!layer) return;
+      if (!loaded.has(idx)) loaded.set(idx, (async () => {
+        const tex = async (i, srgb) => {
+          if (i === undefined) return null;
+          const t = (await parser.getDependency('texture', i)).clone();
+          t.channel = 0; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.needsUpdate = true;
+          return t;
+        };
+        return {map: await tex(layer.map, true), normal: await tex(layer.normal), orm: await tex(layer.orm)};
+      })());
+      jobs.push(loaded.get(idx).then(L => layerMaterial(m, L)));
+    });
+    await Promise.all(jobs);
+  },
+}));
+function layerMaterial(mesh, L) {
+  const g = mesh.geometry, mat = mesh.material;
+  g.setAttribute('layerUv', g.attributes._uv1); g.setAttribute('layerBlend', g.attributes._blend);
+  const uni = {layerMap: {value: L.map}, layerNormal: {value: L.normal}, layerOrm: {value: L.orm}};
+  const useN = !!(L.normal && mat.normalMap), useR = !!(L.orm && mat.roughnessMap);
+  mat.userData.layered = true;
+  mat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, uni);
+    sh.vertexShader = 'attribute vec2 layerUv; attribute float layerBlend; varying vec2 vLayerUv; varying float vLayerBlend;\n' +
+      sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n vLayerUv = layerUv; vLayerBlend = layerBlend;');
+    sh.fragmentShader = 'uniform sampler2D layerMap, layerNormal, layerOrm; varying vec2 vLayerUv; varying float vLayerBlend;\n' + sh.fragmentShader
+      .replace('#include <map_fragment>', `#ifdef USE_MAP
+           vec4 sampledDiffuseColor = mix( texture2D( map, vMapUv ), texture2D( layerMap, vLayerUv ), vLayerBlend );
+           diffuseColor *= sampledDiffuseColor;
+         #endif`)
+      .replace('#include <normal_fragment_maps>', !useN ? '#include <normal_fragment_maps>' : THREE.ShaderChunk.normal_fragment_maps.replaceAll(
+        'texture2D( normalMap, vNormalMapUv ).xyz', 'mix( texture2D( normalMap, vNormalMapUv ).xyz, texture2D( layerNormal, vLayerUv ).xyz, vLayerBlend )'))
+      .replace('#include <roughnessmap_fragment>', !useR ? '#include <roughnessmap_fragment>' : THREE.ShaderChunk.roughnessmap_fragment.replace(
+        'texture2D( roughnessMap, vRoughnessMapUv )', 'mix( texture2D( roughnessMap, vRoughnessMapUv ), texture2D( layerOrm, vLayerUv ), vLayerBlend )'))
+      .replace('#include <metalnessmap_fragment>', !useR ? '#include <metalnessmap_fragment>' : THREE.ShaderChunk.metalnessmap_fragment.replace(
+        'texture2D( metalnessMap, vMetalnessMapUv )', 'mix( texture2D( metalnessMap, vMetalnessMapUv ), texture2D( layerOrm, vLayerUv ), vLayerBlend )'));
+  };
+  mat.customProgramCacheKey = () => `layers${+useN}${+useR}`;
+  mat.needsUpdate = true;
+}
+const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
+  sharpen(g.scene);
+  g.scene.traverse(m => { if (m.isMesh) m.castShadow = m.receiveShadow = true; });
+  return g;
+});
 // Texture settings. Detail: Standard keeps colour textures up to 512 pixels across (the most housing textures have)
 // and normal maps (the surface relief) at 256; Full keeps everything at the game's own size, which mostly means
 // normal maps twice as sharp, for more video memory. Sharp at an angle is anisotropic filtering.
@@ -499,7 +581,7 @@ const TEX_SIZES = [[512, 'Standard', 'Surface relief (normal maps) at 256 pixels
                    [4096, 'Full', "Every texture at the game's own size: sharper surface relief, more video memory"]];
 let texSize = +localStorage.getItem('texSize') || 512, texSharp = localStorage.getItem('texSharp') !== '0';
 const anisotropy = () => texSharp ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 1;
-const MAP_SLOTS = ['map', 'normalMap', 'emissiveMap'];
+const MAP_SLOTS = ['map', 'normalMap', 'emissiveMap', 'roughnessMap', 'metalnessMap'];
 function sharpen(obj, changed = false) {
   const a = anisotropy();
   obj.traverse(m => {
@@ -682,6 +764,7 @@ function installShell(gltf) {
   shell.traverse(m => { if (m.isMesh) m.material.side = THREE.FrontSide; if (m.isLight) setupGameLight(m, true); });
   shell.traverse(m => m.isMesh && isFloorPart(m) && floorMeshes.add(m));
   setAmbient(shell.getObjectByName('shell')?.userData.ambientSH);
+  setEnvMap(shell.getObjectByName('shell')?.userData.envMap);
   applyDye(shell, null);
   registerGlow(shell);
   scene.add(shell);
@@ -693,7 +776,7 @@ function removeShell() {
   for (let i = gameLights.length - 1; i >= 0; i--) if (mine.has(gameLights[i])) gameLights.splice(i, 1);
   shell.traverse(m => { if (m.isMesh) glowMats.delete(m.material); });
   removeColliders(shell); floorMeshes.clear();
-  scene.remove(shell); shell = null; setAmbient(null);
+  scene.remove(shell); shell = null; setAmbient(null); setEnvMap(null);
 }
 
 // ---------- The house itself: style, size, per-level walls/floors/lights, door and windows ----------
@@ -914,7 +997,7 @@ function findFloor(from) {
 }
 
 // ---------- First-person walk mode ----------
-// A jump about 0.95 m high and 0.7 s long; the game's jump animation (jumpAir, 0.97 s) is sped up to fit it.
+// A jump about 1.5 m high and 0.67 s long; the game's jump animation (jumpAir, 0.97 s) is sped up to fit it.
 const EYE = 1.55, RADIUS = 0.3, STEP = 0.45, GRAVITY = 27, JUMP = 9;
 const RUN = 4.5, WALK = 1.8;  // m/s: what the game's run and walk animations are made for
 const player = {feet: new THREE.Vector3(), vy: 0, grounded: false, jumped: false};
@@ -1075,7 +1158,7 @@ function loadCharacter() {
     const t1 = performance.now();
     const gltf = await parseGlb(buf);
     if (key !== JSON.stringify(charaSpec())) return;  // changed while loading
-    gltf.scene.traverse(o => { if (o.isMesh) o.frustumCulled = false; });  // skinned: the rest-pose bounds don't follow the animation
+    gltf.scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });  // skinned: the rest-pose bounds don't follow the animation; shadows are redrawn only when furniture moves
     chara.root = gltf.scene; chara.mixer = new THREE.AnimationMixer(gltf.scene); chara.actions = {}; chara.cur = null;
     for (const clip of gltf.animations) chara.actions[clip.name] = chara.mixer.clipAction(clip);
     for (const name of ['jumpAir', 'jumpLand', 'blink']) {  // played once; a long fall holds the last frame
@@ -1691,7 +1774,7 @@ $('filter').oninput = renderList;
 // The house view gives way to a plain stage with one item on it, turned with the mouse (left-drag orbits, right-drag
 // pans, the wheel zooms). The arrows step through the list on the right as it is shown (catalog or placed, with its
 // filter); clicking a row there shows that one. Catalog items can be placed from here.
-const pv = {on: false, scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(35, 1, 0.01, 500), obj: null, list: [], i: 0, seq: 0, controls: null};
+const pv = {on: false, scene: Object.assign(new THREE.Scene(), {environment: neutralEnv, environmentIntensity: 0.5}), cam: new THREE.PerspectiveCamera(35, 1, 0.01, 500), obj: null, list: [], i: 0, seq: 0, controls: null};
 pv.scene.background = new THREE.Color(0x232428);
 pv.scene.add(new THREE.HemisphereLight(0xffffff, 0x4a4540, 1.5));
 { const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(3, 6, 4); pv.scene.add(key);
@@ -1959,6 +2042,47 @@ $('texSharp').onchange = e => {
   texSharp = e.target.checked; localStorage.setItem('texSharp', texSharp ? '1' : '0');
   sharpen(scene, true);
 };
+// Lamp shadows (Lit mode): the game lets most of its lamps cast shadows, but a house has dozens and every point
+// light's shadow means six more renders of the house. So only the few strongest lamps near the camera cast them
+// (picked again twice a second), and the shadows are drawn again only when something moves, not every frame.
+// The shadow camera starts 0.4 m from the light, so a lamp's own shade doesn't put the lamp itself in the dark.
+const SHADOW_LIGHTS = 4, SHADOW_NEAR = 0.4;
+let shadowsOn = localStorage.getItem('shadows') !== '0';
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
+const shadows = {casters: new Set(), pickedAt: 0, seen: -1, dirty: true};
+const _sp = new THREE.Vector3();
+function shadowsStep(now) {
+  if (now - shadows.pickedAt > 500 || shadows.dirty) {
+    shadows.pickedAt = now;
+    const want = new Set();
+    if (shadowsOn && lit) {
+      const scored = [];
+      for (const l of gameLights) {
+        if (!l.visible || !l.intensity || !(l.isPointLight || l.isSpotLight)) continue;
+        const d = l.getWorldPosition(_sp).distanceTo(cam.position);
+        if (d < l.distance + 4) scored.push([l.intensity / (1 + 0.15 * d * d), l]);
+      }
+      scored.sort((a, b) => b[0] - a[0]);
+      for (const [, l] of scored.slice(0, SHADOW_LIGHTS)) want.add(l);
+    }
+    if (want.size !== shadows.casters.size || [...want].some(l => !shadows.casters.has(l))) {
+      for (const l of shadows.casters) if (!want.has(l)) l.castShadow = false;
+      for (const l of want) if (!l.castShadow) {
+        l.castShadow = true;
+        Object.assign(l.shadow, {bias: -0.0005, normalBias: 0.03, radius: 3});
+        l.shadow.mapSize.set(512, 512);
+        l.shadow.camera.near = SHADOW_NEAR; l.shadow.camera.far = Math.max(l.distance, 5); l.shadow.camera.updateProjectionMatrix();
+      }
+      shadows.casters = want; shadows.dirty = true;
+    }
+  }
+  if (!shadows.casters.size) return;
+  if (shadows.dirty || shadows.seen !== collidersChanged || dragState || doors.leaves.some(d => d.open > 0 && d.open < 1)) {
+    renderer.shadowMap.needsUpdate = true; shadows.dirty = false; shadows.seen = collidersChanged;
+  }
+}
+$('shadowsOn').checked = shadowsOn;
+$('shadowsOn').onchange = e => { shadowsOn = e.target.checked; localStorage.setItem('shadows', shadowsOn ? '1' : '0'); shadows.dirty = true; };
 // Idle: after a couple of seconds with no input and nothing moving, the view is drawn only a few times a second
 // (models still appear as they load), so a computer with the editor open in the background stays cool. Any input
 // brings the full frame rate back at once.
@@ -1994,6 +2118,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
   }
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
   doorsStep(dt);
+  shadowsStep(now);
   if (lit && useAO) composer.render(); else renderer.render(scene, cam);
 })();
 

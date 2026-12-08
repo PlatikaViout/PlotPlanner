@@ -183,7 +183,12 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - Read by `sgb.env_locations` / `sgb.ambient_sh`. The shell stores them in the root node's `extras.ambientSH` (`[[r,g,b] x 9]`) and `extras.envMap`.
   - The order of the L1 and L2 terms is not fully verified. The editor uses L0 and the L1 y term, via a three.js `LightProbe` (`AMBIENT_SCALE`). The game's basis has the Condon-Shortley sign (Y1-1 = -0.488·y) and three.js's doesn't, so L1 is negated. The negative stored L1y then means brighter from above, which matches the dark ceilings seen in game.
   - Values are nearly the same across all interiors. h1i2: L0 = (0.364, 0.276, 0.197), L1y = (-0.127, -0.113, -0.096).
-- The `.tex` is a 256² BC7 cubemap (6 faces, 9 mips): the pre-captured room used for reflections. It isn't used yet.
+- The `.tex` is a 256² BC7 cubemap (6 faces, 9 mips): the pre-captured room used for reflections.
+  - Mip 0 holds the six faces one after the other (+x, −x, +y, −y, +z, −z), then mip 1's six, and so on. The sqpack file's first LOD block holds only the first face, so it is read with all LODs (`repo.read(path, {allLods: true})`).
+  - The editor uses it as the scene's environment for reflections only (`ENV_SCALE` 0.35): three.js's diffuse part of the environment is taken out of the shader, so the ambient stays the `.amb` probe. A mirror ball shows the ceiling up and the floor down. The capture is of the default room, so custom walls don't show in it (the game's doesn't either).
+- **Global environment (`.envb`)**: the level's `.lvb` names it, e.g. `bgcommon/env/global/ffxiv_genv/genv_sea_s1/genv_s1_hou/genv_s1i0.envb` (1,421 bytes, magic `ENVB`, then `ENVS`).
+  - It is a time-of-day table: keyframes in seconds of the day (10800 = 3:00, 21600 = 6:00, 28800, 36000, 50400, … 86400), each with RGBA colours (`ffcce7ff`, `ffe5f4ff`, …) and strengths (0.48, 1.4, …).
+  - Most likely the window light and ambient tint over a day. The editor has no time of day, so it isn't used. The fields aren't decoded beyond that.
 - The game's look is this ambient plus its lights, plus SSAO. The editor imitates the SSAO with three.js `GTAOPass`. The game's own shaders (`.shpk`, DX11 bytecode) can't run in WebGL, so the lighting is reproduced, not ported.
 
 **Default stain (undyed colour) of dyeable furniture:**
@@ -194,7 +199,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
 
 **Doors (partition doors, the Swinging-door Counter, the Factory Automatic Door):**
 - Their sgb names an open and a close sound (`…_open.scd`, `…_close.scd`). That is how the builder tells a door.
-- The frame is the item's main model (`fun_b0_m{k}.mdl`). The leaves are the extra models with a letter after the key (`fun_b0_m0405a.mdl`), placed unturned. Some doors keep theirs in a nested sgb (`fun_b0_m0974a.sgb`).
+- The frame is the item's main model (`fun_b0_m{k}.mdl`). The leaves are the extra models with a letter after the key (`fun_b0_m0405a.mdl`; the Trick Bookshelf Partition writes `fun_b0_m0584_a.mdl`), placed unturned. Some doors keep theirs in a nested sgb (`fun_b0_m0974a.sgb`).
 - A leaf placed off the middle (e.g. x = −0.741) has its origin at the hinge and swings. One placed in the middle slides aside.
 - Small extra models (indicator lamps on the Factory door) are not leaves: the viewer only moves parts at least 1 m tall and 0.3 m wide.
 - The game's own open trigger and motion are in the file too (a type-57/58 box of about 1 × 1.5 × 1.2 m, an action block with 1000, 150, 0.5, …), not decoded. The viewer opens a door 90° (or by its width) over 0.5 s when the player is within about 1.8 m across and 1.6 m in front or behind, away from the player.
@@ -251,6 +256,18 @@ These are layer files listing instanced objects. We don't parse the full layer s
   | NormalMap0 | 0xAAB4D9E9 |
   | SpecularMap0 | 0x1BBC2F12 |
   | ColorMap1 | 0x6968DF0A |
+  | NormalMap1 | 0xDDB3E97F |
+  | SpecularMap1 | 0x6CBB1F84 |
+
+- **Specular map (`_s.tex`), Dawntrail layout:** red = specular detail (0.6–0.9, varies within a texture), **green = roughness**, **blue = metalness**, alpha = 1 (or the glow mask, see `g_EmissiveColor`).
+  - Checked on furniture: Brass Pricket blue 0.97, Golden Ewer 0.9, Crystal Bell 0.58, rugs and wood 0. Rugs have green ≈ 0.84 (rough), crystal boules 0.27 (smooth).
+  - That is glTF's own metallicRoughness packing, so the map goes in as `metallicRoughnessTexture` (red set to 1). Maps whose alpha averages below 0.9 are an older layout with other meanings and are left out. With the "alpha multi" key value (below), blue is the glow mask, so metalness is 0 there.
+- **Layers (`0xB616DC5A`, "GetValues"; names from Meddle):** absent for one layer (Meddle names `0x669A451B` for that), `0x1DF2985C` two layers ("multi"), `0x941820BE` "alpha multi" (the newer texture layout).
+  - Two-layer materials blend ColorMap1/NormalMap1/SpecularMap1 in by the **vertex colour's alpha** (0 = first layer only; RGB stays 0.5), sampled with the **second UV set**: the UV element is half4, z/w is the second set.
+  - Checked: Queen's Rest's trim material has alpha 0.5–1 and its second layer is the ornate trim; the Valentione cake's icing has alpha mostly 0 and its second layer is the decoration.
+  - Of 3,440 furniture materials, 61 have a ColorMap1; 38 of them name a different texture than ColorMap0 (the rest repeat it). The house shells have none.
+  - The glb carries the second layer in the material's `extras.layer1` (texture indices) and the meshes' `_UV1` and `_BLEND` attributes. The editor mixes them in the shader.
+- **Crests (`bgcrestchange.shpk`):** ColorMap1 is a placeholder crest (`crest_dummy_d.tex`), placed by the vertex alpha. The Company Chest's placeholder is fully transparent, so nothing shows until the game fills in the Free Company's crest. MakePlace saves don't carry a crest, so the editor draws the item without one.
 
 - **Constants:**
   - `g_DiffuseColor` 0x2C2A34DD: float3 **sRGB** tint, usually white. For dyeable materials it is sometimes a stain colour.
@@ -335,7 +352,9 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
 
 ## 10. Known gaps
 
-- Specular maps, ColorMap1 blending and crest textures are not used yet. Lights cast no shadows. The env cubemap (reflections) and the global `level/*.envb` settings aren't used yet.
+- Crests: there is no crest to show (see section 7). `bguvscroll.shpk` second layers (scrolling water and the like) aren't animated or blended.
+- Lamp shadows: only the 4 strongest lamps near the camera cast them, and the walk-mode character doesn't cast one. The lights' own shadow flags (bytes around +88 of the light instance) aren't confirmed, so every lamp may cast.
+- The global `.envb` (time of day) isn't used.
 
 ## 11. After a game patch
 

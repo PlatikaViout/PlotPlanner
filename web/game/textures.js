@@ -1,7 +1,11 @@
 // Materials (.mtrl) and textures (.tex). Textures decode to RGBA pixels here;
 // turning them into image files is left to the caller (a canvas in the browser).
 
-export const S_COLOR0 = 0x1E6FEF9C, S_NORMAL0 = 0xAAB4D9E9;
+export const S_COLOR0 = 0x1E6FEF9C, S_NORMAL0 = 0xAAB4D9E9, S_SPECULAR0 = 0x1BBC2F12;
+// The second layer of two-layer bg materials, blended in by the vertex colour's alpha over the second UV set.
+export const S_COLOR1 = 0x6968DF0A, S_NORMAL1 = 0xDDB3E97F, S_SPECULAR1 = 0x6CBB1F84;
+// bg.shpk "GetValues" key: one layer, two layers (blended by vertex alpha), or "alpha multi" (the newer texture layout).
+export const K_LAYERS = 0xB616DC5A, V_LAYERS_MULTI = 0x1DF2985C;
 export const C_ALPHA_THRESHOLD = 0x29AC0223;
 export const C_DIFFUSE_COLOR = 0x2C2A34DD;   // sRGB tint; for dyeable materials the undyed default (a Stain colour)
 export const C_EMISSIVE_COLOR = 0x38A64362;  // g_EmissiveColor: linear, may exceed 1; masked per texel
@@ -29,13 +33,16 @@ export function parseMtrl(d) {
   const vals = o;
   const name = off => utf8.decode(st.subarray(off, st.indexOf(0, off)));
   const textures = tex.map(name);
-  const out = {shader: name(shoff), textures, diffuse: null, normal: null, alpha: 0, color: [1, 1, 1], keys, emissive: [0, 0, 0],
-               specular: textures.find(t => t.endsWith('_s.tex')) ?? null};
+  const out = {shader: name(shoff), textures, diffuse: null, normal: null, specular: null, alpha: 0, color: [1, 1, 1], keys, emissive: [0, 0, 0],
+               layer1: null};
+  const slots = {[S_COLOR0]: 'diffuse', [S_NORMAL0]: 'normal', [S_SPECULAR0]: 'specular'};
+  const slots1 = {[S_COLOR1]: 'diffuse', [S_NORMAL1]: 'normal', [S_SPECULAR1]: 'specular'};
   for (const [sid, ti] of samp) {
     if (ti >= textures.length) continue;
-    if (sid === S_COLOR0) out.diffuse = textures[ti];
-    else if (sid === S_NORMAL0) out.normal = textures[ti];
+    if (slots[sid]) out[slots[sid]] = textures[ti];
+    else if (slots1[sid]) (out.layer1 ??= {})[slots1[sid]] = textures[ti];
   }
+  out.specular ??= textures.find(t => t.endsWith('_s.tex')) ?? null;
   out.diffuse ??= textures.find(t => t.endsWith('_d.tex') || t.endsWith('_base.tex')) ?? null;
   const f = (off, n) => Array.from({length: n}, (_, i) => v.getFloat32(vals + off + i * 4, true));
   for (const [cid, off, size] of cons) {
@@ -159,12 +166,15 @@ export function texInfo(data) {
   return {format: v.getUint32(4, true), width: v.getUint16(8, true), height: v.getUint16(10, true)};
 }
 
-/** Decode mip 0 to RGBA: {width, height, data: Uint8Array}, scaled down to fit in `maxSize`. */
-export function decodeTex(data, maxSize = 512) {
+/** Decode mip 0 to RGBA: {width, height, data: Uint8Array}, scaled down to fit in `maxSize`. `slice`: the face of
+ *  a cubemap (0–5: +x, -x, +y, -y, +z, -z) or layer of an array; mip 0 holds them one after the other. */
+export function decodeTex(data, maxSize = 512, slice = 0) {
   const {format, width: w, height: h} = texInfo(data);
-  const surf = view(data).getUint32(0x1C, true) || 0x50;
   const f = FORMATS[format];
   if (!f) throw new Error(`tex format 0x${format.toString(16)}`);
+  const sliceBytes = f[0] < 0 ? w * h * 4 : Math.ceil(w / 4) * Math.ceil(h / 4) * f[0];
+  const surf = (view(data).getUint32(0x1C, true) || 0x50) + slice * sliceBytes;
+  if (surf + sliceBytes > data.length) throw new Error(`texture slice ${slice} is missing`);
   const out = new Uint8Array(w * h * 4);
   if (f[0] < 0) {
     for (let i = 0, s = surf; i < w * h; i++, s += 4) {

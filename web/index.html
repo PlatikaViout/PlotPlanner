@@ -167,14 +167,15 @@ const $ = id => document.getElementById(id);
 // The Controls table: [keys, what they do]. Keys separated by spaces become key caps; "+" joins a combination.
 const FLY_HELP = [
   ['W A S D', 'Fly'], ['E Space', 'Up'], ['Q C', 'Down'], ['Shift', 'Faster'],
-  ['Right-drag', 'Look around (middle button too)'], ['Wheel', 'Forward and back'],
+  ['Right-drag', 'Look around'], ['Wheel', 'Forward and back'],
   ['Click', 'Select an item'],
-  ['G', 'Move mode'], ['R', 'Rotate mode'], ['X', 'Snap on or off'], ['H', 'Settle on or off'],
+  ['G', 'Move mode (furniture)'], ['R', 'Rotate mode (furniture)'], ['X', 'Snap on or off'], ['H', 'Settle on or off'],
   ['Del', 'Delete'], ['Ctrl+D', 'Duplicate'], ['Ctrl+Z', 'Undo'], ['Ctrl+Y', 'Redo'],
   ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save as'], ['Esc', 'Deselect'],
   ['F', 'Walk mode'], ['L', 'Game lighting']];
 showKeys(FLY_HELP);
-$('keysBox').hidden = localStorage.getItem('help') !== '1'; $('helpBtn').classList.toggle('on', !$('keysBox').hidden);
+$('keysBox').hidden = localStorage.getItem('help') === '0';  // shown until turned off
+$('helpBtn').classList.toggle('on', !$('keysBox').hidden);
 $('helpBtn').onclick = e => { e.currentTarget.blur(); const k = $('keysBox'); k.hidden = !k.hidden; localStorage.setItem('help', k.hidden ? '0' : '1'); e.currentTarget.classList.toggle('on', !k.hidden); };
 
 const renderer = new THREE.WebGLRenderer({antialias:true});
@@ -260,24 +261,25 @@ const fly = {
   sync() { const e = new THREE.Euler().setFromQuaternion(cam.quaternion, 'YXZ'); this.yaw = e.y; this.pitch = e.x; },
   apply() { cam.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ')); },
 };
-let drag = null;  // {x, y, moved} while the right or middle button is held
+let drag = null;  // {x, y, moved} while the right button is held
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
-// The left button is for items (select, gizmo); the right or middle button turns the camera, in fly and walk mode.
+// The left button is for items (select, gizmo); the right button turns the camera, in fly and walk mode. The middle
+// button does nothing.
 // While turning, the pointer is locked (hidden, and it can't run off onto another screen); it comes back where it was.
 // Turning starts and ends on mouse events: with another button already held, the browser sends no pointerdown or
 // pointerup for the right button, only mousedown and mouseup.
 renderer.domElement.addEventListener('mousedown', e => {
   if (e.button === 1) e.preventDefault();  // no autoscroll
-  if (e.button !== 1 && e.button !== 2) return;
+  if (e.button !== 2) return;
   if (!drag) { fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; }
   if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock?.()?.catch?.(() => {});
 });
 renderer.domElement.addEventListener('pointerdown', e => {  // keeps the moves coming outside the canvas if the lock fails
   // Not while locked: the browser refuses capture then (and throws), and the lock keeps the moves coming anyway.
-  if ((e.button === 1 || e.button === 2) && !document.pointerLockElement) try { renderer.domElement.setPointerCapture(e.pointerId); } catch {}
+  if (e.button === 2 && !document.pointerLockElement) try { renderer.domElement.setPointerCapture(e.pointerId); } catch {}
 });
 document.addEventListener('mouseup', e => {
-  if ((e.button !== 1 && e.button !== 2) || (e.buttons & 6)) return;  // still turning with the other one
+  if (e.button !== 2) return;
   drag = null;
   if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
 });
@@ -855,9 +857,9 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 $('walk').onclick = e => { e.currentTarget.blur(); toggleWalk(); };
 const WALK_HELP = [
   ['W A S D', 'Run'], ['Shift', 'Walk'], ['Space', 'Jump'],
-  ['Right-drag', 'Look around (middle button too)'], ['Left + right', 'Walk forward; turning steers'], ['V', 'First or third person'], ['Wheel', 'Camera closer or further (third person)'],
+  ['Right-drag', 'Look around'], ['Left + right', 'Walk forward; turning steers'], ['V', 'First or third person'], ['Wheel', 'Camera closer or further (third person)'],
   ['Click', 'Select an item'],
-  ['G', 'Move mode'], ['R', 'Rotate mode'], ['Del', 'Delete'], ['Ctrl+Z', 'Undo'],
+  ['G', 'Move mode (furniture)'], ['R', 'Rotate mode (furniture)'], ['Del', 'Delete'], ['Ctrl+Z', 'Undo'],
   ['F', 'Back to flying']];
 function showKeys(rows) {
   const t = $('keys'); t.textContent = '';

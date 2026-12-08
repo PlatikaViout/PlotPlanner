@@ -64,7 +64,7 @@ and then cached in the browser for that game version. After a game patch the cac
 | | |
 |---|---|
 | WASD, E / Space, Q / C | Fly; up; down. Hold Shift to go faster |
-| Right or middle mouse button | Look around |
+| Right mouse button | Look around |
 | Left click | Select an item, then drag the arrows |
 | G / R | Move mode / rotate mode |
 | X / H | Snap / settle on or off |

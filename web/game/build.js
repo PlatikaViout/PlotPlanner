@@ -23,8 +23,8 @@ export const srgbToLinear = c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055
 const r4 = x => Math.round(x * 1e4) / 1e4, r3 = x => Math.round(x * 1e3) / 1e3;
 
 /** Game bg normal maps keep only X/Y (red/green, DirectX convention). Rebuild Z and flip green for glTF. */
-function normalMap(img) {
-  img = shrink(img, NORMAL_MAP_SIZE);
+export function normalMap(img, maxSize = NORMAL_MAP_SIZE) {
+  img = shrink(img, maxSize);
   const d = img.data, out = new Uint8Array(d.length);
   for (let i = 0; i < d.length; i += 4) {
     const x = d[i] / 127.5 - 1, y = d[i + 1] / 127.5 - 1, z = Math.sqrt(Math.max(0, 1 - x * x - y * y));
@@ -33,7 +33,7 @@ function normalMap(img) {
   return {width: img.width, height: img.height, data: out};
 }
 
-const opaque = img => { const d = img.data.slice(); for (let i = 3; i < d.length; i += 4) d[i] = 255; return {...img, data: d}; };
+export const opaque = img => { const d = img.data.slice(); for (let i = 3; i < d.length; i += 4) d[i] = 255; return {...img, data: d}; };
 
 export class GlbBuilder {
   /** `images`: a Map shared between builders (key -> Promise of encoded image or null), so a texture used by many

@@ -206,7 +206,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - meshes (×36): `u16 vertexCount, pad; u32 indexCount; u16 material, submeshIndex, submeshCount, boneTable; u32 startIndex; u32 vbOffset[3]; u8 stride[3]; u8 streamCount`
   - attribute name offsets (×4)
   - terrain shadow meshes (×20)
-  - submeshes (×16)
+  - submeshes (×16): `u32 indexOffset` (same index space as the mesh's `startIndex`), `u32 indexCount`, `u32 attributeMask` (bit i = attribute i), `u16 boneStart, boneCount`. Attributes (`atr_…`) tag optional parts: on faces `atr_fv_a`…`atr_fv_g` are the creator's facial features (on Miqo'te face 1, `a` is the brows; the others are markings and scars, off unless chosen); `atr_top`, `atr_mim`, `atr_kam`, `atr_sta`, `atr_nek`, … are parts that headgear or gear hides.
   - terrain shadow submeshes (×12)
   - **material name offsets (×4, into the string block)**. Use this table, not the string order.
   - bone name offsets (×4, into the string block)
@@ -345,7 +345,10 @@ Built by `web/game/chara.js` (skeleton, meshes, animations into one skinned, ani
 - Skeleton: `chara/human/c{r}/skeleton/base/b0001/skl_c{r}b0001.sklb` (106 bones for c0801).
 - Face and hair bones are separate skeletons, attached under the body's `j_kao` (head). Their id is not the face/hair id: look it up in `chara/xls/charadb/faceSkeletonTemplate.est` / `hairSkeletonTemplate.est` (`u32 count; count × (u16 id, u16 race); count × u16 skeleton id`). Miqo'te female face 1 → `skeleton/face/f0002/skl_c0801f0002.sklb`.
 - Face `chara/human/c{r}/obj/face/f{id}/model/c{r}f{id}_fac.mdl` (materials in `…/material/`, no version folder); hair `…/obj/hair/h{id}/model/c{r}h{id}_hir.mdl`, tail `…/obj/tail/t{id}/model/c{r}t{id}_til.mdl` (materials in `…/material/v0001/`).
-- Body and underwear exist only for some races: Miqo'te wear the Hyur ones, `chara/equipment/e0000/model/c0201e0000_{top,dwn,glv,sho}.mdl` (female) or `c0101…` (male). Their skin material is `chara/human/c0201/obj/body/b0001/material/v0001/mt_c0201b0001_a.mtrl`. The game reshapes them with `chara/xls/boneDeformer/human.pbd` (not read yet); binding them to the Hyur skeleton and moving them with the race's own gives a close match.
+- Body and underwear exist only for some races: Miqo'te wear the Hyur ones, `chara/equipment/e0000/model/c0201e0000_{top,dwn,glv,sho}.mdl` (female) or `c0101…` (male). Their skin material is `chara/human/c0201/obj/body/b0001/material/v0001/mt_c0201b0001_a.mtrl`. The game reshapes them with the race deformer, `chara/xls/boneDeformer/human.pbd`:
+  - `i32 count`; `count × (u16 race, u16 link, i32 offset, f32 unknown)`; `count × (u16 parent, firstChild, nextSibling, deformer)` links (a tree of races, `0xFFFF` = none; Miqo'te female 0801 is under Hyur female 0201).
+  - At `offset`: `i32 boneCount; boneCount × u16 name offset` (from `offset`), padded to 4, then `boneCount × 12 f32`: a 3×4 row-major matrix (translation in the last column) per bone, relative to the parent race. Bones not listed use their nearest listed ancestor's.
+  - A body vertex moves by its bones' matrices blended by weight; the result binds to the race's own skeleton. Without it the neck opens a gap against the face.
 - Movement animations: `chara/human/c{r}/animation/a0001/bt_common/resident/idle.pap` (`cbnm_id0`) and `move_a.pap` (`cbnm_01f_lp0` walk, `cbnm_01b_lp0` walk back, `cbnm_02f_lp0` run, `cbnm_sprint_lp0`, `cbnm_jump_1/2/3`); `move_b.pap` (strafe, turn) only for some races.
 
 **.sklb:** magic `blks`; version `0031`/`1031`: `u32 unk, u32 havokOffset` at 8 (version `0021`: u16s at 8 and 10). The Havok data runs from `havokOffset` to the end.
@@ -367,4 +370,4 @@ Built by `web/game/chara.js` (skeleton, meshes, animations into one skinned, ani
 - Rotations: POLAR32 (4 bytes, almost all tracks), THREECOMP40 (5), THREECOMP48 (6, aligned to 2), uncompressed (16). Control points are evaluated as a B-spline (NURBS book A2.1 for the span) and normalised.
 - Track values are local (parent-relative) transforms.
 
-**Character shaders** take their colours from the character's settings, not textures: `skin.shpk` (tinted `_base`), `hair.shpk` (hair, tail, brows: colour setting, cut out by the normal map's alpha), `iris.shpk`, `character.shpk` (colour table in the material). `characterocclusion.shpk` and `charactertattoo.shpk` meshes are overlays and are skipped. Real skin and hair colours are in `chara/xls/charamake/human.cmp` (not read yet).
+**Character shaders** take their colours from the character's settings, not textures: `skin.shpk` (tinted `_base`), `hair.shpk` (hair, tail, brows: colour setting, cut out by the normal map's alpha; one-sided: the hair is layered shells; `_mask` alpha shades the strands), `iris.shpk`, `character.shpk` (colour table in the material). `characterocclusion.shpk` and `charactertattoo.shpk` meshes are overlays and are skipped. Real skin and hair colours are in `chara/xls/charamake/human.cmp` (not read yet).

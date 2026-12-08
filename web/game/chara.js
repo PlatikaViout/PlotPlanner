@@ -5,10 +5,12 @@
 // reshaped. Here they are bound to the Hyur skeleton and moved by the character's own, which reshapes them to the
 // race's proportions (the game does this more precisely with chara/xls/boneDeformer/human.pbd).
 
-import {GlbBuilder} from './build.js';
+import {GlbBuilder, normalMap, opaque} from './build.js';
 import {parseMdl, lodMeshes, meshArrays, meshSkin} from './mdl.js';
 import {parseMtrl, decodeTex, resize} from './textures.js';
 import {readSkeleton, readPap, splineAnimation} from './havok.js';
+
+const utf8 = new TextDecoder();
 
 const ANIMS = [  // [clip name, file, animation name]
   ['idle', 'idle', 'cbnm_id0'], ['walk', 'move_a', 'cbnm_01f_lp0'], ['walkBack', 'move_a', 'cbnm_01b_lp0'],
@@ -75,8 +77,55 @@ async function skeleton(repo, race, face, hair) {
   return {names, parents, pose, world};
 }
 
+/** The race deformer (chara/xls/boneDeformer/human.pbd) from race `from`'s models to race `to`: per joint of `sk`,
+ *  a 3×4 row-major matrix to apply to rest-pose vertices weighted to it, or null if the file has no path between them.
+ *  The file is a tree of races, each with matrices relative to its parent (Miqo'te female under Hyur female); a bone
+ *  a level leaves out uses its nearest listed ancestor's. */
+async function raceDeformer(repo, from, to, sk) {
+  let d;
+  try { d = await repo.read('chara/xls/boneDeformer/human.pbd'); } catch { return null; }
+  const v = new DataView(d.buffer, d.byteOffset, d.byteLength), n = v.getInt32(0, true), links = 4 + n * 12;
+  const head = i => ({race: v.getUint16(4 + i * 12, true), link: v.getUint16(6 + i * 12, true), offset: v.getInt32(8 + i * 12, true)});
+  const byRace = r => Array.from({length: n}, (_, i) => head(i)).find(h => h.race === r);
+  const parentOf = h => { const pl = v.getUint16(links + h.link * 8, true); return pl === 0xFFFF ? null : head(v.getUint16(links + pl * 8 + 6, true)); };
+  const path = [];  // deformers from `to` up to (not including) `from`
+  for (let h = byRace(to); h && h.race !== from; h = parentOf(h)) path.push(h);
+  if (!path.length || !byRace(from) || parentOf(path.at(-1))?.race !== from) return null;
+  const levels = path.reverse().map(({offset: o}) => {
+    const count = v.getInt32(o, true), at = (o + 4 + count * 2 + 3) & ~3, map = new Map();
+    for (let i = 0; i < count; i++) {
+      const s = o + v.getUint16(o + 4 + i * 2, true);
+      map.set(utf8.decode(d.subarray(s, d.indexOf(0, s))), Array.from({length: 12}, (_, k) => v.getFloat32(at + i * 48 + k * 4, true)));
+    }
+    return map;
+  });
+  const lookup = (map, j) => { for (; j >= 0; j = sk.parents[j]) if (map.has(sk.names[j])) return map.get(sk.names[j]); return null; };
+  // Compose 3×4 matrices: a then b (b · a).
+  const then = (a, b) => Array.from({length: 12}, (_, k) => {
+    const r = k >> 2, c = k & 3;
+    return b[r * 4] * a[c] + b[r * 4 + 1] * a[4 + c] + b[r * 4 + 2] * a[8 + c] + (c === 3 ? b[r * 4 + 3] : 0);
+  });
+  return sk.names.map((_, j) => levels.reduce((m, map) => { const x = lookup(map, j); return x ? (m ? then(m, x) : x) : m; }, null));
+}
+
+// Characters are seen up close: their textures keep the game's size (up to this), where furniture's are shrunk.
+const CHARA_TEX_SIZE = 2048;
+
+/** Whether a submesh with these attributes shows. Facial features (atr_fv_a … atr_fv_g: scars, markings and the
+ *  like, chosen in character creation) show only when `features` lists their letter; everything else shows (no gear
+ *  hides any part here). */
+const shown = (attributes, features) => attributes.every(a => !a.startsWith('atr_fv_') || features.includes(a.slice(7)));
+
 class CharaBuilder extends GlbBuilder {
-  constructor(repo, opts, colors) { super(repo, opts); this.colors = colors; }
+  constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; }
+
+  /** As GlbBuilder.image, at full size; normal maps are lossless (JPEG blocks show as dents up close). */
+  image(path, mode) {
+    return this._texture(`${path}|${mode}|full`, async () => {
+      const img = decodeTex(await this.repo.read(path), CHARA_TEX_SIZE);
+      return mode === 'normal' ? normalMap(img, CHARA_TEX_SIZE) : mode === 'rgb' ? opaque(img) : img;
+    }, mode === 'rgb' ? 'jpg' : 'png');
+  }
 
   /** Character shaders take their colours from the character's settings; these are approximations. All of them
    *  get their normal map (red/green; most of the detail is there). */
@@ -103,15 +152,18 @@ class CharaBuilder extends GlbBuilder {
       mat.pbrMetallicRoughness.roughnessFactor = 0.45;
       if (norm) {
         mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${norm}|${mask}|hair`, async () => {
-          const img = decodeTex(await this.repo.read(norm)), d = img.data;
-          const shade = mask ? resize(decodeTex(await this.repo.read(mask)), img.width, img.height).data : null;
+          const img = decodeTex(await this.repo.read(norm), CHARA_TEX_SIZE), d = img.data;
+          const shade = mask ? resize(decodeTex(await this.repo.read(mask), CHARA_TEX_SIZE), img.width, img.height).data : null;
           for (let i = 0; i < d.length; i += 4) {
             const v = shade ? Math.round(255 * (0.45 + 0.55 * shade[i + 3] / 255)) : 255;
             d[i] = d[i + 1] = d[i + 2] = v;
           }
           return img;
         }, 'png')};
-        mat.alphaMode = 'MASK'; mat.alphaCutoff = 0.5; mat.doubleSided = true;
+        // Brows and lashes are soft strokes, mostly under half opacity: blended. Hair is cut out. One-sided, as in the
+        // game: hair is layered shells, and their back faces show through the gaps as dark panels.
+        if (path.includes('/obj/face/')) mat.alphaMode = 'BLEND';
+        else { mat.alphaMode = 'MASK'; mat.alphaCutoff = 0.5; }
       }
     } else if (m.shader === 'iris.shpk') {
       if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgb')};
@@ -127,7 +179,7 @@ class CharaBuilder extends GlbBuilder {
   }
 
   /** A skinned mesh node for a .mdl; `skin` is the glTF skin index, `joint(name)` its joint index for a bone name. */
-  async skinnedMesh(path, matDir, skin, joint) {
+  async skinnedMesh(path, matDir, skin, joint, deform = null) {
     const data = await this.repo.read(path), info = parseMdl(data), lod = info.lods[0];
     const matIndex = [];
     for (const name of info.materials) {
@@ -138,7 +190,13 @@ class CharaBuilder extends GlbBuilder {
     for (const i of lodMeshes(info)) {
       const m = info.meshes[i];
       if (SKIP.has(this.mats[matIndex[m.mat]]?.extras?.shader)) continue;  // shadow and face-paint overlays
-      const {pos, nrm, uv, idx} = meshArrays(data, m, lod);
+      const arrays = meshArrays(data, m, lod), {pos, nrm, uv} = arrays;
+      let idx = arrays.idx;
+      if (m.submeshes.some(s => !shown(s.attributes, this.features))) {
+        const runs = m.submeshes.filter(s => shown(s.attributes, this.features)).map(s => idx.subarray(s.start - m.start, s.start - m.start + s.count));
+        idx = new Uint16Array(runs.reduce((n, r) => n + r.length, 0));
+        runs.reduce((at, r) => (idx.set(r, at), at + r.length), 0);
+      }
       const sk = meshSkin(data, m, lod);
       if (!pos || !idx.length || !sk) continue;
       // Up to 4 influences per vertex (what three.js draws): the strongest, renormalised.
@@ -150,6 +208,7 @@ class CharaBuilder extends GlbBuilder {
           const w = sk.weights[v * n + k];
           if (w) inf.push([joint(info.bones[table[sk.joints[v * n + k]]]), w]);
         }
+        if (deform) deformVertex(deform, inf, pos, nrm, v);
         inf.sort((a, b) => b[1] - a[1]); inf.length = Math.min(inf.length, 4);
         const total = inf.reduce((s, x) => s + x[1], 0) || 1;
         let left = 255;
@@ -172,12 +231,28 @@ class CharaBuilder extends GlbBuilder {
   }
 }
 
-/** The .glb of a character: {race (e.g. 801), face, hair, tail, colors}. */
+/** Moves vertex `v` (and turns its normal) by the deformer matrices of its bones, blended by weight. */
+function deformVertex(deform, inf, pos, nrm, v) {
+  const total = inf.reduce((s, x) => s + x[1], 0);
+  if (!total) return;
+  const p = [0, 0, 0], q = [0, 0, 0], x = pos.slice(v * 3, v * 3 + 3), nx = nrm?.slice(v * 3, v * 3 + 3);
+  for (const [j, w] of inf) {
+    const m = deform[j] ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], f = w / total;
+    for (let r = 0; r < 3; r++) {
+      p[r] += f * (m[r * 4] * x[0] + m[r * 4 + 1] * x[1] + m[r * 4 + 2] * x[2] + m[r * 4 + 3]);
+      if (nx) q[r] += f * (m[r * 4] * nx[0] + m[r * 4 + 1] * nx[1] + m[r * 4 + 2] * nx[2]);
+    }
+  }
+  pos.set(p, v * 3);
+  if (nx) { const l = Math.hypot(...q) || 1; nrm.set(q.map(c => c / l), v * 3); }
+}
+
+/** The .glb of a character: {race (e.g. 801), face, hair, tail, colors, features (facial feature letters, 'a'–'g')}. */
 export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   const race = spec.race ?? 801, r = pad4(race), face = spec.face ?? 1, hair = spec.hair ?? 1, tail = spec.tail ?? 1;
   const female = Math.floor(race / 100) % 2 === 0, gear = female ? 201 : 101, g = pad4(gear);
   const colors = {skin: [1, 1, 1], hair: [0.32, 0.2, 0.14], eyes: [0.45, 0.7, 0.35], cloth: [0.85, 0.85, 0.85], ...spec.colors};
-  const b = new CharaBuilder(repo, {encodeImage, images}, colors);
+  const b = new CharaBuilder(repo, {encodeImage, images}, colors, spec.features ?? ['a']);  // a: the brows
   const sk = await skeleton(repo, race, face, hair);
 
   // Bones as nodes (local rest pose), joint i = node i.
@@ -189,8 +264,11 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   const roots = sk.names.map((_, i) => i).filter(i => sk.parents[i] < 0);
   const jointOf = name => { const j = sk.names.indexOf(name); return j < 0 ? sk.names.indexOf('j_kao') : j; };
 
-  // Two skins over the same joints: the race's own meshes bind to its rest pose; the shared body binds to the Hyur one.
-  const gsk = gear === race ? sk : await skeleton(repo, gear, 0, 0);
+  // The body and gear are the Hyur models: the race deformer reshapes them to the race, after which everything binds to
+  // the race's own rest pose. Without a deformer, a second skin binds them to the Hyur rest pose instead (close, but
+  // seams open at the neck).
+  const deform = gear === race ? null : await raceDeformer(repo, gear, race, sk);
+  const gsk = gear === race || deform ? sk : await skeleton(repo, gear, 0, 0);
   const ibm = worlds => {
     const out = new Float32Array(sk.names.length * 16);
     sk.names.forEach((n, i) => { const gi = worlds === sk.world ? i : gsk.names.indexOf(n); out.set(invert(gi >= 0 ? worlds[gi] : sk.world[i]), i * 16); });
@@ -205,7 +283,8 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   const human = (kind, letter, id) => `chara/human/c${r}/obj/${kind}/${letter}${pad4(id)}`;
   for (const slot of ['top', 'dwn', 'glv', 'sho'])
     add(await b.skinnedMesh(`chara/equipment/e0000/model/c${g}e0000_${slot}.mdl`,
-      n => n.includes('b0001') ? `chara/human/c${g}/obj/body/b0001/material/v0001${n}` : `chara/equipment/e0000/material/v0001${n}`, 1, jointOf));
+      n => n.includes('b0001') ? `chara/human/c${g}/obj/body/b0001/material/v0001${n}` : `chara/equipment/e0000/material/v0001${n}`,
+      deform ? 0 : 1, jointOf, deform));
   add(await b.skinnedMesh(`${human('face', 'f', face)}/model/c${r}f${pad4(face)}_fac.mdl`, n => `${human('face', 'f', face)}/material${n}`, 0, jointOf));
   add(await b.skinnedMesh(`${human('hair', 'h', hair)}/model/c${r}h${pad4(hair)}_hir.mdl`, n => `${human('hair', 'h', hair)}/material/v0001${n}`, 0, jointOf));
   if (await repo.exists(`${human('tail', 't', tail)}/model/c${r}t${pad4(tail)}_til.mdl`))

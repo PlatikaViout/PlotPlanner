@@ -42,12 +42,21 @@ export function parseMdl(data) {
   const meshes = [];
   for (let i = 0; i < nmesh; i++, p += 36)
     meshes.push({vc: v.getUint16(p, true), ic: v.getUint32(p + 4, true), mat: v.getUint16(p + 8, true), start: v.getUint32(p + 16, true),
-                 boneTable: v.getUint16(p + 14, true),
+                 sub: v.getUint16(p + 10, true), nsub: v.getUint16(p + 12, true), boneTable: v.getUint16(p + 14, true),
                  vbo: [0, 1, 2].map(k => v.getUint32(p + 20 + k * 4, true)), strides: [0, 1, 2].map(k => v.getUint8(p + 32 + k)),
                  decl: decls[i]});
-  // Material names come from the material-name offset table, not string-block order.
-  p += nattr * 4 + nterr * 20 + nsub * 16 + nterrsub * 12;
   const name = off => utf8.decode(strings.subarray(off, strings.indexOf(0, off)));
+  // Attributes (atr_…): names of optional parts. Each submesh (index offset, index count, attribute bit mask, …) is a
+  // run of a mesh's indices tagged with the attributes that show it.
+  const attributes = Array.from({length: nattr}, (_, i) => name(v.getUint32(p + i * 4, true)));
+  p += nattr * 4 + nterr * 20;
+  const submeshes = Array.from({length: nsub}, (_, i) => {
+    const at = p + i * 16, mask = v.getUint32(at + 8, true);
+    return {start: v.getUint32(at, true), count: v.getUint32(at + 4, true), attributes: attributes.filter((_, k) => mask >> k & 1)};
+  });
+  for (const m of meshes) m.submeshes = submeshes.slice(m.sub, m.sub + m.nsub);
+  // Material names come from the material-name offset table, not string-block order.
+  p += nsub * 16 + nterrsub * 12;
   const materials = Array.from({length: nmatl}, (_, i) => name(v.getUint32(p + i * 4, true)));
   p += nmatl * 4;
   const bones = Array.from({length: nbone}, (_, i) => name(v.getUint32(p + i * 4, true)));
@@ -58,7 +67,7 @@ export function parseMdl(data) {
     const at = p + t * 4, off = v.getUint16(at, true), n = v.getUint16(at + 2, true);
     return Array.from({length: n}, (_, i) => v.getUint16(at + off * 4 + i * 2, true));
   });
-  return {lods, meshes, materials, radius, bones, boneTables};
+  return {lods, meshes, materials, radius, bones, boneTables, attributes};
 }
 
 const VISIBLE_EXTRA = ['glass', 'materialChange', 'crestChange'];

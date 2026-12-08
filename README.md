@@ -58,9 +58,10 @@ and then cached in the browser for that game version. After a game patch the cac
 - **Lighting** with the game's own lamps and windows, and sliders for room and furniture light.
 - **Walk mode** with collision and gravity, in first person or third person as a Miqo'te built from the game (models, gear and dyes),
   with the game's idle, run, walk and jump animations. Partition doors and the like open as you come near and close
-  behind you. Walking out of the house puts you back inside. Items can still be selected and moved.
+  behind you. Walking out of the house puts you back inside (a Settings
+  switch turns that off, for nightclubs and other out-of-bounds builds). Items can still be selected and moved.
 - **Settings** (gear in the toolbar): the accent colour (eight themes), first or third person for walk mode, a
-  frame rate limit (30, 60, 120 or 144 fps) to keep the computer cooler, texture detail (Standard, or Full: the
+  frame rate limit (30, 60 by default, 120 or 144 fps, or off) to keep the computer cooler, texture detail (Standard, or Full: the
   game's own sizes, so sharper surface relief for more video memory) and sharp textures at an angle (anisotropic
   filtering, on by default). The choices are remembered.
 - **Easy on the computer.** With nothing happening for two seconds the view is drawn only a few times a second

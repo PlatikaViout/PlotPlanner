@@ -978,7 +978,7 @@ function toggleWalk() {
     player.vy = 0; player.grounded = false; player.start = cam.position.clone(); player.startFeet = player.feet.clone(); player.viewY = player.feet.y;
     cam.position.setY(player.feet.y + EYE);
     showKeys(WALK_HELP);
-    fly.sync(); chara.yaw = fly.yaw + Math.PI;  // facing where the camera looks
+    fly.sync(); chara.yaw = fly.yaw + Math.PI; chara.faceYaw = undefined;  // facing where the camera looks
     chara.last.copy(player.feet); chara.airTime = 0;
     if (view === 'third') loadCharacter();
   } else {
@@ -1111,10 +1111,12 @@ function thirdPerson(dt) {
   // Movement since the last frame says which way to face and which animation to play.
   const moved = _back.subVectors(player.feet, chara.last).setY(0), speed = moved.length() / Math.max(dt, 1e-4);
   chara.last.copy(player.feet);
-  if (speed > 0.3) {
-    const target = Math.atan2(moved.x, moved.z);
-    let d = target - chara.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
-    chara.yaw += d * Math.min(1, dt * 12);
+  // Face where it moves, and finish the turn after the keys are let go (a short tap of S still turns it fully
+  // around to face the camera, as in the game).
+  if (speed > 0.3) chara.faceYaw = Math.atan2(moved.x, moved.z);
+  if (chara.faceYaw !== undefined) {
+    let d = chara.faceYaw - chara.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+    chara.yaw += d * Math.min(1, dt * 16);
   }
   // In the air: the jump animation for a jump or a real fall, not for a short drop (a step, a ledge).
   if (!player.grounded) {

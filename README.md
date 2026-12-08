@@ -79,6 +79,10 @@ furniture and houses into glTF models, in a web worker. The editor itself (`web/
 reference the JavaScript importer is tested against (`tools/`). For those, set `FFXIV_SQPACK` to your game's
 `sqpack` folder.
 
+## License
+
+Licensed under the [GNU General Public License v3.0 or later](LICENSE).
+
 ## Credits
 
 - [three.js](https://threejs.org/) and [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) (MIT)

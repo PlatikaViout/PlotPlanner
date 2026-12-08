@@ -987,8 +987,11 @@ function findDoors() {
     leaf.traverse(m => { if (m.isMesh) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(m.matrixWorld))); } });
     if (box.isEmpty() || box.max.y - box.min.y < 1 || box.max.x - box.min.x < 0.3) return;  // a lamp or knob, not a leaf
     const mid = (box.min.x + box.max.x) / 2;
-    doors.leaves.push({leaf, item, kind, dir: mid < 0 ? -1 : 1, width: box.max.x - box.min.x,
-                       q: leaf.quaternion.clone(), p: leaf.position.clone(), open: 0, side: 1});
+    // A leaf hung in front of (or behind) its frame, like the Trick Bookshelf Partition's halves (0.38 m out), can
+    // only swing out that way: the frame is in the way of the other.
+    const oneWay = kind === 'swing' && Math.abs(leaf.position.z) > 0.2 ? -Math.sign(leaf.position.z) : 0;
+    doors.leaves.push({leaf, item, kind, dir: mid < 0 ? -1 : 1, width: box.max.x - box.min.x, oneWay,
+                       q: leaf.quaternion.clone(), p: leaf.position.clone(), open: 0, side: oneWay || 1});
   });
 }
 const _dl = new THREE.Vector3(), _dq = new THREE.Quaternion();
@@ -1000,7 +1003,7 @@ function doorsStep(dt) {
       d.item.updateMatrixWorld();
       const at = d.item.worldToLocal(_dl.copy(player.feet));
       near = Math.abs(at.x) < 1.8 && Math.abs(at.z) < 1.6 && at.y > -1 && at.y < 3;
-      if (near && d.open === 0) d.side = at.z >= 0 ? 1 : -1;  // swing away from where the player comes from
+      if (near && d.open === 0) d.side = d.oneWay || (at.z >= 0 ? 1 : -1);  // swing away from where the player comes from
     }
     const open = THREE.MathUtils.clamp(d.open + (near ? dt : -dt) / DOOR_TIME, 0, 1);
     if (open === d.open) continue;

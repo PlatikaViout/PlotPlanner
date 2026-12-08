@@ -26,6 +26,7 @@ export function parseMtrl(d) {
   o += ntex * 4 + (nuv + ncs) * 4;
   const st = d.subarray(o, o + sts); o += sts + adsz + dss;
   const vsz = v.getUint16(o, true), nkey = v.getUint16(o + 2, true), ncon = v.getUint16(o + 4, true), nsamp = v.getUint16(o + 6, true);
+  const flags = v.getUint32(o + 8, true);  // shader flags: bit 0 = back faces hidden (most materials; 0 = two-sided)
   o += 12;
   const keys = Array.from({length: nkey}, (_, i) => [v.getUint32(o + i * 8, true), v.getUint32(o + i * 8 + 4, true)]); o += nkey * 8;
   const cons = Array.from({length: ncon}, (_, i) => [v.getUint32(o + i * 8, true), v.getUint16(o + i * 8 + 4, true), v.getUint16(o + i * 8 + 6, true)]); o += ncon * 8;
@@ -33,7 +34,7 @@ export function parseMtrl(d) {
   const vals = o;
   const name = off => utf8.decode(st.subarray(off, st.indexOf(0, off)));
   const textures = tex.map(name);
-  const out = {shader: name(shoff), textures, diffuse: null, normal: null, specular: null, alpha: 0, color: [1, 1, 1], keys, emissive: [0, 0, 0],
+  const out = {shader: name(shoff), flags, textures, diffuse: null, normal: null, specular: null, alpha: 0, color: [1, 1, 1], keys, emissive: [0, 0, 0],
                layer1: null};
   const slots = {[S_COLOR0]: 'diffuse', [S_NORMAL0]: 'normal', [S_SPECULAR0]: 'specular'};
   const slots1 = {[S_COLOR1]: 'diffuse', [S_NORMAL1]: 'normal', [S_SPECULAR1]: 'specular'};

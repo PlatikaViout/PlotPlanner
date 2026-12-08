@@ -184,6 +184,10 @@ export class GlbBuilder {
       pbrMetallicRoughness: {baseColorFactor: [0.8, 0.77, 0.72, 1], metallicFactor: 0, roughnessFactor: 0.85}};
     let m;
     try { m = parseMtrl(await this.repo.read(name)); } catch (e) { this.warnings.push(`material ${name}: ${e.message}`); return mat; }
+    // The game hides back faces unless the material says otherwise. Drawing them anyway made flat items built as
+    // two back-to-back sheets (posters, the Occult Crescent Map) fight over the same pixels: flicker, or the
+    // paper back showing over the front.
+    mat.doubleSided = !(m.flags & 1);
     const dyeable = m.shader === 'bgcolorchange.shpk';
     mat.extras = {dyeable, shader: m.shader, vertexTint: m.keys.some(([k, v]) => k === K_VERTEX_TINT && v === V_VERTEX_TINT)};
     if (m.diffuse) {

@@ -201,6 +201,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
 - Their sgb names an open and a close sound (`…_open.scd`, `…_close.scd`). That is how the builder tells a door.
 - The frame is the item's main model (`fun_b0_m{k}.mdl`). The leaves are the extra models with a letter after the key (`fun_b0_m0405a.mdl`; the Trick Bookshelf Partition writes `fun_b0_m0584_a.mdl`), placed unturned. Some doors keep theirs in a nested sgb (`fun_b0_m0974a.sgb`).
 - A leaf placed off the middle (e.g. x = −0.741) has its origin at the hinge and swings. One placed in the middle slides aside.
+- A swinging leaf placed in front of or behind its frame (|z| > 0.2, e.g. the Trick Bookshelf Partition's halves at z = 0.38) only swings out that way; others swing away from the player.
 - Small extra models (indicator lamps on the Factory door) are not leaves: the viewer only moves parts at least 1 m tall and 0.3 m wide.
 - The game's own open trigger and motion are in the file too (a type-57/58 box of about 1 × 1.5 × 1.2 m, an action block with 1000, 150, 0.5, …), not decoded. The viewer opens a door 90° (or by its width) over 0.5 s when the player is within about 1.8 m across and 1.6 m in front or behind, away from the player.
 - The house shell's own doors (e.g. `sgho_w1i0_0a_door1.sgb`, the entrance `…_ci_dor….sgb`) are single static models with no sounds: they don't open in game either.
@@ -243,7 +244,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
 
 - **Header:** `u32 version; u16 fileSize, dataSetSize, stringTableSize, shaderPackageNameOffset; u8 textureCount, uvSetCount, colorSetCount, additionalDataSize`.
 - Then textures (`u16 nameOffset, u16 flags`), uv sets and color sets (4 bytes each), the string table, additional data, and the data set (colour table).
-- **Shader header:** `u16 valueSize, keyCount, constantCount, samplerCount, flags×2`.
+- **Shader header:** `u16 valueSize, keyCount, constantCount, samplerCount`, then `u32 flags`. Flags bit 0 = back faces hidden (0xD on about 3,100 of 3,440 furniture materials; 0xC, two-sided, on about 200). Flat items such as posters (Starlight Celebration MMXXIII Advertisement, Legends of Ivalice) and the Occult Crescent Map are two back-to-back sheets in one plane: drawn two-sided they fight over the same pixels (flicker, or the paper back over the map).
   - Keys: `(u32 id, u32 value)`.
   - Constants: `(u32 id, u16 offset, u16 size)`.
   - Samplers: `(u32 id, u32 flags, u8 textureIndex, pad×3)`.

@@ -235,14 +235,23 @@ const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1d1e21);
 const cam = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.05, 500);
 cam.position.set(18, 22, 18);
 // Lit mode renders through ambient occlusion (soft contact shadows in corners and under furniture, like the game's SSAO).
-const composer = new EffectComposer(renderer);
+// Its buffer is multisampled (4×): drawn through it, the house lost the anti-aliasing the canvas has otherwise.
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, samples: 4}));
 composer.addPass(new RenderPass(scene, cam));
 const gtao = new GTAOPass(scene, cam, innerWidth, innerHeight);
 gtao.updateGtaoMaterial({radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.2, samples: 12});
 gtao.blendIntensity = 0.9;
-// At half the resolution (its own normal/depth drawing of the house included): the occlusion is soft anyway, and at
-// full size it was half the cost of a frame, more on big and high-DPI screens.
-{ const setSize = gtao.setSize.bind(gtao); gtao.setSize = (w, h) => setSize(Math.max(1, Math.ceil(w / 2)), Math.max(1, Math.ceil(h / 2))); }
+// At a reduced resolution (its own normal/depth drawing of the house included): the occlusion is soft anyway, and at
+// full size it was half the cost of a frame, more on big and high-DPI screens. Its size follows the screen, not the
+// render resolution: three quarters of the screen's size (half of a high-DPI screen's pixels), and no less when the
+// render resolution steps down (setRes), where its noise grew into grain in the dark parts of the picture.
+{
+  const setSize = gtao.setSize.bind(gtao);
+  gtao.setSize = (w, h) => {
+    const s = Math.max(Math.min(devicePixelRatio, 2) / 2, 0.75);
+    setSize(Math.max(1, Math.min(w, Math.ceil(innerWidth * s))), Math.max(1, Math.min(h, Math.ceil(innerHeight * s))));
+  };
+}
 // GTAOPass draws its normal/depth buffer with one MeshNormalMaterial for everything, which ignores alpha cutout:
 // leaf cards and lace would occlude as solid squares. Draw that buffer with per-mesh materials that discard
 // the cut-out texels like the main render does.

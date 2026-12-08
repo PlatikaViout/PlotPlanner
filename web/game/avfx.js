@@ -6,8 +6,9 @@
 
 const latin1 = new TextDecoder('latin1');
 
-/** Particle types (PrVT) the viewer draws: meshes. (Powder, Quad and the rest are sprites, not drawn yet.) */
-export const VFX_MODEL = 5, VFX_LIGHT_MODEL = 13;
+/** Particle types (PrVT) the viewer draws: meshes, and quads (one sprite, e.g. a candle's flame). Powder (a stream of
+ *  sprites: embers, sparks, drops) and the rest aren't drawn yet. */
+export const VFX_MODEL = 5, VFX_LIGHT_MODEL = 13, VFX_QUAD = 8;
 
 function tagAt(d, o) {  // 'Ver\0' is stored as the bytes "reV\0"
   let s = '';
@@ -57,6 +58,17 @@ function curve(n) {
   return {keys, post: n.int('BvPo'), pre: n.int('BvPr')};
 }
 const xyz = n => n && {x: curve(n.one('X')), y: curve(n.one('Y')), z: curve(n.one('Z'))};
+/** As xyz, with the axis connection (ACT) applied: 1 Y follows X, 2 Y and Z follow X, 3 Z follows X (as read from
+ *  the items: the Hand-poured Coffee's steam sets X and Y with 3, a round column; the Candlelit Sundries' flame
+ *  sets X 0.5 and Y 0.05 with 1, a flame of 0.5 both ways in game). */
+function connected(n) {
+  const c = xyz(n);
+  if (!c) return c;
+  const act = n.int('ACT');
+  if (act === 1 || act === 2) c.y = c.x;
+  if (act === 2 || act === 3) c.z = c.x;
+  return c;
+}
 
 /** A texture slot (TC1 colour, TC2 and TC3 masks, TD distortion, ...): {tex, set, color, alpha} or null when off.
  *  color and alpha say how a TC slot combines with what's before it: 0 multiply, 1 add (colour) or max (alpha)... */
@@ -64,7 +76,9 @@ function slot(n, powerTag) {
   if (!n || !n.int('bEna')) return null;
   const tex = n.one('TxNo') ? n.int('TxNo') : n.int('TLst', -1);
   if (tex < 0) return null;
-  const s = {tex, set: n.int('UvSN'), color: n.int('TCCT'), alpha: n.int('TCAT')};
+  // Border (TBUT, TBVT: 0 repeat, 1 clamp, 2 mirror, as read: the Titania Shadow Box's half wing mirrors across U),
+  // and bC2A: the texture's brightness is its alpha (a dark steam texture's black parts see-through, not black).
+  const s = {tex, set: n.int('UvSN'), color: n.int('TCCT'), alpha: n.int('TCAT'), border: [n.int('TBUT'), n.int('TBVT')], c2a: !!n.int('bC2A')};
   if (powerTag) s.power = curve(n.one(powerTag));
   return s;
 }
@@ -110,7 +124,12 @@ export function parseAvfx(data) {
       type: p.int('PrVT'), mode: p.int('RMT'),
       life: p.one('Life')?.float('Val', -1) ?? -1,  // frames; -1: lives as long as the effect
       color: {rgb: curve(col?.one('RGB')), a: curve(col?.one('A'))},
-      pos: xyz(p.one('Pos')), rot: xyz(p.one('Rot')), scl: {...xyz(p.one('Scl')), all: curve(p.one('Scl')?.one('XYZ'))},
+      pos: connected(p.one('Pos')), rot: connected(p.one('Rot')), scl: {...connected(p.one('Scl')), all: curve(p.one('Scl')?.one('XYZ'))},
+      facing: p.int('RBDT'),  // how it turns: 5 and 8 face the camera (as read; 2 keeps the effect's own turn)
+      // Model particles: colour by how squarely the surface faces the camera, from ColB (side on) to ColE (face on)
+      // by the facing to the FrC power: soft edges on steam and flames.
+      fresnel: data && data.int('FrsT') ? {power: curve(data.one('FrC')), b: {rgb: curve(data.one('ColB')?.one('RGB')), a: curve(data.one('ColB')?.one('A'))},
+        e: {rgb: curve(data.one('ColE')?.one('RGB')), a: curve(data.one('ColE')?.one('A'))}} : null,
       uvSets: p.all('UvSt').map(u => ({channel: u.int('CUvT'), scale: xyz(u.one('Scl')), scroll: xyz(u.one('Scr')), rot: curve(u.one('Rot'))})),
       model: data ? data.int('MdNo', data.int('MNO', -1)) : -1,  // MNO in light models
       color1: slot(p.one('TC1')), color2: slot(p.one('TC2')), color3: slot(p.one('TC3')), distort: slot(p.one('TD'), 'DPow'),
@@ -122,7 +141,7 @@ export function parseAvfx(data) {
       if (k.tag === 'bEnb') items.push({on: !!last.d[k.off]});
       else if (k.tag === 'TgtB' && items.length) items[items.length - 1].particle = last.v.getInt32(k.off, true);
     }
-    return {pos: xyz(e.one('Pos')), rot: xyz(e.one('Rot')), scl: xyz(e.one('Scl')), items: items.filter(i => i.on && i.particle >= 0)};
+    return {pos: connected(e.one('Pos')), rot: connected(e.one('Rot')), scl: connected(e.one('Scl')), items: items.filter(i => i.on && i.particle >= 0)};
   });
   return {textures, models, particles, emitters};
 }

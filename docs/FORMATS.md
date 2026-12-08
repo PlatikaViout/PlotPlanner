@@ -367,9 +367,16 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
 - `Modl`: `VDrw` vertices of 36 bytes (position 4 halves, normal 4 bytes, tangent 4 bytes, colour RGBA bytes, 4 UV pairs as halves) and `VIdx` u16 triangles. **UVs are about 0** (−0.5 to 0.5): a UV set scales them about the texture's middle, then scrolls.
 - `Ptcl`: `PrVT` type (0 parameter, 1 powder, 2 windmill, 3 line, 5 model, 6 polyline, 8 quad, 9 polygon, 10 decal, 11 decal ring, 12 disc, 13 light model, 14 laser, 15 skinned model, 16 dissolve), `RMT` draw mode (2 additive; 0 and 1 blended), `Life.Val` frames (−1 = as long as the effect), `Col` (`RGB`, `A`, `Bri` curves), `Pos`/`Rot`/`Scl` X/Y/Z curves, `UvSt` UV sets (`CUvT` channel, `Scl` and `Scr` X/Y curves), `Data.MdNo` (model; `MNO` in light models).
 - Texture slots in a particle: `TC1` colour (`TLst` texture index), `TC2`, `TC3`, `TC4` further layers (`TxNo`), `TN` normal, `TR` reflection, `TD` distortion (`DPow` power curve), `TP` palette. Each has `bEna`, `UvSN` (which UV set), and the TC slots `TCCT`/`TCAT`, how the layer's colour and alpha combine with what is before it (as read: 0 multiply; colour 1 add, 5 keep; alpha 1 max, 3 keep).
+- More particle fields, as read from the items (not confirmed by any documentation):
+  - `ACT` in a `Pos`/`Rot`/`Scl` block connects the axes: 1 Y follows X, 2 Y and Z follow X, 3 Z follows X. The Candlelit Sundries' flame sets X 0.5 and Y 0.05 with 1: a flame 0.5 both ways, not a sideways smear.
+  - `RBDT` is how a particle turns: 5 and 8 face the camera (the viewer turns those models about their upright), 2 keeps the effect's own turn. Quads always face the camera.
+  - `Data.FrsT` 1 turns on fresnel colours: `ColB` (`RGB`, `A`) side on to `ColE` face on, by how squarely the surface faces the camera to the `FrC` power. Fire and steam sheets fade out at their edges with it.
+  - In the texture slots, `TBUT`/`TBVT` are the border in U and V: 0 repeat, 1 clamp, 2 mirror (the Titania Shadow Box's half wing mirrors). `bC2A` makes the texture's brightness its alpha.
+  - A `Rot` curve with more than one key turns the particle over time (the Hand-poured Coffee's steam spins once in 150 frames).
 - Curves: `KeyC` count, `BvPr`/`BvPo` (1 = repeat), `Keys` of 16 bytes: u16 frame, u16 key type, 3 f32 (a scalar is the third; RGB is all three). 30 frames a second.
 - `Emit`: `Pos`/`Rot`/`Scl` curves, and `ItPr` lists of the particles it emits (the last list has them all; an item starts at its `bEnb`, `TgtB` is the particle index).
-- The builder makes model and light-model particles into meshes under one node per emitter, placed at frame 0; the viewer animates colour and UV scroll (`vfxStep`). Particles whose colour texture is a `noise…` texture belong to the game's refraction pass and are left out: added as colour they wash a water sheet white.
+- The builder makes model, light-model and quad particles into meshes under one node per emitter, placed at frame 0; the viewer animates colour, UV scroll, fresnel and spin (`vfxStep`). Left out: particles whose colour texture is a `noise…` texture (the game's refraction pass: added as colour they wash a water sheet white), and an item's silhouette (`mask…` colour) tinted by an `aura…` layer (the Titania Shadow Box's wings, the Blades of Innocence's fan), which doesn't show in game.
+- Every effect placement in the furniture sgbs looked at has the same bytes after the path offset (`+52` on: 0, 0, `ff ff ff ff`, 1, …, 1.0), so nothing there turns an effect off.
 
 ## 10. Known gaps
 
@@ -378,7 +385,7 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
 - Window lights (plane lights, placed windows too) follow the room light slider at house-window strength: they bring in the daylight.
 - Lamp shadows: only the house's own lamps cast them, the 3 strongest near the camera (always that many: a change in the count recompiles every shader, a freeze of a second or more). Placed furniture lamps and windows don't, and the walk-mode character doesn't cast one. The lights' own shadow flags (around +88) aren't used.
 - The global `.envb` (time of day) isn't used.
-- Effects: only mesh particles are drawn. Sprite particles (embers, sparks, mist, splashes: powder, quad and friends) aren't, nor refraction, the `Bri` brightness curve, the fresnel colours (`ColB`/`ColE`), or particles that move over their life.
+- Effects: mesh and quad particles are drawn. Streams of sprites (embers, sparks, mist, splashes: powder and friends) aren't, nor refraction, the `Bri` and `SclA` brightness curves, or particles that move over their life.
 
 ## 11. After a game patch
 

@@ -5,7 +5,7 @@
 
 import {parseMdl, lodMeshes, meshArrays} from './mdl.js';
 import {parts, lights, eulerToQuat} from './sgb.js';
-import {parseAvfx, curveAt, VFX_MODEL, VFX_LIGHT_MODEL} from './avfx.js';
+import {parseAvfx, curveAt, VFX_MODEL, VFX_LIGHT_MODEL, VFX_QUAD} from './avfx.js';
 import {parseMtrl, decodeTex, emissiveMaskChannel, resize, shrink, K_LAYERS, V_LAYERS_MULTI} from './textures.js';
 const latin1 = new TextDecoder('latin1');
 
@@ -36,6 +36,12 @@ export function normalMap(img, maxSize = NORMAL_MAP_SIZE) {
 }
 
 export const opaque = img => { const d = img.data.slice(); for (let i = 3; i < d.length; i += 4) d[i] = 255; return {...img, data: d}; };
+
+const spins = p => !!p.rot && ['x', 'y', 'z'].some(a => p.rot[a]?.keys.length > 1);
+// A quad particle's mesh: a 1 m square facing +Z, UVs about 0 like the game's effect models (V down).
+const QUAD = {pos: new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]),
+  nrm: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), col: new Uint8Array(16).fill(255),
+  uv: [0, 1, 2, 3].map(() => new Float32Array([-0.5, 0.5, 0.5, 0.5, 0.5, -0.5, -0.5, -0.5])), idx: new Uint16Array([0, 1, 2, 0, 2, 3])};
 
 export class GlbBuilder {
   /** `images`: a Map shared between builders (key -> Promise of encoded image or null), so a texture used by many
@@ -298,7 +304,8 @@ export class GlbBuilder {
    *  the effect puts them at its start. Each mesh's material carries what the viewer animates in extras.vfx: the draw
    *  mode, the colour curves, the UV sets (scale and scroll curves) and which set the colour and distortion textures
    *  use. The colour texture is the material's base colour, the distortion texture (warps the colour lookup: the
-   *  flicker of a flame) its occlusion texture, the mask textures its emissive and metal/rough textures. Sprite particles (embers, mist) aren't drawn yet. */
+   *  flicker of a flame) its occlusion texture, the mask textures its emissive and metal/rough textures. A quad particle (one sprite) is a square mesh that the
+   *  viewer turns to the camera. Streams of sprites (embers, sparks, drops) aren't drawn yet. */
   async effect(path) {
     const fx = parseAvfx(await this.repo.read(path)), kids = [], meshOf = new Map();
     const at = (c, i = 4, def = 0) => curveAt(c, 0, i) ?? def;
@@ -313,15 +320,20 @@ export class GlbBuilder {
       const parts = [];
       for (const {particle} of e.items) {
         const p = fx.particles[particle];
-        if (!p || (p.type !== VFX_MODEL && p.type !== VFX_LIGHT_MODEL) || !p.color1 || !fx.models[p.model]) continue;
+        const quad = p?.type === VFX_QUAD;
+        if (!p || !p.color1 || !(quad || ((p.type === VFX_MODEL || p.type === VFX_LIGHT_MODEL) && fx.models[p.model]))) continue;
         // A noise texture as the colour belongs to the game's refraction (heat haze, a water sheet's shimmer), which
         // isn't drawn: added as colour it washes the whole sheet white.
         if (/\/noise[^/]*$/.test(fx.textures[p.color1.tex] ?? '')) continue;
+        // An item's silhouette (a mask texture) tinted by a shimmering aura texture: the Titania Shadow Box's wings and
+        // the Blades of Innocence's fan. Not seen in game, so not drawn.
+        if (/\/mask[^/]*$/.test(fx.textures[p.color1.tex] ?? '') && [p.color2, p.color3].some(c => /\/aura[^/]*$/.test(fx.textures[c?.tex] ?? ''))) continue;
         const key = `${particle}`;
         if (!meshOf.has(key)) meshOf.set(key, await this.effectMesh(fx, p));
         if (meshOf.get(key) === null) continue;
         const node = {name: `vfx_${particle}`, mesh: meshOf.get(key)};
         place(node, p);
+        if (spins(p)) node.rotation = [0, 0, 0, 1];  // the viewer turns it (the material's extras.vfx.spin)
         this.nodes.push(node); parts.push(this.nodes.length - 1);
       }
       if (!parts.length) continue;
@@ -333,7 +345,7 @@ export class GlbBuilder {
   }
 
   async effectMesh(fx, p) {
-    const m = fx.models[p.model];
+    const m = p.type === VFX_QUAD ? QUAD : fx.models[p.model];
     const attributes = {POSITION: this._add(m.pos, 5126, 'VEC3', 34962, true), NORMAL: this._add(m.nrm, 5126, 'VEC3', 34962)};
     attributes.COLOR_0 = this._add(m.col, 5121, 'VEC4', 34962); this.accs[attributes.COLOR_0].normalized = true;
     m.uv.forEach((u, i) => { attributes[`TEXCOORD_${i}`] = this._add(u, 5126, 'VEC2', 34962); });
@@ -343,12 +355,16 @@ export class GlbBuilder {
     const masks = [];
     for (const sl of [p.color2, p.color3]) {
       const t = await tex(sl, 'rgba');
-      if (t !== null && t !== undefined) masks.push({t, set: sl.set, color: sl.color, alpha: sl.alpha});
+      if (t !== null && t !== undefined) masks.push({t, set: sl.set, color: sl.color, alpha: sl.alpha, border: sl.border, c2a: sl.c2a});
     }
-    const vfx = {mode: p.mode, life: p.life, light: p.type === VFX_LIGHT_MODEL, rgb: p.color.rgb, a: p.color.a,
+    // Turning to the camera: 1 fully (a quad: a sprite), 2 about its upright (a flat flame model).
+    const face = p.type === VFX_QUAD ? 1 : p.facing === 5 || p.facing === 8 ? 2 : 0;
+    // A turn over time (the Hand-poured Coffee's steam spins), as Euler XYZ curves.
+    const spin = spins(p) ? {x: p.rot.x, y: p.rot.y, z: p.rot.z} : null;
+    const vfx = {mode: p.mode, life: p.life, light: p.type === VFX_LIGHT_MODEL, rgb: p.color.rgb, a: p.color.a, face, fresnel: p.fresnel, spin,
       sets: p.uvSets.map(u => ({ch: u.channel, sx: u.scale?.x, sy: u.scale?.y, ox: u.scroll?.x, oy: u.scroll?.y})),
       colorSet: p.color1.set, distortSet: p.distort?.set ?? -1, distortPower: p.distort?.power ?? null,
-      masks: masks.map(({set, color, alpha}) => ({set, color, alpha}))};
+      colorBorder: p.color1.border, colorC2a: p.color1.c2a, masks: masks.map(({set, color, alpha, border, c2a}) => ({set, color, alpha, border, c2a}))};
     const mat = {name: 'vfx', doubleSided: true, alphaMode: 'BLEND', extras: {vfx},
       pbrMetallicRoughness: {baseColorTexture: {index: color}, metallicFactor: 0, roughnessFactor: 1}};
     if (distort !== null && distort !== undefined) mat.occlusionTexture = {index: distort};

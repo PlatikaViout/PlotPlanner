@@ -71,6 +71,7 @@ and then cached in the browser for that game version. After a game patch the cac
 | Ctrl+S, Ctrl+Shift+S | Save, save as |
 | F / L | Walk mode / game lighting |
 | V | First or third person (walk mode); Shift walks instead of running |
+| Left + right mouse button | Walk forward the way the camera faces; turning steers (walk mode) |
 | Esc | Deselect |
 
 ## How it works

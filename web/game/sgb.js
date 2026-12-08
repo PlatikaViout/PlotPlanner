@@ -16,11 +16,27 @@ export function parts(data) {
       if (TYPES[v.getUint32(p, true)] !== kind) continue;
       if (p + 52 <= data.length && p + v.getUint32(p + 48, true) === s) {
         const f = floats(v, p + 12, 9);
-        out.push({path, t: f.slice(0, 3), r: f.slice(3, 6), s: f.slice(6, 9)});
+        out.push({path, id: v.getUint32(p + 4, true), t: f.slice(0, 3), r: f.slice(3, 6), s: f.slice(6, 9)});
         found = true;
       }
     }
     if (!found) out.push({path, t: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1]});
+  }
+  return out;
+}
+
+/** Ids of the instances an item's on/off switch drives: those listed by its timelines named "on" and "off" (the
+ *  steam on a meal, a lamp's glow, the Hand-poured Coffee's steam). A timeline entry: id, name (from the entry),
+ *  binders (offset, count; 8 bytes each, the instance id second), then at +20 its TMLB data (from the entry). */
+export function toggled(data) {
+  const v = dv(data), out = new Set(), n = data.length;
+  for (let p = 0; p + 36 <= n; p += 4) {
+    const no = v.getInt32(p + 4, true), bo = v.getInt32(p + 8, true), bc = v.getUint32(p + 12, true), tm = p + v.getInt32(p + 20, true);
+    if (no < 8 || p + no + 3 > n || bc < 1 || bc > 64 || bo < 8 || p + bo + bc * 8 > n || tm < 0 || tm + 4 > n) continue;
+    if (latin1.decode(data.subarray(tm, tm + 4)) !== 'TMLB') continue;
+    const name = latin1.decode(data.subarray(p + no, p + no + 4));
+    if (!/^(on|off)\0/.test(name)) continue;
+    for (let i = 0; i < bc; i++) out.add(v.getUint32(p + bo + i * 8 + 4, true));
   }
   return out;
 }

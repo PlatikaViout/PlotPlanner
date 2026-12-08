@@ -4,7 +4,7 @@
 // data (RGBA)} and kind 'png' (keeps alpha) or 'jpg': a canvas in the browser (see encode.js), anything in tests.
 
 import {parseMdl, lodMeshes, meshArrays} from './mdl.js';
-import {parts, lights, eulerToQuat} from './sgb.js';
+import {parts, lights, toggled, eulerToQuat} from './sgb.js';
 import {parseAvfx, curveAt, VFX_MODEL, VFX_LIGHT_MODEL, VFX_QUAD} from './avfx.js';
 import {parseMtrl, decodeTex, emissiveMaskChannel, resize, shrink, K_LAYERS, V_LAYERS_MULTI} from './textures.js';
 const latin1 = new TextDecoder('latin1');
@@ -41,6 +41,23 @@ export function normalMap(img, maxSize = NORMAL_MAP_SIZE) {
 export const opaque = img => { const d = img.data.slice(); for (let i = 3; i < d.length; i += 4) d[i] = 255; return {...img, data: d}; };
 
 const spins = p => !!p.rot && ['x', 'y', 'z'].some(a => p.rot[a]?.keys.length > 1);
+/** Whether an effect mesh wraps around: it has faces turned opposite ways (the Manor Fireplace's fire is two curved
+ *  sheets, back to back). Only then does drawing one side matter, so the back half doesn't show through. A mesh
+ *  whose faces all point one way is a card (the Deluxe Manor Fireplace's candle flames, two crossed planes each)
+ *  and shows from either side. */
+function wraps(m) {
+  if (!m.idx || !m.pos) return false;
+  const P = m.pos, I = m.idx, pos = [0, 0, 0], neg = [0, 0, 0];
+  for (let t = 0; t < I.length; t += 3) {
+    const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+    const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], l = Math.hypot(...n);
+    if (!l) continue;
+    for (let k = 0; k < 3; k++) { const d = n[k] / l; if (d > 0.5) pos[k]++; else if (d < -0.5) neg[k]++; }
+  }
+  return [0, 1, 2].some(k => pos[k] && neg[k]);
+}
 // A quad particle's mesh: a 1 m square facing +Z, UVs about 0 like the game's effect models (V down).
 const QUAD = {pos: new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]),
   nrm: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), col: new Uint8Array(16).fill(255),
@@ -91,7 +108,16 @@ export class GlbBuilder {
       const m = info.meshes[i];
       const extras = m.mat < info.materials.length ? this.mats[matbase + m.mat].extras ?? {} : {};
       if (SKIP_SHADERS.has(extras.shader)) continue;  // light-beam / effect geometry, not a visible surface
-      const {pos, nrm, uv, uv1, col, idx} = meshArrays(data, m, lod);
+      let {pos, nrm, uv, uv1, col, idx} = meshArrays(data, m, lod);
+      // Water: only surfaces facing up (the level of a pool, pond, bathtub or tank). The game also uses its water
+      // material for aquarium tank sides and showcase glass, which drawn this way came out as milky, striped sheets
+      // hiding the fish and the shelves.
+      if (extras.shader === 'water.shpk' && nrm && idx.length) {
+        const up = [];
+        for (let t = 0; t < idx.length; t += 3)
+          if (nrm[idx[t] * 3 + 1] + nrm[idx[t + 1] * 3 + 1] + nrm[idx[t + 2] * 3 + 1] > 3 * 0.7) up.push(idx[t], idx[t + 1], idx[t + 2]);
+        idx = new idx.constructor(up);
+      }
       if (!pos || !pos.length || !idx.length) continue;
       const attributes = {POSITION: this._add(pos, 5126, 'VEC3', 34962, true)};
       if (nrm) attributes.NORMAL = this._add(nrm, 5126, 'VEC3', 34962);
@@ -310,11 +336,14 @@ export class GlbBuilder {
       // in the middle slides (some doors keep their leaves in a group of their own). Marked in the node's extras for
       // the viewer to animate.
       const door = inDoor || latin1.decode(data).includes('_open.scd');
+      const switched = toggled(data);
       for (const p of parts(data)) {
         if (p.path.includes('lightshaft')) continue;
         const kid = await this.nodeFor(p.path, p.t, p.r, p.s, depth + 1, door);
         if (door && /m\d{4}_?[a-z]\.mdl$/.test(p.path) && p.r.every(x => Math.abs(x) < 1e-3))
           this.nodes[kid].extras = {door: Math.hypot(p.t[0], p.t[2]) > 0.2 ? 'swing' : 'slide'};
+        // An effect the item's in-game switch turns on and off (steam on a meal, a lamp's glow): the viewer starts it off.
+        if (p.path.endsWith('.avfx') && switched.has(p.id)) this.nodes[kid].extras = {toggle: true};
         kids.push(kid);
       }
       for (const L of lights(data)) kids.push(this.lightNode(L));
@@ -385,7 +414,7 @@ export class GlbBuilder {
     const face = p.facing <= 2 ? 0 : p.type === VFX_QUAD ? 1 : p.facing === 5 || p.facing === 8 ? 2 : 0;
     // A turn over time (the Hand-poured Coffee's steam spins), as Euler XYZ curves.
     const spin = spins(p) ? {x: p.rot.x, y: p.rot.y, z: p.rot.z} : null;
-    const vfx = {mode: p.mode, life: p.life, light: p.type === VFX_LIGHT_MODEL, rgb: p.color.rgb, a: p.color.a, face, fresnel: p.fresnel, spin, oneSided: p.cull === 0,
+    const vfx = {mode: p.mode, life: p.life, light: p.type === VFX_LIGHT_MODEL, rgb: p.color.rgb, a: p.color.a, face, fresnel: p.fresnel, spin, oneSided: p.cull === 0 && wraps(m),
       sets: p.uvSets.map(u => ({ch: u.channel, sx: u.scale?.x, sy: u.scale?.y, ox: u.scroll?.x, oy: u.scroll?.y})),
       colorSet: p.color1.set, distortSet: p.distort?.set ?? -1, distortPower: p.distort?.power ?? null,
       colorBorder: p.color1.border, colorC2a: p.color1.c2a, masks: masks.map(({set, color, alpha, border, c2a}) => ({set, color, alpha, border, c2a}))};

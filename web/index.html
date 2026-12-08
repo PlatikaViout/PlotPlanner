@@ -828,6 +828,8 @@ void main() {
 }`;
 function vfxMeshes(root) {
   root.traverse(m => {
+    // An effect the item's in-game switch controls (steam on a meal, a lamp's glow): off, as when switched off.
+    if (m.userData.toggle) m.visible = false;
     const fx = m.isMesh && m.material.userData.vfx;
     if (!fx) return;
     const g = m.geometry, own = m.material;

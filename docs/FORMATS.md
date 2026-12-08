@@ -184,6 +184,8 @@ These are layer files listing instanced objects. We don't parse the full layer s
 - Exported as glTF `KHR_lights_punctual` inside each model, with the raw game values in `extras.game`. The editor maps them to three.js units (`LIGHT_SCALE`, `RANGE_SCALE` in `web/index.html`, tuned by eye).
 - The editor uses linear falloff (`decay = 1`) rather than physical inverse-square. The game's lights are soft and wide, and inverse-square left dark gaps between lamps.
 
+**On/off switches (timelines).** An item that can be switched in game (steam on a meal, a lamp's glow, the Hand-poured Coffee's steam) has timelines named `on` and `off`. A timeline entry: `u32` id, `i32` name offset, `i32` binder offset and `u32` binder count (both from the entry), then at +20 an `i32` offset to its `TMLB` data, its size, and at +32 whether it plays on its own. A binder is 8 bytes, the second `u32` the instance id it drives (the instance id is the `u32` at +4 of an instance). An effect instance listed by the `on` or `off` timeline starts switched off in the editor. Other timelines are animations (the Gold Saucer machines' `g_*_anim`, a `loop`).
+
 **Ambient light (EnvLocation, layer type 47)** in the interior level `bg.lgb`:
 - Every interior has one EnvLocation, at about y = -14.
 - +48 u32 is the offset, from the instance, of the ambient `.amb` path. +52 u32 is the offset of the environment cubemap `.tex` path. Example: `bg/ffxiv/hou_xx/ind/h1i2/level/envl/evl10853841.amb` / `.tex`.
@@ -296,7 +298,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - `lightshaft.shpk`: light-beam geometry. Don't render it.
   - `bg.shpk` and the rest: texture × `g_DiffuseColor`.
 
-**`water.shpk`** (pool, fountain and bathtub water): no colour texture. Two wave normal maps (the second, e.g. `bgcommon/nature/water/texture/_n_wave_200a.tex`, is a true normal map), and constants read as: `0xBA163700` the water's colour (linear RGB), `0xD315E728` a darker, deep colour, `0x4AD899B7` the wave map's tiling (3.333 × 3.333), `0x0FF95B0C` its scroll speed (0.1, 0.1). The editor draws it see-through and glossy in that colour, reflecting the room, with the waves drifting; the game's refraction and foam aren't drawn.
+**`water.shpk`** (pool, fountain and bathtub water): no colour texture. Two wave normal maps (the second, e.g. `bgcommon/nature/water/texture/_n_wave_200a.tex`, is a true normal map), and constants read as: `0xBA163700` the water's colour (linear RGB), `0xD315E728` a darker, deep colour, `0x4AD899B7` the wave map's tiling (3.333 × 3.333), `0x0FF95B0C` its scroll speed (0.1, 0.1). Only faces turned up are drawn (the level of a pool, pond, bathtub or tank): the game also uses this material for aquarium tank sides and showcase glass, which drawn as water came out as milky, striped sheets. The editor draws it see-through and glossy in that colour, reflecting the room, with the waves drifting; the game's refraction and foam aren't drawn.
 
 ## 8. TEX (texture)
 
@@ -374,7 +376,7 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
   - `RBDT` is how a particle turns: 0 to 2 keep the effect's own turn (the Waterfall Partition's pool surface is a quad lying flat, `RBDT` 2); quads with 4, 5 or 6 face the camera (candle flames, glows, steam puffs); models with 5 or 8 turn to the camera about their upright.
   - `Data.FrsT` 1 turns on fresnel colours: `ColB` (`RGB`, `A`) side on to `ColE` face on, by how squarely the surface faces the camera to the `FrC` power. Fire and steam sheets fade out at their edges with it.
   - In the texture slots, `TBUT`/`TBVT` are the border in U and V: 0 repeat, 1 clamp, 2 mirror (the Titania Shadow Box's half wing mirrors). `bC2A` makes the texture's brightness its alpha.
-  - `CulT` 0 draws only the front side, which winds clockwise as in Direct3D (three.js's back side): of the Manor Fireplace's ring of flame sheets only the near half shows, so no fire over the mantel or through the side panels. Other values draw both sides. Particles turned to the camera show either side.
+  - `CulT` 0 draws only the front side, which winds clockwise as in Direct3D (three.js's back side), for a mesh that wraps around (faces turned opposite ways): of the Manor Fireplace's two back-to-back flame sheets only one shows, so no fire over the mantel or through the side panels. A mesh whose faces all point one way is a card and shows from either side (the Deluxe Manor Fireplace's candle flames, crossed planes, would otherwise only show from behind). Other values draw both sides. Particles turned to the camera show either side.
   - A `Rot` curve with more than one key turns the particle over time (the Hand-poured Coffee's steam spins once in 150 frames).
 - Curves: `KeyC` count, `BvPr`/`BvPo` (1 = repeat), `Keys` of 16 bytes: u16 frame, u16 key type, 3 f32 (a scalar is the third; RGB is all three). 30 frames a second.
 - `Emit`: `Pos`/`Rot`/`Scl` curves, and `ItPr` lists of the particles it emits (the last list has them all; an item starts at its `bEnb`, `TgtB` is the particle index).

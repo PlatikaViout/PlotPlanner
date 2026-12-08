@@ -94,7 +94,8 @@ const OPS = {
     });
   },
   async shell(spec) {
-    const key = {houseSize: spec.houseSize, interiorFixture: spec.interiorFixture ?? [],
+    // v: bump when the shells change but the furniture doesn't (2: apartments, which were built as a medium house).
+    const key = {v: 2, houseSize: spec.houseSize, interiorFixture: spec.interiorFixture ?? [],
                  exteriorFixture: (spec.exteriorFixture ?? []).filter(f => f.type === 'Window' || f.type === 'Door')};
     return cached(`shell/${await digest(key)}${detail()}.glb`, 'model/gltf-binary', () => lib.shell(key));
   },

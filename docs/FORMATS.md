@@ -135,7 +135,10 @@ Verified against game version **2026.11.25.0000.0000**.
   | "Minimalist" (white plain interior) | `hou_xx/ind/h1i` |
   | "Dark Minimalist" (dark variant, added later) | `hou_xx/ind/h2i` |
 
-- **Size suffix:** 1 = small, 2 = medium, 3 = large.
+- **Size suffix:** 1 = small, 2 = medium, 3 = large, 4 = the private room (apartment, and the Free Company private
+  chamber: the same room; one floor, `_p_f1_` parts, a fixed `s1h0_p_dor0001.mdl` door and `_p_wid` windows).
+  5 is the company workshop and 6 the apartment lobby; neither can be designed. `hou_xx` (Minimalist) has only 1–3:
+  an apartment in those styles uses the Mist room with the chosen walls and flooring.
 - **Interior part names:** parts are named with `_b1_` (basement), `_f1_` (ground) and `_f2_` (upper). Wall and floor materials from `/dyna/mat/wl|fl/` get swapped for the chosen fixture of that floor.
 - **Doors and windows:** every interior level places `s1h0/<part>/0001/asset/s1h0_c?_<part>0001.sgb` as a placeholder, which the game swaps at runtime for the house's exterior choice:
   - The save's Window/Door fixture item → `Item[14]`.
@@ -319,7 +322,9 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - `attachments[]` holds nested items, such as things on tables.
   - `properties.material = {name, itemId}` is wallpaper/flooring applied to an item, e.g. Blank Minimalist Partition. Resolve the item via `Item[14]` → `HousingInterior` (key, type 9 = wall / 10 = floor). It replaces the placeholder material `bgcommon/hou/dyna/mat/wl/0000/…` (or `fl/0000`) on the item's material-change meshes.
 - **`interiorFixture[]`:** `{type, level, itemId, name}`. `type: "District"` gives the interior style. `level` is "Basement", "Ground Floor" or "Upper Floor".
-- **`houseSize`:** "Small", "Medium" or "Large". Small has only Ground Floor and Basement.
+- **`houseSize`:** "Small", "Medium", "Large" or "Apartment". Small has only Ground Floor and Basement, Apartment only
+  Ground Floor. MakePlace uses "Apartment" for Free Company private chambers too; an apartment save also has a
+  `Side Door` fixture ("Chamber Door", itemId 0), the room's fixed door.
 - **Fixture entries:**
   - `District` (level `""`): the interior style. MakePlace writes "Mist", "Lavender Beds", "Goblet", "Shirogane", "Empyreum", "Minimalist", "Dark Minimalist".
   - `Wall`/`Floor`/`Light`: one per level.

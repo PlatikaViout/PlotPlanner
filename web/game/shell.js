@@ -5,7 +5,9 @@ import {sheet} from './excel.js';
 import {parts, envLocations, ambientSh} from './sgb.js';
 import {GlbBuilder} from './build.js';
 
-const SIZES = {Small: '1', Medium: '2', Large: '3'};
+// Apartment: the game's private room (interior 4 of each district: one floor, its own door and windows), which is also
+// the Free Company private chamber. MakePlace calls both "Apartment". (5 is the company workshop, 6 the apartment lobby.)
+const SIZES = {Small: '1', Medium: '2', Large: '3', Apartment: '4'};
 // MakePlace "District" -> interior level prefix. MakePlace's names first (they are what saves contain);
 // "The …" spellings are accepted too. "Minimalist" (white, h1i) and "Dark Minimalist" (h2i) are the plain
 // interiors, not real districts.
@@ -16,7 +18,7 @@ export const DISTRICTS = {Mist: 'ffxiv/sea_s1/ind/s1i', 'Lavender Beds': 'ffxiv/
 const LEVELS = {b1: 'Basement', f1: 'Ground Floor', f2: 'Upper Floor'};
 export const DISTRICT_CHOICES = ['Mist', 'Lavender Beds', 'Goblet', 'Shirogane', 'Empyreum', 'Minimalist', 'Dark Minimalist'];
 export const SIZE_LEVELS = {Small: ['Ground Floor', 'Basement'], Medium: ['Ground Floor', 'Upper Floor', 'Basement'],
-  Large: ['Ground Floor', 'Upper Floor', 'Basement']};
+  Large: ['Ground Floor', 'Upper Floor', 'Basement'], Apartment: ['Ground Floor']};
 const SLOT_TYPES = {9: 'Wall', 10: 'Floor', 11: 'Light'};
 const SKIP = ['env_room', 'lightgard'];
 const k4 = k => String(k).padStart(4, '0');
@@ -109,8 +111,9 @@ class ShellBuilder extends GlbBuilder {
 /** The house interior for a MakePlace save (houseSize + interiorFixture, door/window): {glb, log, warnings}. */
 export async function buildShell(repo, save, opts = {}) {
   const district = save.interiorFixture.find(f => f.type === 'District')?.name ?? 'Mist';
-  const prefix = (DISTRICTS[district] ?? DISTRICTS.Mist) + (SIZES[save.houseSize] ?? '2');
-  const lgb = `bg/${prefix}/level/bg.lgb`;
+  const size = SIZES[save.houseSize] ?? '2';
+  let lgb = `bg/${DISTRICTS[district] ?? DISTRICTS.Mist}${size}/level/bg.lgb`;
+  if (!await repo.exists(lgb)) lgb = `bg/${DISTRICTS.Mist}${size}/level/bg.lgb`;  // the Minimalist styles have no apartment
   const fixtures = await fixtureKeys(repo, save), ext = await exteriorParts(repo, save);
   const b = new ShellBuilder(repo, fixtures, opts), kids = [], data = await repo.read(lgb);
   for (let {path: p, t, r, s} of parts(data)) {

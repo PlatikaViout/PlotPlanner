@@ -1021,9 +1021,14 @@ async function fillHousePanel() {
   if (!cur.save) return;
   const fx = await loadFixtures(), s = cur.save, size = s.houseSize || 'Medium';
   fillSelect($('hDistrict'), fx.districts, findFixture('District')?.name || 'Mist');
-  fillSelect($('hSize'), fx.sizes, size);
+  fillSelect($('hSize'), fx.sizes.map(z => z === 'Apartment' ? {name: 'Apartment / FC room', item: z} : z), size);
   fillSelect($('hWindow'), fx.options.Window, findFixture('Window')?.itemId || '', 'Default');
   fillSelect($('hDoor'), fx.options.Door, findFixture('Door')?.itemId || '', 'Default');
+  // An apartment (or company room) has the building's own door and windows; the save keeps its choices anyway.
+  for (const id of ['hWindow', 'hDoor']) {
+    $(id).disabled = size === 'Apartment';
+    $(id).title = size === 'Apartment' ? "An apartment's door and windows are the building's own" : '';
+  }
   const levels = fx.levels[size] || fx.levels.Medium;
   if (!levels.includes(houseLevel)) houseLevel = levels[0];
   $('hLevels').textContent = '';

@@ -144,6 +144,11 @@ canvas{display:block}
 <h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
 <div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
 <div class="form-check form-switch mt-2 small"><input id="keepIn" class="form-check-input" type="checkbox"><label class="form-check-label" for="keepIn" title="Walking, jumping or falling out of the house puts you back inside. Turn it off to walk on items built outside the walls (nightclubs and other out-of-bounds builds).">Keep me inside the house</label></div>
+<div id="tmpPhys" class="small mt-2 p-2 border rounded"><div class="fw-semibold mb-1">Jump and fall (temporary, for tuning)</div>
+<label class="d-flex justify-content-between">Gravity going up <span id="tmpGUpV"></span></label><input id="tmpGUp" type="range" class="form-range" min="4" max="40" step="0.5">
+<label class="d-flex justify-content-between">Gravity coming down <span id="tmpGDownV"></span></label><input id="tmpGDown" type="range" class="form-range" min="4" max="60" step="0.5">
+<label class="d-flex justify-content-between">Jump speed <span id="tmpJumpV"></span></label><input id="tmpJump" type="range" class="form-range" min="2" max="12" step="0.01">
+<div id="tmpPhysStat" class="text-body-secondary"></div><button id="tmpPhysReset" class="btn btn-tool btn-sm mt-1">Back to the defaults</button></div>
 <h6 class="mt-3"><i class="fa-solid fa-gauge-high"></i>Frame rate limit</h6>
 <div id="fpsCaps" class="btn-group w-100" title="Fewer frames per second keep the computer cooler and quieter"></div>
 <h6 class="mt-3"><i class="fa-regular fa-image"></i>Textures</h6>
@@ -915,7 +920,23 @@ function findFloor(from) {
 
 // ---------- First-person walk mode ----------
 // A jump about 0.95 m high and 0.7 s long; the game's jump animation (jumpAir, 0.97 s) is sped up to fit it.
-const EYE = 1.55, RADIUS = 0.3, STEP = 0.45, GRAVITY = 15.5, JUMP = 5.43;
+const EYE = 1.55, RADIUS = 0.3, STEP = 0.45;
+// Temporary: gravity and jump speed from Settings sliders, for tuning (gravity can differ going up and coming down).
+const PHYS_DEFAULT = {up: 15.5, down: 15.5, jump: 5.43};
+let GRAVITY = PHYS_DEFAULT.up, FALL_GRAVITY = PHYS_DEFAULT.down, JUMP = PHYS_DEFAULT.jump;
+function setPhysics(p) {
+  ({up: GRAVITY, down: FALL_GRAVITY, jump: JUMP} = p);
+  localStorage.setItem('tmpPhysics', JSON.stringify(p));
+  $('tmpGUp').value = GRAVITY; $('tmpGDown').value = FALL_GRAVITY; $('tmpJump').value = JUMP;
+  $('tmpGUpV').textContent = `${GRAVITY} m/s²`; $('tmpGDownV').textContent = `${FALL_GRAVITY} m/s²`; $('tmpJumpV').textContent = `${JUMP} m/s`;
+  const height = JUMP * JUMP / (2 * GRAVITY), air = JUMP / GRAVITY + Math.sqrt(2 * height / FALL_GRAVITY);
+  $('tmpPhysStat').textContent = `Jump height ${height.toFixed(2)} m, ${air.toFixed(2)} s in the air`;
+  const a = chara.actions?.jumpAir;
+  if (a) a.timeScale = a.getClip().duration / air;
+}
+const physNow = () => ({up: +$('tmpGUp').value, down: +$('tmpGDown').value, jump: +$('tmpJump').value});
+for (const id of ['tmpGUp', 'tmpGDown', 'tmpJump']) $(id).oninput = () => setPhysics(physNow());
+$('tmpPhysReset').onclick = e => { e.currentTarget.blur(); setPhysics(PHYS_DEFAULT); };
 const RUN = 4.5, WALK = 1.8;  // m/s: what the game's run and walk animations are made for
 const player = {feet: new THREE.Vector3(), vy: 0, grounded: false, jumped: false};
 const keys = {};
@@ -1021,7 +1042,7 @@ function walkStep(dt) {
   // Gravity, step-up and floors (stairs are just many small steps).
   const wasGrounded = player.grounded;
   if (player.grounded && keys.Space) { player.vy = JUMP; player.grounded = false; player.jumped = true; }
-  player.vy -= GRAVITY * dt;
+  player.vy -= (player.vy > 0 ? GRAVITY : FALL_GRAVITY) * dt;
   let dy = player.vy * dt;
   if (dy > 0) {  // head bump
     const ceil = castFirst(player.feet.clone().setY(player.feet.y + EYE), UP, dy + 0.15);
@@ -1083,7 +1104,7 @@ function loadCharacter() {
       if (a) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
     }
     const air = chara.actions.jumpAir;
-    if (air) air.timeScale = air.getClip().duration / (2 * JUMP / GRAVITY);  // the arc in the jump's time
+    if (air) air.timeScale = air.getClip().duration / (JUMP / GRAVITY + JUMP / Math.sqrt(GRAVITY * FALL_GRAVITY));  // the arc in the jump's time
     scene.add(chara.root); showCharacter();
     const msg = `Character ready in ${((performance.now() - t0) / 1000).toFixed(1)} s (${((t1 - t0) / 1000).toFixed(1)} s building or from cache, ${(buf.byteLength / 1e6).toFixed(1)} MB).`;
     console.info(msg); $('stat').textContent = msg;
@@ -1149,6 +1170,7 @@ function thirdPerson(dt) {
 $('view1').onclick = e => { e.currentTarget.blur(); setView('first'); };
 $('view3').onclick = e => { e.currentTarget.blur(); setView('third'); };
 setView(view);
+try { setPhysics({...PHYS_DEFAULT, ...JSON.parse(localStorage.getItem('tmpPhysics') ?? '{}')}); } catch { setPhysics(PHYS_DEFAULT); }
 
 // ---------- Picking ----------
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
@@ -1921,7 +1943,7 @@ $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes
 $('dyeReset').onclick = e => { e.currentTarget.blur(); if (sel) dyeItem(sel, null); };
 
 window.__v = {wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, doorsStep, refreshColliders, get walking() { return walking; },
-  toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
+  toggleLit, gameLights, glowMats, chara, setView, loadCharacter, setPhysics, get phys() { return {GRAVITY, FALL_GRAVITY, JUMP}; }, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();
 // Frames per second in the bottom bar, counted over each second.

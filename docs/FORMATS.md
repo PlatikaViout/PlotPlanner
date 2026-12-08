@@ -152,7 +152,7 @@ Verified against game version **2026.11.25.0000.0000**.
 These are layer files listing instanced objects. We don't parse the full layer structure yet. Instead:
 
 - For every `….mdl\0` / `….sgb\0` string, scan for a 4-aligned instance object `p` where:
-  - `u32(p)` is the instance type (1 = BG model → `.mdl`, 6 = SharedGroup → `.sgb`), and
+  - `u32(p)` is the instance type (1 = BG model → `.mdl`, 4 = VFX → `.avfx`, 6 = SharedGroup → `.sgb`), and
   - `p + u32(p + 48) == stringOffset`.
 - The transform is the 9 floats at `p + 12`: translation xyz, rotation Euler XYZ (radians; matrix = Rx·Ry·Rz), scale xyz.
 - SharedGroups nest. We recurse up to depth 4 and skip `lightshaft` paths.
@@ -361,6 +361,16 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
   - The editor uses the categories.
 - **Check:** with this rule, 2 of 251 floor items in a large save would move when let go in place (1 cm rounding), and 0 of 146 in another.
 
+**Effects (`.avfx`, type 4 instances):** flames, running water and glows, e.g. `bgcommon/hou/common/vfx_hou_ind1/eff/igene_0675_u.avfx` (Assorted Candles). 279 effects on 344 indoor items. Read by `web/game/avfx.js`.
+- Chunks throughout: a 4-character tag stored reversed in a u32 (3-letter tags get a NUL), a u32 size, the data, padded to 4 bytes. Chunks nest.
+- Top level: `Tex` (one per texture, a path; `.atex` is the `.tex` format), `Modl` (meshes), `Ptcl` (particles), `Emit` (emitters), `Schd`, `TmLn`.
+- `Modl`: `VDrw` vertices of 36 bytes (position 4 halves, normal 4 bytes, tangent 4 bytes, colour RGBA bytes, 4 UV pairs as halves) and `VIdx` u16 triangles. **UVs are about 0** (−0.5 to 0.5): a UV set scales them about the texture's middle, then scrolls.
+- `Ptcl`: `PrVT` type (0 parameter, 1 powder, 2 windmill, 3 line, 5 model, 6 polyline, 8 quad, 9 polygon, 10 decal, 11 decal ring, 12 disc, 13 light model, 14 laser, 15 skinned model, 16 dissolve), `RMT` draw mode (2 additive; 0 and 1 blended), `Life.Val` frames (−1 = as long as the effect), `Col` (`RGB`, `A`, `Bri` curves), `Pos`/`Rot`/`Scl` X/Y/Z curves, `UvSt` UV sets (`CUvT` channel, `Scl` and `Scr` X/Y curves), `Data.MdNo` (model; `MNO` in light models).
+- Texture slots in a particle: `TC1` colour (`TLst` texture index), `TC2`, `TC3`, `TC4` further layers (`TxNo`), `TN` normal, `TR` reflection, `TD` distortion (`DPow` power curve), `TP` palette. Each has `bEna`, `UvSN` (which UV set), and the TC slots `TCCT`/`TCAT`, how the layer's colour and alpha combine with what is before it (as read: 0 multiply; colour 1 add, 5 keep; alpha 1 max, 3 keep).
+- Curves: `KeyC` count, `BvPr`/`BvPo` (1 = repeat), `Keys` of 16 bytes: u16 frame, u16 key type, 3 f32 (a scalar is the third; RGB is all three). 30 frames a second.
+- `Emit`: `Pos`/`Rot`/`Scl` curves, and `ItPr` lists of the particles it emits (the last list has them all; an item starts at its `bEnb`, `TgtB` is the particle index).
+- The builder makes model and light-model particles into meshes under one node per emitter, placed at frame 0; the viewer animates colour and UV scroll (`vfxStep`). Particles whose colour texture is a `noise…` texture belong to the game's refraction pass and are left out: added as colour they wash a water sheet white.
+
 ## 10. Known gaps
 
 - Crests: there is no crest to show (see section 7). `bguvscroll.shpk` second layers (scrolling water and the like) aren't animated or blended.
@@ -368,6 +378,7 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
 - Window lights (plane lights, placed windows too) follow the room light slider at house-window strength: they bring in the daylight.
 - Lamp shadows: only the house's own lamps cast them, the 3 strongest near the camera (always that many: a change in the count recompiles every shader, a freeze of a second or more). Placed furniture lamps and windows don't, and the walk-mode character doesn't cast one. The lights' own shadow flags (around +88) aren't used.
 - The global `.envb` (time of day) isn't used.
+- Effects: only mesh particles are drawn. Sprite particles (embers, sparks, mist, splashes: powder, quad and friends) aren't, nor refraction, the `Bri` brightness curve, the fresnel colours (`ColB`/`ColE`), or particles that move over their life.
 
 ## 11. After a game patch
 

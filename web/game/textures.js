@@ -148,7 +148,7 @@ function bc7Block(s, o, px) {
   }
 }
 
-// .tex format -> [bytes per 4×4 block, decoder] (block formats) or [-4, channel order] (32-bit)
+// .tex format -> [bytes per 4×4 block, decoder] (block formats) or [-bytes per pixel, layout] (plain pixels)
 const FORMATS = {
   0x3420: [8, (s, o, px) => bc1Color(s, o, px, false)],                                  // BC1 / DXT1
   0x3430: [16, (s, o, px) => { bc1Color(s, o + 8, px, true);                               // BC2 / DXT3
@@ -159,6 +159,8 @@ const FORMATS = {
   0x6432: [16, bc7Block],                                                                 // BC7
   0x1450: [-4, true],   // B8G8R8A8
   0x1451: [-4, false],  // B8G8R8X8
+  0x1130: [-1, 'L'],    // L8: grey (effect textures)
+  0x1131: [-1, 'A'],    // A8: white with this alpha (effect glows)
 };
 
 /** Size of a texture's mip 0: {format, width, height}. */
@@ -173,11 +175,16 @@ export function decodeTex(data, maxSize = 512, slice = 0) {
   const {format, width: w, height: h} = texInfo(data);
   const f = FORMATS[format];
   if (!f) throw new Error(`tex format 0x${format.toString(16)}`);
-  const sliceBytes = f[0] < 0 ? w * h * 4 : Math.ceil(w / 4) * Math.ceil(h / 4) * f[0];
+  const sliceBytes = f[0] < 0 ? w * h * -f[0] : Math.ceil(w / 4) * Math.ceil(h / 4) * f[0];
   const surf = (view(data).getUint32(0x1C, true) || 0x50) + slice * sliceBytes;
   if (surf + sliceBytes > data.length) throw new Error(`texture slice ${slice} is missing`);
   const out = new Uint8Array(w * h * 4);
-  if (f[0] < 0) {
+  if (f[0] === -1) {
+    for (let i = 0, s = surf; i < w * h; i++, s++) {
+      const c = data[s];
+      if (f[1] === 'L') out.set([c, c, c, 255], i * 4); else out.set([255, 255, 255, c], i * 4);
+    }
+  } else if (f[0] < 0) {
     for (let i = 0, s = surf; i < w * h; i++, s += 4) {
       out[i * 4] = data[s + 2]; out[i * 4 + 1] = data[s + 1]; out[i * 4 + 2] = data[s]; out[i * 4 + 3] = f[1] ? data[s + 3] : 255;
     }

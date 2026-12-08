@@ -156,7 +156,9 @@ canvas{display:block}
 <div class="form-check form-switch mt-2 small"><input id="texSharp" class="form-check-input" type="checkbox"><label class="form-check-label" for="texSharp" title="Floors and walls seen at a slant stay crisp instead of blurring (anisotropic filtering)">Sharp at an angle</label></div>
 <div id="texStat" class="small text-body-secondary"></div>
 <h6 class="mt-3"><i class="fa-solid fa-circle-half-stroke"></i>Shadows</h6>
-<div class="form-check form-switch small"><input id="shadowsOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="shadowsOn" title="With Lighting on, the strongest lamps near you cast shadows, as in the game. Turn it off on a slower computer.">Lamps cast shadows</label></div></div>
+<div class="form-check form-switch small"><input id="shadowsOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="shadowsOn" title="With Lighting on, the strongest lamps near you cast shadows, as in the game. Turn it off on a slower computer.">Lamps cast shadows</label></div>
+<h6 class="mt-3"><i class="fa-solid fa-fire"></i>Effects</h6>
+<div class="form-check form-switch small"><input id="fxOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxOn" title="Flames on candles and fireplaces, running water on waterfalls and fountains, glows: the game's effects, animated. Off: the view can rest when nothing happens.">Flames, water and glows</label></div></div>
 <div id="drop">Drop a MakePlace save to open it</div>
 <div id="busy" hidden role="status" aria-live="polite"><span class="spinner-border"></span><span id="busyText"></span></div>
 <div id="gameDlg" hidden><div class="box">
@@ -175,6 +177,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GameClient, canKeepFolder, savedFolder, saveFolder, store} from './game/client.js';
 import {gameDirFromHandle, sourceFromFileList} from './game/folder.js';
+import {curveAt} from './game/avfx.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
@@ -303,7 +306,9 @@ void main() {
 }`,
   blending: THREE.NoBlending, depthTest: false, depthWrite: false});
 { const render = gtao.render.bind(gtao); gtao.render = (r, w, rb, ...a) => { gtao.blendMaterial.uniforms.tScene.value = rb.texture; render(r, w, rb, ...a); }; }
-/** The character's mask (see above): its opaque materials write alpha 0. */
+/** The character's mask (see above): its opaque materials write alpha 0, but only while the occlusion pass draws.
+ *  Drawn straight to the screen (Flat mode) they write 1: some browsers show a zero alpha there as a see-through hole. */
+const CHARA_MASK = {value: 1};
 function maskCharacter(root) {
   root.traverse(m => {
     if (!m.isMesh) return;
@@ -312,7 +317,8 @@ function maskCharacter(root) {
       const before = mat.onBeforeCompile, key = mat.customProgramCacheKey;
       mat.onBeforeCompile = (sh, r) => {
         before.call(mat, sh, r);
-        sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = 0.0;');
+        sh.uniforms.charaMask = CHARA_MASK;
+        sh.fragmentShader = 'uniform float charaMask;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;');
       };
       mat.customProgramCacheKey = () => 'charaMask' + key.call(mat);
       mat.needsUpdate = true;
@@ -325,15 +331,20 @@ gtao.renderOverride = (r, override, target, clearColor, clearAlpha) => {
   // The gizmo is left out entirely: swapping its handle materials breaks its own per-frame update
   // (it reads material.color), and it shouldn't cast occlusion anyway.
   const gizmo = tc.getHelper(); scene.remove(gizmo);
-  const swapped = [];
+  const swapped = [], hidden = [];
   const autoClear = r.autoClear, cc = r.getClearColor(new THREE.Color()), ca = r.getClearAlpha();
   try {
-    scene.traverse(o => { if (o.isMesh && !Array.isArray(o.material)) { swapped.push([o, o.material]); o.material = aoNormalFor(o.material); } });
+    scene.traverse(o => {
+      if (!o.isMesh || Array.isArray(o.material)) return;
+      if (o.userData.vfx) { if (o.visible) { o.visible = false; hidden.push(o); } return; }  // effects are light: no occlusion
+      swapped.push([o, o.material]); o.material = aoNormalFor(o.material);
+    });
     r.setRenderTarget(target); r.autoClear = false;
     r.setClearColor(clearColor); r.setClearAlpha(clearAlpha); r.clear();
     r.render(scene, cam);
   } finally {  // never leave the scene with swapped materials, even if rendering throws
     for (const [o, m] of swapped) o.material = m;
+    for (const o of hidden) o.visible = true;
     r.autoClear = autoClear; r.setClearColor(cc); r.setClearAlpha(ca);
     scene.add(gizmo);
   }
@@ -419,7 +430,7 @@ const gameLights = [];  // three.js lights that came from the game (furniture, c
 // Glowing materials (lamp shades, bulbs, screens): g_EmissiveColor masked by the specular map, baked into the
 // glb's emissive texture. They glow in Lit mode only; Flat mode shows plain textures.
 const glowMats = new Set();
-const GLOW_SCALE = 1;
+const GLOW_SCALE = 0.6;  // with FURN_DIRECT: lamps look bright but light the room softly, as in game
 function registerGlow(obj) {
   obj.traverse(m => {
     if (!m.isMesh || !m.material.emissiveMap || m.material.emissiveMap.userData.neutral) return;
@@ -526,15 +537,20 @@ const AMBIENT_SCALE = 4.8, ENV_SCALE = 0.35;
 // The house fixtures' lights (windows, ceiling lamps) read too directional at full strength next to the game,
 // which looks flatter: they get half strength, and the ambient probe makes up the difference.
 const ROOM_DIRECT = 0.5;
+// Placed lamps: at full strength their light swamped the room long before their shades and bulbs looked as bright as
+// in game. Their light gets a quarter of their glow (0.15 against 0.6).
+const FURN_DIRECT = 0.15;
+// Saved levels; the furniture level under a new key, as its 100% now means the new balance.
+const LVL_KEY = {roomLvl: 'roomLvl', furnLvl: 'furnLvl2'};
 let useAO = localStorage.getItem('ao') !== '0';
 let lit = localStorage.getItem('lit') === '1';
 // Two levels, as in game: the room level (house fixtures + ambient; the game's lighting-level setting) and the
 // furniture level (placed lamps and glowing parts, which the game's setting leaves alone).
 const EXPOSURE = 1.0;
-for (const id of ['roomLvl', 'furnLvl']) $(id).value = localStorage.getItem(id) ?? 1;
+for (const id of ['roomLvl', 'furnLvl']) $(id).value = localStorage.getItem(LVL_KEY[id]) ?? 1;
 function applyLighting() {
   const room = +$('roomLvl').value, furn = +$('furnLvl').value;
-  for (const l of gameLights) l.userData.level = l.userData.baseIntensity * (l.userData.room ? room * ROOM_DIRECT : furn);  // lampsStep puts it in the lamp table
+  for (const l of gameLights) l.userData.level = l.userData.baseIntensity * (l.userData.room ? room * ROOM_DIRECT : furn * FURN_DIRECT);  // lampsStep puts it in the lamp table
   for (const m of glowMats) m.emissiveIntensity = lit ? m.userData.glow * GLOW_SCALE * furn : 0;
   probe.visible = lit && hasProbe; probe.intensity = AMBIENT_SCALE * room;
   hemi.visible = !lit || !hasProbe;  // no probe (no shell): fall back to a neutral fill
@@ -567,7 +583,7 @@ function setupGameLight(l, room) {
   gameLights.push(l);
 }
 $('lit').onclick = e => { e.currentTarget.blur(); toggleLit(); };
-for (const id of ['roomLvl', 'furnLvl']) $(id).oninput = () => { localStorage.setItem(id, $(id).value); applyLighting(); };
+for (const id of ['roomLvl', 'furnLvl']) $(id).oninput = () => { localStorage.setItem(LVL_KEY[id], $(id).value); applyLighting(); };
 function toggleLit() { lit = !lit; localStorage.setItem('lit', lit ? '1' : '0'); applyLighting(); }
 
 // MakePlace saves use Unreal axes (Z up, left-handed). three.js is Y up, right-handed.
@@ -746,11 +762,114 @@ function fillSlots(root) {
   });
 }
 const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
-  sharpen(g.scene); planeLights(g.scene); fillSlots(g.scene);
+  vfxMeshes(g.scene); sharpen(g.scene); planeLights(g.scene); fillSlots(g.scene);
   g.scene.traverse(m => { if (m.isMesh) for (const mat of [m.material].flat()) for (const v of Object.values(mat)) if (v?.isTexture) texQueue.add(v); });
-  g.scene.traverse(m => { if (m.isMesh) m.castShadow = m.receiveShadow = true; });
+  g.scene.traverse(m => { if (m.isMesh) m.castShadow = m.receiveShadow = !m.userData.vfx; });
   return g;
 });
+// ---------- Effects: the game's flames, running water and glows (the item's .avfx, built into its model) ----------
+// Each effect mesh's material says what to animate (game/avfx.js, GlbBuilder.effect): its colour over time, and its
+// UV sets, which scale and scroll the colour texture (running water) and the distortion texture that warps it (a
+// flame's flicker). Times are the game's frames, 30 a second. Drawn unlit, without shadows, collision or occlusion.
+let fxOn = localStorage.getItem('fx') !== '0';
+const vfxMats = new Set();
+const VFX_VS = `attribute vec2 fxUv0, fxUv1, fxUv2, fxUv3; attribute vec4 fxColor;
+uniform vec4 cSet, dSet, m1Set, m2Set; uniform int cCh, dCh, m1Ch, m2Ch;
+varying vec2 vC, vD, vM1, vM2; varying vec4 vCol;
+vec2 pick(int c) { return c == 1 ? fxUv1 : c == 2 ? fxUv2 : c == 3 ? fxUv3 : fxUv0; }
+void main() {
+  // Effect models keep their UVs about 0 (-0.5 to 0.5): a set scales them about the texture's middle, then scrolls.
+  vC = pick(cCh) * cSet.xy + 0.5 + cSet.zw; vD = pick(dCh) * dSet.xy + 0.5 + dSet.zw; vCol = fxColor;
+  vM1 = pick(m1Ch) * m1Set.xy + 0.5 + m1Set.zw; vM2 = pick(m2Ch) * m2Set.xy + 0.5 + m2Set.zw;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+// A mask layer combines with the colour so far: its colour by mode (0 multiply, 1 add, 2 subtract, 3 max, 4 min,
+// others keep), its alpha by mode (0 multiply, 1 max, 2 min, others keep).
+const VFX_FS = `uniform sampler2D map, dist, mask1, mask2; uniform vec4 color; uniform float dPow; uniform bool useDist;
+uniform ivec2 m1Mode, m2Mode; uniform int masks;
+varying vec2 vC, vD, vM1, vM2; varying vec4 vCol;
+vec4 layer(vec4 c, vec4 t, ivec2 m) {
+  c.rgb = m.x == 0 ? c.rgb * t.rgb : m.x == 1 ? c.rgb + t.rgb : m.x == 2 ? c.rgb - t.rgb : m.x == 3 ? max(c.rgb, t.rgb) : m.x == 4 ? min(c.rgb, t.rgb) : c.rgb;
+  c.a = m.y == 0 ? c.a * t.a : m.y == 1 ? max(c.a, t.a) : m.y == 2 ? min(c.a, t.a) : c.a;
+  return c;
+}
+void main() {
+  vec2 uv = vC;
+  if (useDist) uv += (texture2D(dist, vD).rg - 0.5) * 2.0 * dPow;
+  vec4 c = texture2D(map, uv);
+  if (masks > 0) c = layer(c, texture2D(mask1, vM1), m1Mode);
+  if (masks > 1) c = layer(c, texture2D(mask2, vM2), m2Mode);
+  gl_FragColor = clamp(c, 0.0, 1.0) * color * vCol;
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+function vfxMeshes(root) {
+  root.traverse(m => {
+    const fx = m.isMesh && m.material.userData.vfx;
+    if (!fx) return;
+    const g = m.geometry, own = m.material;
+    for (const [i, name] of ['uv', 'uv1', 'uv2', 'uv3'].entries()) g.setAttribute(`fxUv${i}`, g.attributes[name] ?? g.attributes.uv);
+    g.setAttribute('fxColor', g.attributes.color ?? new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 4).fill(1), 4));
+    const set = i => fx.sets[i] ?? fx.sets[0];
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {map: {value: own.map}, dist: {value: own.aoMap ?? own.map}, useDist: {value: fx.distortSet >= 0 && !!own.aoMap},
+        color: {value: new THREE.Vector4(1, 1, 1, 1)}, dPow: {value: 0}, cSet: {value: new THREE.Vector4(1, 1, 0, 0)},
+        dSet: {value: new THREE.Vector4(1, 1, 0, 0)}, cCh: {value: set(fx.colorSet)?.ch ?? 0}, dCh: {value: set(fx.distortSet)?.ch ?? 0},
+        masks: {value: (own.emissiveMap ? 1 : 0) + (own.emissiveMap && own.metalnessMap ? 1 : 0)},
+        mask1: {value: own.emissiveMap ?? own.map}, mask2: {value: own.metalnessMap ?? own.map}},
+      vertexShader: VFX_VS, fragmentShader: VFX_FS, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      // The target's alpha says how much ambient occlusion a pixel gets (see the character mask): an effect takes
+      // its share away, so a flame isn't darkened by the corner it burns in (and additive alpha can't pass 1).
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor,
+      blendDst: fx.mode === 2 ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor,  // 2 adds (glows, flames), 0 and 1 blend
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor});
+    (fx.masks ?? []).forEach((k, i) => {
+      const n = `m${i + 1}`;
+      mat.uniforms[`${n}Mode`] = {value: new THREE.Vector2(k.color, k.alpha)};
+      mat.uniforms[`${n}Set`] = {value: new THREE.Vector4(1, 1, 0, 0)};
+      mat.uniforms[`${n}Ch`] = {value: set(k.set)?.ch ?? 0};
+    });
+    for (const n of ['m1', 'm2']) {
+      mat.uniforms[`${n}Mode`] ??= {value: new THREE.Vector2(5, 5)};
+      mat.uniforms[`${n}Set`] ??= {value: new THREE.Vector4(1, 1, 0, 0)};
+      mat.uniforms[`${n}Ch`] ??= {value: 0};
+    }
+    mat.userData.vfx = fx;
+    m.material = mat; m.userData.vfx = true; m.renderOrder = 10; m.visible = fxOn;
+    own.dispose();
+    vfxMats.add(mat);
+  });
+}
+/** Show or hide every effect (the Settings switch). */
+function showEffects() { for (const g of [root, shell]) g?.traverse(m => { if (m.userData.vfx) m.visible = fxOn; }); }
+$('fxOn').checked = fxOn;
+$('fxOn').onchange = e => { fxOn = e.target.checked; localStorage.setItem('fx', fxOn ? '1' : '0'); showEffects(); };
+// An effect near the view keeps idle drawing at 15 frames a second instead of 4, so a flame doesn't stutter.
+const fxNear = {at: 0, yes: false};
+function effectsNear(now) {
+  if (now - fxNear.at < 1000) return fxNear.yes;
+  fxNear.at = now; fxNear.yes = false;
+  if (!fxOn) return false;
+  const p = new THREE.Vector3();
+  for (const g of [root, shell]) g?.traverse(m => { if (!fxNear.yes && m.userData.vfx && m.getWorldPosition(p).distanceToSquared(cam.position) < 25 * 25) fxNear.yes = true; });
+  return fxNear.yes;
+}
+/** The effects at this moment. (Materials are per model, shared by its copies, so copies flicker together.) */
+function vfxStep(now) {
+  const frame = now * 0.03;
+  for (const mat of vfxMats) {
+    const fx = mat.userData.vfx, age = fx.life > 0 ? frame % fx.life : frame, u = mat.uniforms;
+    const v = (c, i = 4, def = 1) => curveAt(c, age, i) ?? def;
+    u.color.value.set(v(fx.rgb, 2), v(fx.rgb, 3), v(fx.rgb, 4), v(fx.a));
+    const uvSet = (i, out) => {
+      const s = fx.sets[i];
+      if (s) out.set(v(s.sx), v(s.sy), v(s.ox, 4, 0), v(s.oy, 4, 0));
+    };
+    uvSet(fx.colorSet, u.cSet.value);
+    if (fx.distortSet >= 0) { uvSet(fx.distortSet, u.dSet.value); u.dPow.value = v(fx.distortPower, 4, 0); }
+    (fx.masks ?? []).forEach((k, i) => uvSet(k.set, u[`m${i + 1}Set`].value));
+  }
+}
 // Texture settings. Detail: Standard keeps colour textures up to 512 pixels across (the most housing textures have)
 // and normal maps (the surface relief) at 256; Full keeps everything at the game's own size, which mostly means
 // normal maps twice as sharp, for more video memory. Sharp at an angle is anisotropic filtering.
@@ -1096,7 +1215,7 @@ function buildColliders() {
 function addColliders(g) {
   g.updateMatrixWorld(true); collidersChanged++;
   g.traverse(m => {
-    if (!m.isMesh || inDoorLeaf(m)) return;  // door leaves open as you come, so they never block
+    if (!m.isMesh || inDoorLeaf(m) || m.userData.vfx) return;  // door leaves open as you come, so they never block; effects are light
     if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();  // geometry is shared between clones
     const wb = new THREE.Box3().setFromObject(m);
     colliders.push({m, wb, inv: m.matrixWorld.clone().invert(), nm: new THREE.Matrix3().getNormalMatrix(m.matrixWorld)});
@@ -2480,7 +2599,7 @@ composer.render();  // compile the occlusion pass's own shaders now, while the s
   if (texQueue.size) texStep(busy(now) ? 2 : 6);  // every animation frame, idle too: it's a few seconds' work once
   const idle = !busy(now);
   if (idle) {
-    if (now - lastIdleFrame < IDLE_STEP) return;
+    if (now - lastIdleFrame < (effectsNear(now) ? 66 : IDLE_STEP)) return;
     lastIdleFrame = now;
   }
   if (fps.cap && !idle) {
@@ -2502,10 +2621,11 @@ composer.render();  // compile the occlusion pass's own shaders now, while the s
   }
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
   doorsStep(dt);
+  if (fxOn) vfxStep(now);
   lampsStep(); shadowsStep(now);
   if (!shadersReady(now)) return;
   compileAdded();
-  if (lit && useAO) composer.render(); else renderer.render(scene, cam);
+  if (lit && useAO) { CHARA_MASK.value = 0; composer.render(); CHARA_MASK.value = 1; } else renderer.render(scene, cam);
 })();
 
 // Start with an empty house; the user opens their own save (Open or drag & drop) or starts designing.

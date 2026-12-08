@@ -1,0 +1,144 @@
+// The game's visual effects (.avfx): candle and fireplace flames, running water, glows. A chunk tree: each chunk is
+// a 4-letter tag (stored as a little-endian number, so reversed), a size, and its data, which for containers is more
+// chunks. Layout as documented by the VFXEditor project; only what the viewer draws is read here:
+// textures, the embedded meshes, the particles (type, draw mode, curves over their life, UV sets, texture slots)
+// and the emitters (where they are, which particles they make). See docs/FORMATS.md.
+
+const latin1 = new TextDecoder('latin1');
+
+/** Particle types (PrVT) the viewer draws: meshes. (Powder, Quad and the rest are sprites, not drawn yet.) */
+export const VFX_MODEL = 5, VFX_LIGHT_MODEL = 13;
+
+function tagAt(d, o) {  // 'Ver\0' is stored as the bytes "reV\0"
+  let s = '';
+  for (let i = 3; i >= 0; i--) if (d[o + i]) s += String.fromCharCode(d[o + i]);
+  return s;
+}
+const isTag = s => s.length > 0 && /^[A-Za-z0-9]+$/.test(s);
+
+/** The chunks between off and end, or null if that isn't a list of chunks (then it's plain data). */
+function chunks(d, v, off, end) {
+  const out = [];
+  while (off < end) {
+    if (off + 8 > end) return null;
+    const tag = tagAt(d, off), size = v.getUint32(off + 4, true);
+    if (!isTag(tag) || off + 8 + size > end) return null;
+    out.push({tag, off: off + 8, size});
+    off += 8 + ((size + 3) & ~3);
+  }
+  return out;
+}
+
+class Node {
+  constructor(d, v, c) { this.d = d; this.v = v; this.tag = c.tag; this.off = c.off; this.size = c.size; this._kids = undefined; }
+  get kids() {
+    if (this._kids === undefined) {
+      const cs = this.size >= 8 && !['VDrw', 'VIdx', 'Keys', 'Path'].includes(this.tag) ? chunks(this.d, this.v, this.off, this.off + this.size) : null;
+      this._kids = cs ? cs.map(c => new Node(this.d, this.v, c)) : [];
+    }
+    return this._kids;
+  }
+  all(tag) { return this.kids.filter(k => k.tag === tag); }
+  one(tag) { return this.kids.find(k => k.tag === tag) ?? null; }
+  int(tag, def = 0) { const k = this.one(tag); return !k ? def : k.size === 1 ? this.d[k.off] : this.v.getInt32(k.off, true); }
+  float(tag, def = 0) { const k = this.one(tag); return k && k.size === 4 ? this.v.getFloat32(k.off, true) : def; }
+  text() { return latin1.decode(this.d.subarray(this.off, this.off + this.size)).split('\0')[0]; }
+  bytes() { return this.d.subarray(this.off, this.off + this.size); }
+}
+
+/** A curve: keys [frame, type, x, y, z] (one value curves keep theirs in z; colour curves r, g, b in x, y, z),
+ *  and what happens after the last key (post: 0 holds the last value, 1 repeats). null if it has no keys. */
+function curve(n) {
+  const k = n?.one('Keys');
+  if (!k || k.size < 16) return null;
+  const keys = [];
+  for (let o = k.off; o + 16 <= k.off + k.size; o += 16)
+    keys.push([k.v.getUint16(o, true), k.v.getUint16(o + 2, true), ...[0, 1, 2].map(i => +k.v.getFloat32(o + 4 + i * 4, true).toFixed(5))]);
+  return {keys, post: n.int('BvPo'), pre: n.int('BvPr')};
+}
+const xyz = n => n && {x: curve(n.one('X')), y: curve(n.one('Y')), z: curve(n.one('Z'))};
+
+/** A texture slot (TC1 colour, TC2 and TC3 masks, TD distortion, ...): {tex, set, color, alpha} or null when off.
+ *  color and alpha say how a TC slot combines with what's before it: 0 multiply, 1 add (colour) or max (alpha)... */
+function slot(n, powerTag) {
+  if (!n || !n.int('bEna')) return null;
+  const tex = n.one('TxNo') ? n.int('TxNo') : n.int('TLst', -1);
+  if (tex < 0) return null;
+  const s = {tex, set: n.int('UvSN'), color: n.int('TCCT'), alpha: n.int('TCAT')};
+  if (powerTag) s.power = curve(n.one(powerTag));
+  return s;
+}
+
+function half(h) {
+  const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 0x1f, f = h & 0x3ff;
+  return e === 0 ? s * f * 2 ** -24 : e === 31 ? (f ? NaN : s * Infinity) : s * (1 + f / 1024) * 2 ** (e - 15);
+}
+
+/** A mesh embedded in the effect: 36-byte vertices (position as 4 halves, normal, tangent, colour as bytes, four
+ *  UV pairs as halves) and 16-bit triangle indices. */
+function model(n) {
+  const vd = n.one('VDrw'), vi = n.one('VIdx');
+  if (!vd || !vi) return null;
+  const count = Math.floor(vd.size / 36), v = vd.v;
+  const pos = new Float32Array(count * 3), nrm = new Float32Array(count * 3), col = new Uint8Array(count * 4);
+  const uv = [0, 1, 2, 3].map(() => new Float32Array(count * 2));
+  for (let i = 0; i < count; i++) {
+    const o = vd.off + i * 36;
+    for (let c = 0; c < 3; c++) pos[i * 3 + c] = half(v.getUint16(o + c * 2, true));
+    const nx = vd.d[o + 8] / 127.5 - 1, ny = vd.d[o + 9] / 127.5 - 1, nz = vd.d[o + 10] / 127.5 - 1, l = Math.hypot(nx, ny, nz) || 1;
+    nrm.set([nx / l, ny / l, nz / l], i * 3);
+    col.set(vd.d.subarray(o + 16, o + 20), i * 4);
+    for (let u = 0; u < 4; u++) for (let c = 0; c < 2; c++) uv[u][i * 2 + c] = half(v.getUint16(o + 20 + u * 4 + c * 2, true));
+  }
+  const idx = new Uint16Array(Math.floor(vi.size / 6) * 3);
+  for (let i = 0; i < idx.length; i++) idx[i] = v.getUint16(vi.off + i * 2, true);
+  return {pos, nrm, col, uv, idx};
+}
+
+/** The parts of an effect the viewer uses. */
+export function parseAvfx(data) {
+  const d = data instanceof Uint8Array ? data : new Uint8Array(data);
+  const v = new DataView(d.buffer, d.byteOffset, d.byteLength);
+  const top = chunks(d, v, 0, d.length)?.[0];
+  if (!top || top.tag !== 'AVFX') throw new Error('not an avfx file');
+  const root = new Node(d, v, top);
+  const textures = root.all('Tex').map(t => t.text());
+  const models = root.all('Modl').map(model);
+  const particles = root.all('Ptcl').map(p => {
+    const col = p.one('Col'), data = p.one('Data');
+    return {
+      type: p.int('PrVT'), mode: p.int('RMT'),
+      life: p.one('Life')?.float('Val', -1) ?? -1,  // frames; -1: lives as long as the effect
+      color: {rgb: curve(col?.one('RGB')), a: curve(col?.one('A'))},
+      pos: xyz(p.one('Pos')), rot: xyz(p.one('Rot')), scl: {...xyz(p.one('Scl')), all: curve(p.one('Scl')?.one('XYZ'))},
+      uvSets: p.all('UvSt').map(u => ({channel: u.int('CUvT'), scale: xyz(u.one('Scl')), scroll: xyz(u.one('Scr')), rot: curve(u.one('Rot'))})),
+      model: data ? data.int('MdNo', data.int('MNO', -1)) : -1,  // MNO in light models
+      color1: slot(p.one('TC1')), color2: slot(p.one('TC2')), color3: slot(p.one('TC3')), distort: slot(p.one('TD'), 'DPow'),
+    };
+  });
+  const emitters = root.all('Emit').map(e => {
+    const lists = e.all('ItPr'), last = lists[lists.length - 1], items = [];
+    if (last) for (const k of last.kids) {  // the last list has every particle; an item starts at its bEnb
+      if (k.tag === 'bEnb') items.push({on: !!last.d[k.off]});
+      else if (k.tag === 'TgtB' && items.length) items[items.length - 1].particle = last.v.getInt32(k.off, true);
+    }
+    return {pos: xyz(e.one('Pos')), rot: xyz(e.one('Rot')), scl: xyz(e.one('Scl')), items: items.filter(i => i.on && i.particle >= 0)};
+  });
+  return {textures, models, particles, emitters};
+}
+
+/** A curve's value at a frame (linear between keys; after the last key it holds or repeats). */
+export function curveAt(c, t, i = 4) {
+  if (!c) return null;
+  const k = c.keys;
+  if (k.length === 1 || t <= k[0][0]) return k[0][i];
+  const end = k[k.length - 1][0];
+  if (t >= end) {
+    if (c.post !== 1 || end <= k[0][0]) return k[k.length - 1][i];
+    t = k[0][0] + (t - k[0][0]) % (end - k[0][0]);
+  }
+  let j = 1;
+  while (j < k.length - 1 && k[j][0] < t) j++;
+  const a = k[j - 1], b = k[j], f = b[0] > a[0] ? (t - a[0]) / (b[0] - a[0]) : 1;
+  return a[i] + (b[i] - a[i]) * f;
+}

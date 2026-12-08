@@ -5,6 +5,7 @@
 
 import {parseMdl, lodMeshes, meshArrays} from './mdl.js';
 import {parts, lights, eulerToQuat} from './sgb.js';
+import {parseAvfx, curveAt, VFX_MODEL, VFX_LIGHT_MODEL} from './avfx.js';
 import {parseMtrl, decodeTex, emissiveMaskChannel, resize, shrink, K_LAYERS, V_LAYERS_MULTI} from './textures.js';
 const latin1 = new TextDecoder('latin1');
 
@@ -270,6 +271,9 @@ export class GlbBuilder {
     if (path.endsWith('.mdl')) {
       const mi = await this.mesh(path);
       if (mi !== null) node.mesh = mi;
+    } else if (path.endsWith('.avfx')) {
+      const kids = await this.effect(path).catch(e => { this.warnings.push(`${path}: ${e.message}`); return []; });
+      if (kids.length) node.children = kids;
     } else if (depth < 4) {
       const data = await this.repo.read(path), kids = [];
       // Doors (partition doors and the like) play an open sound; their leaves are the extra models with a letter
@@ -288,6 +292,72 @@ export class GlbBuilder {
       if (kids.length) node.children = kids;
     }
     return idx;
+  }
+
+  /** A visual effect (.avfx): its mesh particles (flames, running water, glows) as nodes, one per emitter, placed where
+   *  the effect puts them at its start. Each mesh's material carries what the viewer animates in extras.vfx: the draw
+   *  mode, the colour curves, the UV sets (scale and scroll curves) and which set the colour and distortion textures
+   *  use. The colour texture is the material's base colour, the distortion texture (warps the colour lookup: the
+   *  flicker of a flame) its occlusion texture, the mask textures its emissive and metal/rough textures. Sprite particles (embers, mist) aren't drawn yet. */
+  async effect(path) {
+    const fx = parseAvfx(await this.repo.read(path)), kids = [], meshOf = new Map();
+    const at = (c, i = 4, def = 0) => curveAt(c, 0, i) ?? def;
+    const place = (n, p, defScale = 1) => {
+      if (!p) return;
+      n.translation = [at(p.pos?.x), at(p.pos?.y), at(p.pos?.z)].map(r4);
+      n.rotation = eulerToQuat(at(p.rot?.x), at(p.rot?.y), at(p.rot?.z));
+      const all = at(p.scl?.all, 4, defScale);
+      n.scale = [at(p.scl?.x, 4, 1) * all, at(p.scl?.y, 4, 1) * all, at(p.scl?.z, 4, 1) * all].map(r4);
+    };
+    for (const e of fx.emitters) {
+      const parts = [];
+      for (const {particle} of e.items) {
+        const p = fx.particles[particle];
+        if (!p || (p.type !== VFX_MODEL && p.type !== VFX_LIGHT_MODEL) || !p.color1 || !fx.models[p.model]) continue;
+        // A noise texture as the colour belongs to the game's refraction (heat haze, a water sheet's shimmer), which
+        // isn't drawn: added as colour it washes the whole sheet white.
+        if (/\/noise[^/]*$/.test(fx.textures[p.color1.tex] ?? '')) continue;
+        const key = `${particle}`;
+        if (!meshOf.has(key)) meshOf.set(key, await this.effectMesh(fx, p));
+        if (meshOf.get(key) === null) continue;
+        const node = {name: `vfx_${particle}`, mesh: meshOf.get(key)};
+        place(node, p);
+        this.nodes.push(node); parts.push(this.nodes.length - 1);
+      }
+      if (!parts.length) continue;
+      const en = {name: 'vfx_emitter', children: parts};
+      place(en, e);
+      this.nodes.push(en); kids.push(this.nodes.length - 1);
+    }
+    return kids;
+  }
+
+  async effectMesh(fx, p) {
+    const m = fx.models[p.model];
+    const attributes = {POSITION: this._add(m.pos, 5126, 'VEC3', 34962, true), NORMAL: this._add(m.nrm, 5126, 'VEC3', 34962)};
+    attributes.COLOR_0 = this._add(m.col, 5121, 'VEC4', 34962); this.accs[attributes.COLOR_0].normalized = true;
+    m.uv.forEach((u, i) => { attributes[`TEXCOORD_${i}`] = this._add(u, 5126, 'VEC2', 34962); });
+    const tex = (s, mode) => s && fx.textures[s.tex] ? this.image(fx.textures[s.tex], mode).catch(() => null) : null;
+    const color = await tex(p.color1, 'rgba'), distort = await tex(p.distort, 'rgba');
+    if (color === null) return null;
+    const masks = [];
+    for (const sl of [p.color2, p.color3]) {
+      const t = await tex(sl, 'rgba');
+      if (t !== null && t !== undefined) masks.push({t, set: sl.set, color: sl.color, alpha: sl.alpha});
+    }
+    const vfx = {mode: p.mode, life: p.life, light: p.type === VFX_LIGHT_MODEL, rgb: p.color.rgb, a: p.color.a,
+      sets: p.uvSets.map(u => ({ch: u.channel, sx: u.scale?.x, sy: u.scale?.y, ox: u.scroll?.x, oy: u.scroll?.y})),
+      colorSet: p.color1.set, distortSet: p.distort?.set ?? -1, distortPower: p.distort?.power ?? null,
+      masks: masks.map(({set, color, alpha}) => ({set, color, alpha}))};
+    const mat = {name: 'vfx', doubleSided: true, alphaMode: 'BLEND', extras: {vfx},
+      pbrMetallicRoughness: {baseColorTexture: {index: color}, metallicFactor: 0, roughnessFactor: 1}};
+    if (distort !== null && distort !== undefined) mat.occlusionTexture = {index: distort};
+    // The mask textures (TC2, TC3: soft edges, a second scrolling layer) ride in the emissive and metal/rough slots.
+    if (masks[0]) mat.emissiveTexture = {index: masks[0].t};
+    if (masks[1]) mat.pbrMetallicRoughness.metallicRoughnessTexture = {index: masks[1].t};
+    this.mats.push(mat);
+    this.meshes.push({name: 'vfx', primitives: [{attributes, indices: this._add(m.idx, 5123, 'SCALAR', 34963), material: this.mats.length - 1}]});
+    return this.meshes.length - 1;
   }
 
   /** The finished .glb (Uint8Array) with `root` as the scene's node. */

@@ -1,15 +1,15 @@
 // Scene files (.sgb shared groups, .lgb level layers): the models and groups they place, their lights, and the
 // interior's ambient light. The readers are heuristic, see docs/FORMATS.md.
 
-const TYPES = {1: 'mdl', 6: 'sgb'};
+const TYPES = {1: 'mdl', 4: 'avfx', 6: 'sgb'};  // layer instance types: model, visual effect, group
 const latin1 = new TextDecoder('latin1');
 const dv = d => new DataView(d.buffer, d.byteOffset, d.byteLength);
 const floats = (v, o, n) => Array.from({length: n}, (_, i) => v.getFloat32(o + i * 4, true));
 
-/** [{path, t, r, s}] for every model/group path in the file, with its transform if an instance points at it. */
+/** [{path, t, r, s}] for every model/group/effect path in the file, with its transform if an instance points at it. */
 export function parts(data) {
   const v = dv(data), text = latin1.decode(data), out = [];
-  for (const m of text.matchAll(/[a-z0-9_/]+\.(mdl|sgb)\0/g)) {
+  for (const m of text.matchAll(/[a-z0-9_/]+\.(mdl|sgb|avfx)\0/g)) {
     const s = m.index, kind = m[1], path = m[0].slice(0, -1);
     let found = false;
     for (let p = 0; p < s; p += 4) {

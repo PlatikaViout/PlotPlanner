@@ -1,49 +1,94 @@
 # HousingEditor
 
-A cross-platform FFXIV house editor for MakePlace saves that runs in the browser. It reads models, textures and
-item data directly from your own game install: nothing from the game is shipped with it or uploaded anywhere.
+A house editor for Final Fantasy XIV that runs in the browser and opens and saves MakePlace designs.
 
-- `web/index.html`: the editor (three.js). On first start it asks for the game's `game` folder (the one with `ffxivgame.ver` and `sqpack/`; picking the install folder above it works too). Chrome and Edge remember it, and only ask to allow access again on later visits. Firefox and others ask for the folder each visit. **Change…** next to the game version (under **?**) picks another folder. It opens your own MakePlace saves: use **Open…** or drag one in. It starts on an empty design.
-  - **Fly** (default): WASD, E/Q up/down, hold the right or middle mouse button to look. The left button is only for items.
-  - **Walk** (F): first person with collision and gravity, starting right where the camera is. Looking and editing items work as in fly mode.
-  - **?** shows the controls.
-  - **Lit** (L): the game's own lamps and windows light the house. Two sliders, as in game: **Room** (house fixtures and ambient light, like the in-game lighting level) and **Furniture** (placed lamps and glowing parts). Flat is even lighting for editing.
-- Editing (fly mode): click an item to select it (it turns yellow, red or green), then drag the gizmo arrows to move it.
-  - **G** move, **R** rotate (about the vertical axis, as in game), **X** snap to the house's grid: whole 10 cm on the floor plan and whole 15° turns, so items line up with the house and with each other (not with where they started).
-  - **Settle (H)**, on by default: as in MakePlace, a floor item (furnishings, tables, rugs) let go within its minimum float height of the floor drops onto it, or rises onto it if sunk in. The selected item is tinted: red if letting go there would move it onto the floor, green if it stays put (on the floor or floating), yellow for other items or with Settle off. That height is half its shorter side, or MakePlace's own value for a few items. Further up it floats. Wall-mounted items settle onto walls the same way: let go less than 30 cm in front of a wall (the house's own or a partition) and facing within 45° of straight out of it, they turn to face straight out and their back goes flat against it, keeping their height and place along the wall. Items recessed into a wall are left there. Items placed on a table (MakePlace "attachments") move with it.
-  - **Catalog** tab (right): every indoor housing item in the game with its game icon, by category or name. Click one to place it where the middle of the view meets a surface (floor, table, or wall for wall-mounted items), facing you, then selected for moving. Undo removes it.
-  - **Placed** tab (right): every placed item in save order with its icon and dye, items on tables indented under them. Type to filter by name. Click to select, double-click to fly the camera to it. Click the header to hide it.
-  - **New** asks for a name and starts an empty design: a medium Mist house with the House panel open, to pick size, style and floors, then add furniture from the Catalog.
-  - **House**: the house itself.
-    - Interior style (Mist, Lavender Beds, Goblet, Shirogane, Empyreum, Minimalist, Dark Minimalist), size, door and windows.
-    - Per floor (Ground, Upper, Basement; Small has no Upper): walls, flooring and ceiling lights.
-    - Choices come from the game; "Default" leaves the game's own. Each change rebuilds the house and is one undo step.
-  - **Dye**: a dyeable selected item shows its dye. Click it for the game's dye palette; Undye goes back to the item's own colour. Undo works. Saved as MakePlace's `properties.color`.
-  - **Del** deletes, **Ctrl+D** duplicates, **Ctrl+Z / Ctrl+Y** undo/redo, **Esc** deselects.
-  - **Ctrl+S** / Save suggests `<name> (edited).json` so the original stays as it was. Chrome and Edge show a save dialog, and later saves update the same file. Firefox downloads the file each time. **Save as…** (Ctrl+Shift+S) asks for a new name first. Only edited items' transforms are rewritten; everything else in the save is kept.
-  - Unsaved work is safe from an accidental reload or closed tab: leaving asks first, and the work is also kept in the browser a moment after each change. The next start reopens it, still unsaved (undo history starts fresh). Saving, or opening something else, drops it.
-- `web/game/`: the importer, in JavaScript, run in a worker. Item models (with their game lights, wallpaper/flooring on partitions), the house interior, the item catalog, house options and icons are built from the game folder when first needed, then kept in the browser's cache per game version (a game patch starts a fresh one).
-  - `client.js`: the page's side (requests, remembering the folder). `worker.js`: runs the requests and caches results. `folder.js`: the folder as the browser hands it over.
-  - `library.js` (what the editor asks for), `build.js` (glTF builder), `shell.js` (house interior), `encode.js` (PNG/JPEG).
-  - `sqpack.js`, `excel.js`, `mdl.js`, `sgb.js`, `textures.js`: game file formats.
-- `importer/` and `server.py`: the original Python 3 + Pillow importer and server. The editor no longer needs them; they are the reference the JavaScript importer is checked against (`tools/check_port.mjs`, `tools/build_js.mjs`, `tools/compare_builds.py`).
-  - `library.py`: on-demand builds and cache. `python library.py warm <save.json>` pre-builds a save.
-  - `house.py`: the glTF builder.
-  - `shell.py`: the house interior.
-  - `catalog.py`: all housing items.
-  - `sqpack.py`, `excel.py`, `mdl.py`, `sgb.py`, `textures.py`: game file formats.
-- `docs/FORMATS.md`: every file format, sheet column and path we use, and what to check after a game patch.
+It reads furniture, houses and item data straight from your own game installation. Nothing from the game is
+included in this repository, and nothing you load is uploaded anywhere: the files are read on your computer.
 
-## Usage
+## Getting started
 
-The editor is a static page: serve `web/` with any web server, for example
+The editor is a static page. Serve the `web/` folder with any web server, for example:
 
 ```
 python -m http.server 8766 -d web
 ```
 
-and open http://localhost:8766/ (browsers only allow folder access on `localhost` or `https://`, not from `file://`). `python server.py` also still serves it. Choose the game folder; the first visit reads the item list (a few seconds) and builds each model the first time it is needed. After that they load from the browser's cache. Your saves stay your own files, opened and saved by the page.
+Then open http://localhost:8766/. Browsers only allow folder access on `localhost` or `https://`, so opening
+`index.html` directly from disk doesn't work.
 
-For the Python importer and the comparison tools, set `FFXIV_SQPACK` if the game isn't at `G:/Steam/steamapps/common/FINAL FANTASY XIV Online/game/sqpack`.
+On first start, choose the game's `game` folder (the one containing `ffxivgame.ver` and `sqpack`), for example
+`C:\Program Files (x86)\SquareEnix\FINAL FANTASY XIV - A Realm Reborn\game` or, on Steam,
+`steamapps\common\FINAL FANTASY XIV Online\game`. Picking the installation folder above it works too.
 
-Exported game assets are for personal use; don't redistribute them.
+- Chrome and Edge remember the folder. Later visits only ask for permission again.
+- Firefox can't keep folder access, so it asks for the folder on every visit.
+
+The first visit reads the item list, which takes a few seconds. Each model is built the first time it is needed
+and then cached in the browser for that game version. After a game patch the cache starts over.
+
+## Features
+
+- **Open and save MakePlace files.** Use Open or drop a save onto the page. Save suggests `<name> (edited).json`
+  so the original stays untouched. Only the items you changed are rewritten; everything else in the file is kept
+  as it was. In Chrome and Edge, later saves update the same file; Firefox downloads a new copy each time.
+- **New house.** Starts an empty medium house and opens the House panel.
+- **House panel.** Interior style (Mist, Lavender Beds, Goblet, Shirogane, Empyreum, Minimalist, Dark Minimalist),
+  size, door and windows, and per floor the walls, flooring and ceiling lights. The choices come from the game.
+- **Catalog.** Every indoor housing item, with its game icon, searchable and by category. Click an item to place it
+  where you are looking.
+- **Placed list.** Every item in the house, items standing on tables indented under them. Double-click to fly to one.
+- **Editing.** Move and rotate with the gizmo, delete, duplicate, undo and redo. Items on a table move with it.
+- **Snap** to the house grid: 10 cm steps and 15° turns, measured from the house, not from where the item started.
+- **Settle**, as in MakePlace: floor items let go close to the floor drop onto it, wall-mounted items let go close
+  to a wall (or a partition) turn to face out of it and sit flat against it. Items recessed into a wall stay there.
+  The selected item shows red when letting go would move it, green when it stays where it is.
+- **Dyes** from the game's palette.
+- **Lighting** with the game's own lamps and windows, and sliders for room and furniture light.
+- **Walk mode** with collision and gravity. Items can still be selected and moved.
+- **Unsaved work survives a reload.** Leaving the page asks first, and unsaved changes are restored on the next
+  start.
+
+## Controls
+
+| | |
+|---|---|
+| WASD, E / Space, Q / C | Fly; up; down. Hold Shift to go faster |
+| Right or middle mouse button | Look around |
+| Left click | Select an item, then drag the arrows |
+| G / R | Move / rotate |
+| X / H | Snap / settle on or off |
+| Del, Ctrl+D | Delete, duplicate |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+S, Ctrl+Shift+S | Save, save as |
+| F / L | Walk mode / game lighting |
+| Esc | Deselect |
+
+## How it works
+
+`web/game/` reads the game's archives (SqPack), sheets, models, materials and textures in JavaScript and turns
+furniture and houses into glTF models, in a web worker. The editor itself (`web/index.html`) uses
+[three.js](https://threejs.org/).
+
+- `client.js`, `worker.js`, `folder.js`: talking to the worker, caching, and the game folder as the browser hands it over.
+- `library.js`, `build.js`, `shell.js`, `encode.js`: what the editor asks for, the glTF builder, the house interior, image encoding.
+- `sqpack.js`, `excel.js`, `mdl.js`, `sgb.js`, `textures.js`: game file formats.
+
+`docs/FORMATS.md` documents every file format, sheet column and path used, and what to check after a game patch.
+
+`importer/` and `server.py` are the original Python importer. The editor doesn't need them; they are kept as the
+reference the JavaScript importer is tested against (`tools/`). For those, set `FFXIV_SQPACK` to your game's
+`sqpack` folder.
+
+## Credits
+
+- [three.js](https://threejs.org/) and [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) (MIT)
+- [Bootstrap](https://getbootstrap.com/) (MIT)
+- [Font Awesome Free](https://fontawesome.com/) (icons CC BY 4.0, fonts SIL OFL 1.1, code MIT)
+- [MakePlace](https://makeplace.app/), whose save format this editor reads and writes. `web/minfloat.json` holds
+  MakePlace's minimum float heights for a few dozen items.
+
+## Disclaimer
+
+HousingEditor is an unofficial fan project and is not affiliated with or endorsed by Square Enix or MakePlace.
+FINAL FANTASY is a registered trademark of Square Enix Holdings Co., Ltd. Game data stays on your computer; please
+don't redistribute files built from it.

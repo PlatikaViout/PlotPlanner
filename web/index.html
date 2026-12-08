@@ -1,77 +1,120 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>HousingEditor</title>
+<html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><title>HousingEditor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 <style>
-body{margin:0;background:#1d1e21;color:#ddd;font:13px system-ui,sans-serif;overflow:hidden}
-#hud{position:absolute;top:8px;left:10px;background:#000a;padding:8px 10px;border-radius:6px;max-width:380px}
-#hud b{color:#fff} button,select{background:#333;color:#ddd;border:1px solid #555;border-radius:4px;padding:3px 8px;margin:4px 2px 0 0;cursor:pointer;font:inherit}
-select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;font-size:12px;margin-top:4px}
-.row{display:flex;align-items:center;gap:4px;flex-wrap:wrap} label{color:#aaa;font-size:12px}
-.sep{width:1px;align-self:stretch;margin:4px 3px 0;background:#555} #keys[hidden]{display:none}
-#list{position:absolute;top:8px;right:10px;width:min(260px,40vw);max-height:calc(100vh - 16px);display:flex;flex-direction:column;background:#000a;border-radius:6px;padding:8px 0 4px}
-#list.closed #items,#list.closed #filter,#list.closed #cats{display:none}
-#listHead{padding:0 10px;display:flex;align-items:center;gap:2px} #listHead button{margin-top:0}
-#listHide{margin-left:auto;cursor:pointer;color:#aaa;padding:0 4px;font-size:16px;user-select:none}
-#cats{padding:0 10px 2px} #cats[hidden]{display:none} #cats button{padding:1px 6px;font-size:12px}
-#items img{width:32px;height:32px;vertical-align:middle;margin-right:6px}
-#items div.cat{padding:2px 10px}
-#items img.ic{width:20px;height:20px;margin-right:5px;vertical-align:-5px}
-#housePanel{margin-top:6px;border-top:1px solid #444;padding-top:4px} #housePanel[hidden]{display:none}
-.hgrid{display:grid;grid-template-columns:auto 1fr;gap:2px 6px;align-items:center} .hgrid select{max-width:none;margin:0}
-#hLevels button{padding:1px 6px;font-size:12px}
-#expoRow[hidden]{display:none} #dyeRow{margin-top:4px} #dyeRow[hidden]{display:none} #dyeNow{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-3px;margin-right:4px;box-shadow:0 0 0 1px #0008}
-#dyes{display:grid;grid-template-columns:repeat(16,18px);gap:2px;margin-top:4px} #dyes[hidden]{display:none}
-#dyes span{width:18px;height:18px;border-radius:3px;cursor:pointer;box-shadow:0 0 0 1px #0008} #dyes span:hover,#dyes span.on{box-shadow:0 0 0 2px #fff}
-#filter{margin:6px 10px 4px;background:#222;color:#ddd;border:1px solid #555;border-radius:4px;padding:3px 6px;font:inherit}
+:root{--accent:#d0a04c;--accent-ink:#1b1610;--chrome:#202226;--chrome-2:#292c31;--line:#3a3d43;--top:42px;--foot:26px;--dock:290px;
+  --bs-border-radius:2px;--bs-border-radius-sm:2px;--bs-border-radius-lg:2px;--bs-body-bg:#17181b;--bs-body-font-size:.85rem}
+body{overflow:hidden;background:#17181b}
+canvas{display:block}
+[hidden]{display:none!important}
+/* Top toolbar, docks and status bar: solid, square, flush with the window edges. */
+#top{position:fixed;inset:0 0 auto 0;height:var(--top);display:flex;align-items:center;gap:.6rem;padding:0 .6rem;background:var(--chrome);border-bottom:1px solid var(--line);z-index:5}
+#brand{font-weight:700;letter-spacing:.02em;color:var(--accent);white-space:nowrap}
+#title{color:var(--bs-secondary-color);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22vw}
+.tsep{width:1px;height:24px;background:var(--line)}
+.btn-tool{--bs-btn-padding-y:.2rem;--bs-btn-padding-x:.55rem;--bs-btn-font-size:.82rem;--bs-btn-color:var(--bs-body-color);--bs-btn-bg:transparent;--bs-btn-border-color:transparent;
+  --bs-btn-hover-color:#fff;--bs-btn-hover-bg:var(--chrome-2);--bs-btn-hover-border-color:var(--line);
+  --bs-btn-active-color:var(--accent-ink);--bs-btn-active-bg:var(--accent);--bs-btn-active-border-color:var(--accent)}
+.btn-tool i{width:1.1em;text-align:center} .btn-tool .lbl{margin-left:.35rem}
+@media (max-width:1250px){#top .btn-tool .lbl{display:none}}
+.btn.on{color:var(--bs-btn-active-color);background-color:var(--bs-btn-active-bg);border-color:var(--bs-btn-active-border-color)}
+.dock{position:fixed;top:var(--top);bottom:var(--foot);width:var(--dock);background:var(--chrome);display:flex;flex-direction:column;z-index:4}
+#side{left:0;border-right:1px solid var(--line);overflow-y:auto}
+#side:not(:has(> section:not([hidden]))){display:none}
+#side section{padding:.6rem .7rem .7rem;border-bottom:1px solid var(--line)}
+.dock h6{font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--bs-secondary-color);margin:0 0 .5rem}
+.hgrid{display:grid;grid-template-columns:auto 1fr;gap:.3rem .5rem;align-items:center} .hgrid label{color:var(--bs-secondary-color)}
+.form-select,.form-control{background-color:var(--chrome-2);border-color:var(--line)}
+.form-select:focus,.form-control:focus{border-color:var(--accent);box-shadow:none}
+#hLevels{display:flex;margin:.6rem 0 .5rem} #hLevels .btn{flex:1;border-color:var(--line);white-space:nowrap;--bs-btn-padding-x:.3rem}
+#expoRow label{display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%} #expoRow .form-range{flex:1}
+.form-range::-webkit-slider-thumb{background:var(--accent)} .form-range::-moz-range-thumb{background:var(--accent)}
+#dyeNow{display:inline-block;width:.9rem;height:.9rem;vertical-align:-.15rem;margin-right:.35rem;box-shadow:0 0 0 1px #000}
+#dyeRow .btn-tool{border-color:var(--line)}
+#dyes{display:grid;grid-template-columns:repeat(12,1fr);gap:2px;margin-top:.5rem}
+#dyes span{aspect-ratio:1;cursor:pointer;box-shadow:0 0 0 1px #0009} #dyes span:hover,#dyes span.on{box-shadow:0 0 0 2px var(--accent)}
+#keys{font-size:.78rem;color:var(--bs-secondary-color);white-space:pre-line;margin:0}
+#list{right:0;border-left:1px solid var(--line)}
+#list.closed{bottom:auto}
+#list.closed #items,#list.closed #filter,#list.closed #cats{display:none!important}
+#listHead{display:flex;align-items:stretch;border-bottom:1px solid var(--line)}
+#listHead .tab{flex:1;border:0;background:none;color:var(--bs-secondary-color);padding:.45rem 0;font-size:.82rem;border-bottom:2px solid transparent}
+#listHead .tab.on{color:var(--bs-body-color);border-bottom-color:var(--accent)}
+#listHead #listHide{border:0;background:none;color:var(--bs-secondary-color);padding:0 .7rem}
+#filter{margin:.5rem .6rem .4rem;width:auto}
+#cats{display:flex;flex-wrap:wrap;gap:.25rem;padding:0 .6rem .45rem} #cats .btn{border-color:var(--line)}
 #items{overflow-y:auto;flex:1;min-height:0}
-#items div{padding:2px 10px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#items div:hover{background:#fff1} #items div.sel{background:#4a6;color:#fff}
-#items .dye{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px;box-shadow:0 0 0 1px #0008}
-#gameDlg{position:fixed;inset:0;background:#1d1e21f0;display:flex;align-items:center;justify-content:center;z-index:10} #gameDlg[hidden]{display:none}
-#gameDlg>div{max-width:520px;background:#000a;border:1px solid #444;border-radius:8px;padding:18px 22px;line-height:1.5}
-#gameDlg h2{margin:0 0 8px;font-size:18px;color:#fff} #gameDlg code{color:#cfc} #gameDlg button{padding:5px 12px;margin-top:10px}
-#gameErr{color:#f99;margin-top:8px} #gameErr[hidden]{display:none} #gameRow[hidden]{display:none} #gameRow button{padding:0 6px;font-size:12px;margin:0 0 0 4px}
-#drop{position:absolute;inset:0;border:3px dashed #4a6;background:#4a62;display:none;align-items:center;justify-content:center;font-size:20px;color:#fff;pointer-events:none}
+#items div{padding:.15rem .6rem;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#items div:hover{background:var(--chrome-2)} #items div.sel{background:var(--accent);color:var(--accent-ink)}
+#items img{width:32px;height:32px;vertical-align:middle;margin-right:.45rem}
+#items img.ic{width:20px;height:20px;margin-right:.35rem;vertical-align:-5px}
+#items .dye{display:inline-block;width:9px;height:9px;margin-right:.35rem;vertical-align:-1px;box-shadow:0 0 0 1px #000}
+#foot{position:fixed;inset:auto 0 0 0;height:var(--foot);display:flex;align-items:center;gap:1.2rem;padding:0 .7rem;background:var(--chrome);border-top:1px solid var(--line);
+  font-size:.78rem;color:var(--bs-secondary-color);z-index:5;white-space:nowrap}
+#foot #pick{flex:1;overflow:hidden;text-overflow:ellipsis;color:var(--bs-body-color)}
+#gameBtn{border:0;background:none;color:var(--accent);padding:0;font-size:inherit}
+#gameDlg{position:fixed;inset:0;background:#0009;display:flex;align-items:center;justify-content:center;z-index:10}
+#gameDlg .box{max-width:560px;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);padding:1.2rem 1.4rem}
+#gameDlg code{color:var(--bs-body-color);word-break:break-word}
+#gameDlg .btn-primary{--bs-btn-bg:var(--accent);--bs-btn-border-color:var(--accent);--bs-btn-color:var(--accent-ink);--bs-btn-hover-bg:#e0b25c;--bs-btn-hover-border-color:#e0b25c;--bs-btn-hover-color:var(--accent-ink)}
+#gameDlg .btn-tool{border-color:var(--line)}
+#drop{position:fixed;inset:0;border:3px dashed var(--accent);background:#d0a04c22;display:none;align-items:center;justify-content:center;font-size:1.25rem;pointer-events:none;z-index:9}
 </style>
 <script type="importmap">{"imports":{
   "three":"https://unpkg.com/three@0.170.0/build/three.module.js",
   "three/addons/":"https://unpkg.com/three@0.170.0/examples/jsm/",
   "three-mesh-bvh":"https://unpkg.com/three-mesh-bvh@0.8.3/build/index.module.js"}}</script>
 </head><body>
-<div id="hud"><b id="title">HousingEditor</b>
-<div class="row"><button id="newBtn" title="Start a new, empty house design">New</button><button id="open" title="Open a MakePlace save (or drag one onto the page)">Open…</button><button id="saveBtn" title="Save (Ctrl+S)">Save</button><button id="saveAsBtn" title="Save under a new name (Ctrl+Shift+S)">Save as…</button><input id="file" type="file" accept=".json" hidden></div>
-<div id="stat">Loading…</div>
-<div id="pick">Click an item to see its name.</div>
-<div class="row" id="editRow"><button id="tMove" class="on" title="Move the selected item (G)">Move (G)</button><button id="tRot" title="Turn the selected item (R)">Rotate (R)</button><span class="sep"></span><button id="snap" title="Snap to the house grid: 10 cm and 15° steps (X)">Snap (X)</button><button id="float" title="As in MakePlace: floor items settle onto the floor near their base (minimum float height), wall-mounted items onto a wall just behind them (H)">Settle (H)</button></div>
-<div class="row"><button id="houseBtn" title="The house itself: style, size, walls, floors, lights, door and windows">House</button><span class="sep"></span><button id="walk" title="Walk around the house (F)">Walk (F)</button><button id="lit" title="The game's own lighting (L)">Lit (L)</button><button id="helpBtn" title="Show or hide the controls">?</button></div>
-<div id="expoRow" class="row"><label title="House lights (ceiling lamps, windows) and ambient light, like the in-game lighting level">Room <input id="roomLvl" type="range" min="0" max="2" step="0.05" value="1"></label>
-<label title="Lights and glow of placed furniture">Furniture <input id="furnLvl" type="range" min="0" max="2" step="0.05" value="1"></label></div>
-<div id="housePanel" hidden>
-<div class="hgrid"><label>Style</label><select id="hDistrict" title="Interior style"></select>
-<label>Size</label><select id="hSize"></select>
-<label>Door</label><select id="hDoor"></select>
-<label>Windows</label><select id="hWindow"></select></div>
-<div class="row" id="hLevels"></div>
-<div class="hgrid"><label>Walls</label><select id="hWall"></select>
-<label>Floor</label><select id="hFloor"></select>
-<label>Lights</label><select id="hLight" title="Ceiling lights of this floor"></select></div>
-<div id="houseStat" class="keys"></div></div>
-<div id="dyeRow" hidden><button id="dyeBtn" title="Dye the selected item"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" title="Back to the item's own colour">Undye</button>
-<div id="dyes" hidden></div></div>
-<div class="keys" id="keys" hidden></div>
-<div class="keys" id="gameRow" hidden>Game data: <span id="gameVer"></span><button id="gameBtn" title="Read the game from another folder">Change…</button></div></div>
-<div id="list"><div id="listHead"><button id="tabPlaced" class="on" title="Furniture in this house">Placed <span id="count"></span></button><button id="tabCat" title="Every housing item in the game: click one to place it">Catalog</button><span id="listHide" title="Hide or show the list">–</span></div>
-<input id="filter" placeholder="Filter by name" spellcheck="false"><div id="cats" class="row" hidden></div><div id="items"></div></div>
+<header id="top"><span id="brand">HousingEditor</span><span id="title"></span><span class="tsep"></span>
+  <button id="newBtn" class="btn btn-tool" title="Start a new house"><i class="fa-regular fa-file"></i><span class="lbl">New</span></button>
+  <button id="open" class="btn btn-tool" title="Open a MakePlace save. You can also drop one onto the page."><i class="fa-regular fa-folder-open"></i><span class="lbl">Open</span></button>
+  <button id="saveBtn" class="btn btn-tool" title="Save (Ctrl+S)"><i class="fa-regular fa-floppy-disk"></i><span class="lbl">Save</span></button>
+  <button id="saveAsBtn" class="btn btn-tool" title="Save under a new name (Ctrl+Shift+S)"><i class="fa-solid fa-file-pen"></i><span class="lbl">Save as</span></button>
+  <input id="file" type="file" accept=".json" hidden><span class="tsep"></span>
+  <span id="editRow" class="d-flex gap-1">
+  <button id="tMove" class="btn btn-tool on" title="Move (G)"><i class="fa-solid fa-up-down-left-right"></i><span class="lbl">Move</span></button>
+  <button id="tRot" class="btn btn-tool" title="Rotate (R)"><i class="fa-solid fa-rotate"></i><span class="lbl">Rotate</span></button>
+  <button id="snap" class="btn btn-tool" title="Snap to the house grid: 10 cm and 15° steps (X)"><i class="fa-solid fa-border-all"></i><span class="lbl">Snap</span></button>
+  <button id="float" class="btn btn-tool" title="Floor items drop onto the floor and wall items onto the wall when let go close to it, as in MakePlace (H)"><i class="fa-solid fa-arrows-down-to-line"></i><span class="lbl">Settle</span></button></span>
+  <span class="tsep"></span>
+  <button id="houseBtn" class="btn btn-tool" title="Style, size, walls, floors, lights, door and windows"><i class="fa-solid fa-house"></i><span class="lbl">House</span></button>
+  <button id="walk" class="btn btn-tool" title="Walk around (F)"><i class="fa-solid fa-person-walking"></i><span class="lbl">Walk</span></button>
+  <button id="lit" class="btn btn-tool" title="In-game lighting (L)"><i class="fa-regular fa-lightbulb"></i><span class="lbl">Lighting</span></button>
+  <button id="helpBtn" class="btn btn-tool ms-auto" title="Show the controls"><i class="fa-regular fa-circle-question"></i><span class="lbl">Controls</span></button>
+</header>
+<aside id="side" class="dock">
+<section id="dyeRow" hidden><h6>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
+<div id="dyes" hidden></div></section>
+<section id="expoRow" hidden><h6>Lighting</h6><label title="House lights and ambient light, like the in-game light level">Room <input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
+<label title="Lamps and glowing parts of furniture">Furniture <input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label></section>
+<section id="housePanel" hidden><h6>House</h6>
+<div class="hgrid"><label for="hDistrict">Style</label><select id="hDistrict" class="form-select form-select-sm"></select>
+<label for="hSize">Size</label><select id="hSize" class="form-select form-select-sm"></select>
+<label for="hDoor">Door</label><select id="hDoor" class="form-select form-select-sm"></select>
+<label for="hWindow">Windows</label><select id="hWindow" class="form-select form-select-sm"></select></div>
+<div id="hLevels" class="btn-group btn-group-sm"></div>
+<div class="hgrid"><label for="hWall">Walls</label><select id="hWall" class="form-select form-select-sm"></select>
+<label for="hFloor">Floor</label><select id="hFloor" class="form-select form-select-sm"></select>
+<label for="hLight">Lights</label><select id="hLight" class="form-select form-select-sm" title="Ceiling lights on this floor"></select></div>
+<div id="houseStat" class="small text-body-secondary mt-1"></div></section>
+<section id="keysBox" hidden><h6>Controls</h6><p id="keys"></p></section>
+</aside>
+<aside id="list" class="dock"><div id="listHead"><button id="tabPlaced" class="tab on" title="Items in this house">Placed <span id="count"></span></button><button id="tabCat" class="tab" title="All housing items. Click one to place it.">Catalog</button><button id="listHide" title="Hide or show the list"><i class="fa-solid fa-chevron-up"></i></button></div>
+<input id="filter" class="form-control form-control-sm" placeholder="Search" spellcheck="false"><div id="cats" hidden></div><div id="items"></div></aside>
+<footer id="foot"><span id="stat">Loading…</span><span id="pick">Click an item to select it.</span><span>Game version <span id="gameVer">–</span> · <button id="gameBtn" title="Use a different game folder">change folder</button></span></footer>
 <div id="drop">Drop a MakePlace save to open it</div>
-<div id="gameDlg" hidden><div><h2>Where is Final Fantasy XIV installed?</h2>
-HousingEditor builds every piece of furniture and every house from your own copy of the game. Choose the game's
-<b>game</b> folder, usually <code>C:\Program Files (x86)\SquareEnix\FINAL FANTASY XIV - A Realm Reborn\game</code>
-(Steam: <code>steamapps\common\FINAL FANTASY XIV Online\game</code>).
-<div class="keys">Nothing is uploaded: the files are only read, on your computer. Models built from them are kept in this
-browser's cache, so later visits are quick.</div>
-<div id="gameKeep" class="keys" hidden>Your browser will ask to let this page view the folder.</div>
-<div id="gameErr" hidden></div>
-<div><button id="gameAgain" hidden>Use the folder from last time</button><button id="gamePick">Choose game folder…</button>
-<input id="gameFiles" type="file" webkitdirectory hidden></div></div></div>
+<div id="gameDlg" hidden><div class="box">
+<h5 class="mb-3">Choose your game folder</h5>
+<p class="mb-2">HousingEditor loads furniture and houses from your own Final Fantasy XIV installation. Select the folder named <b>game</b> inside it:</p>
+<ul class="small mb-3"><li><code>C:\Program Files (x86)\SquareEnix\FINAL FANTASY XIV - A Realm Reborn\game</code></li>
+<li>Steam: <code>steamapps\common\FINAL FANTASY XIV Online\game</code></li></ul>
+<p class="small text-body-secondary mb-0">The files are read on your computer and never uploaded. What is built from them is cached in your browser, so later visits load faster.</p>
+<p id="gameKeep" class="small text-body-secondary mb-0" hidden>Your browser will ask for permission to view the folder.</p>
+<div id="gameErr" class="alert alert-danger py-2 small mt-3 mb-0" hidden></div>
+<div class="d-flex gap-2 mt-3"><button id="gamePick" class="btn btn-primary"><i class="fa-regular fa-folder-open me-1"></i>Choose folder</button><button id="gameAgain" class="btn btn-tool" hidden>Use the last folder</button></div>
+<input id="gameFiles" type="file" webkitdirectory hidden></div></div>
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -99,10 +142,15 @@ vec3 ACESFilmicToneMapping( vec3 color ) {
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 
 const $ = id => document.getElementById(id);
-const FLY_HELP = "Fly: WASD to move, E/Space up, Q/C down, Shift for speed, hold the right or middle mouse button to look, wheel to push forward/back. Click an item to select it: drag the arrows to move it, G/R move or rotate, X snap, Del deletes, Ctrl+D duplicates, Ctrl+Z/Y undo/redo, Ctrl+S saves, Esc deselects. F walks from where you're looking. L toggles game lighting.";
+const FLY_HELP = `Fly: WASD to move, E or Space up, Q or C down, hold Shift to go faster.
+Look around: hold the right or middle mouse button. Mouse wheel moves forward and back.
+Click an item to select it, then drag the arrows.
+G move, R rotate, X snap, H settle
+Del delete, Ctrl+D duplicate, Ctrl+Z undo, Ctrl+Y redo
+Ctrl+S save, Esc deselect, F walk, L lighting`;
 $('keys').textContent = FLY_HELP;
-$('keys').hidden = $('gameRow').hidden = localStorage.getItem('help') !== '1'; $('helpBtn').classList.toggle('on', !$('keys').hidden);
-$('helpBtn').onclick = e => { e.currentTarget.blur(); const k = $('keys'); k.hidden = $('gameRow').hidden = !k.hidden; localStorage.setItem('help', k.hidden ? '0' : '1'); e.currentTarget.classList.toggle('on', !k.hidden); };
+$('keysBox').hidden = localStorage.getItem('help') !== '1'; $('helpBtn').classList.toggle('on', !$('keysBox').hidden);
+$('helpBtn').onclick = e => { e.currentTarget.blur(); const k = $('keysBox'); k.hidden = !k.hidden; localStorage.setItem('help', k.hidden ? '0' : '1'); e.currentTarget.classList.toggle('on', !k.hidden); };
 
 const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight);
@@ -304,7 +352,7 @@ function applyDye(obj, dye) {
 let game = null;
 async function startGame(source, label) {
   const g = new GameClient();
-  try { const {version} = await g.init(source); game = g; $('gameVer').textContent = `${label}, version ${version}`; }
+  try { const {version} = await g.init(source); game = g; $('gameVer').textContent = version; $('gameVer').title = `Folder: ${label}`; }
   catch (e) { g.close(); throw e; }
 }
 /** Ask for the game folder until one works (or reuse last visit's, where the browser allows). */
@@ -313,35 +361,35 @@ async function connectGame() {
   const saved = canKeepFolder ? await savedFolder() : null;
   const asked = sessionStorage.getItem('askGame'); sessionStorage.removeItem('askGame');
   if (saved && !asked && await saved.queryPermission({mode: 'read'}).catch(() => 'denied') === 'granted') {
-    try { return await startGame({handle: saved}, saved.name); } catch (e) { err.textContent = `${saved.name}: ${e.message}`; err.hidden = false; }
+    try { return await startGame({handle: saved}, saved.name); } catch (e) { err.textContent = `Couldn't use the last folder: ${e.message}`; err.hidden = false; }
   }
-  $('gameAgain').hidden = !saved; $('gameAgain').textContent = saved ? `Use "${saved.name}" again` : '';
+  $('gameAgain').hidden = !saved;
   $('gameKeep').hidden = !canKeepFolder;
   dlg.hidden = false;
   return new Promise(done => {
-    const attempt = async (what, fn) => {
+    const attempt = async fn => {
       err.hidden = true; $('gamePick').disabled = $('gameAgain').disabled = true;
       try { await fn(); dlg.hidden = true; done(); }
-      catch (e) { if (e.name !== 'AbortError') { err.textContent = `${what}: ${e.message}`; err.hidden = false; } }
+      catch (e) { if (e.name !== 'AbortError') { err.textContent = e.message; err.hidden = false; } }
       finally { $('gamePick').disabled = $('gameAgain').disabled = false; }
     };
-    $('gameAgain').onclick = () => attempt(saved.name, async () => {
-      if (await saved.requestPermission({mode: 'read'}) !== 'granted') throw new Error('the browser was not allowed to read it');
+    $('gameAgain').onclick = () => attempt(async () => {
+      if (await saved.requestPermission({mode: 'read'}) !== 'granted') throw new Error('Permission to read the folder was not given.');
       await startGame({handle: saved}, saved.name);
     });
     $('gamePick').onclick = () => {
       if (!canKeepFolder) return $('gameFiles').click();
-      attempt('That folder', async () => {
+      attempt(async () => {
         const picked = await showDirectoryPicker({id: 'ffxiv-game', mode: 'read'});
         const dir = await gameDirFromHandle(picked);
-        if (!dir) throw new Error(`"${picked.name}" has no ffxivgame.ver, nor a "game" folder with one. Choose the folder called game in the install.`);
+        if (!dir) throw new Error(`"${picked.name}" is not the game folder. Select the folder named game inside your installation.`);
         await startGame({handle: dir}, dir.name);
         await saveFolder(dir);
       });
     };
-    $('gameFiles').onchange = () => attempt('That folder', async () => {
+    $('gameFiles').onchange = () => attempt(async () => {
       const src = sourceFromFileList($('gameFiles').files); $('gameFiles').value = '';
-      if (!src) throw new Error('it has no ffxivgame.ver. Choose the folder called game in the install.');
+      if (!src) throw new Error('That is not the game folder. Select the folder named game inside your installation.');
       await startGame({files: src.files}, src.name);
     });
   });
@@ -446,11 +494,11 @@ async function openSave(save, name) {
   root.clear(); removeShell(); shellSeq++; objs = []; colliders = []; floorMeshes.clear(); renderList(); gameLights.length = 0; glowMats.clear(); setAmbient(null);
   // Locations are in metres × interiorScale (older saves use 100, i.e. centimetres; newer ones 1).
   cur = {save, name, own: false, handle: null, unit: 1 / (save.interiorScale || 1)}; updateTitle(); $('pick').textContent = 'Click an item to select it.';
-  if (!catalog) { $('stat').textContent = 'Reading the item list from the game…'; await loadCatalog(); }
+  if (!catalog) { $('stat').textContent = 'Loading the item list…'; await loadCatalog(); }
   const items = saveItems(save.interiorFurniture);
   const urls = [...new Set(items.map(modelKey))];
   let done = 0;
-  const status = () => $('stat').textContent = done < urls.length ? `Loading models ${done}/${urls.length}…` : `${objs.length} items, ${urls.length} unique models`;
+  const status = () => $('stat').textContent = done < urls.length ? `Loading models ${done}/${urls.length}…` : `${objs.length} items, ${urls.length} different models`;
   status();
   const shellReq = requestShell(save);
   await Promise.all(urls.map(u => proto(u).then(() => { done++; status(); })));
@@ -494,12 +542,12 @@ function blankSave() {
 }
 /** A file name from the user, without characters files can't have; null if cancelled. */
 function askName(what, suggested) {
-  return prompt(`${what}: name of the design`, suggested)?.trim().replace(/[\\/:*?"<>|]/g, '') || null;
+  return prompt(what, suggested)?.trim().replace(/[\\/:*?"<>|]/g, '') || null;
 }
 /** Start an empty design. `atStart`: the page just opened, so nothing to discard, no name asked, no panel popping up. */
 async function newDesign(atStart = false) {
   if (edited && !confirm('Discard unsaved changes?')) return;
-  const n = atStart ? null : askName('New house', 'New house');
+  const n = atStart ? null : askName('Name your new house', 'New house');
   if (!atStart && !n) return;
   const file = (n || 'New house') + '.json';
   edited = false;
@@ -604,7 +652,7 @@ async function fillHousePanel() {
   if (!levels.includes(houseLevel)) houseLevel = levels[0];
   $('hLevels').textContent = '';
   for (const l of levels) {
-    const b = document.createElement('button'); b.textContent = l; b.classList.toggle('on', l === houseLevel);
+    const b = document.createElement('button'); b.className = 'btn btn-tool'; b.textContent = l; b.classList.toggle('on', l === houseLevel);
     b.onclick = e => { e.currentTarget.blur(); houseLevel = l; fillHousePanel(); };
     $('hLevels').append(b);
   }
@@ -730,7 +778,10 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 $('walk').onclick = e => { e.currentTarget.blur(); toggleWalk(); };
-const WALK_HELP = 'Walk: WASD to move, Shift to run, Space to jump, hold the right or middle mouse button to look. Items are edited as in fly mode: click to select, drag the arrows to move. F returns to fly mode.';
+const WALK_HELP = `Walk: WASD to move, Shift to run, Space to jump.
+Look around: hold the right or middle mouse button.
+Items can be selected and moved as usual.
+F to stop walking`;
 
 function toggleWalk() {
   walking = !walking;
@@ -1022,7 +1073,10 @@ function redo() { const a = redoStack.pop(); if (!a) return; a.redo(); undoStack
 function afterHistory() { markEdited(); if (sel && !sel.parent) select(null); else if (sel) select(sel); }
 let edited = false;
 function markEdited() { edited = true; updateTitle(); keepDraft(); }
-function updateTitle() { $('title').textContent = (edited ? '• ' : '') + (cur.name || 'HousingEditor'); }
+function updateTitle() {
+  $('title').textContent = (edited ? '• ' : '') + (cur.name || '');
+  document.title = (cur.name ? (edited ? '• ' : '') + cur.name + ' – ' : '') + 'HousingEditor';
+}
 // Leaving or reloading with unsaved changes asks first (browsers show their own wording).
 addEventListener('beforeunload', e => { if (edited) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -1050,7 +1104,7 @@ async function restoreDraft() {
   Object.assign(cur, {own: d.own, isNew: d.isNew, named: d.named, handle: d.handle});
   edited = true; updateTitle();
   const ago = Math.round((Date.now() - d.time) / 60000);
-  $('stat').textContent = `Restored unsaved changes to ${d.name} (${ago < 1 ? 'just now' : ago < 120 ? ago + ' min ago' : new Date(d.time).toLocaleString()}).`;
+  $('stat').textContent = `Restored your unsaved changes to ${d.name} (${ago < 1 ? 'just now' : ago < 120 ? ago + ' min ago' : new Date(d.time).toLocaleString()}).`;
   return true;
 }
 
@@ -1220,7 +1274,7 @@ function focusItem(o) {
 // Catalog tab: every indoor housing item in the game, with its game icon. Clicking one places it.
 const CATEGORIES = [[0, 'All'], [12, 'Furnishings'], [13, 'Tables'], [14, 'Tabletop'], [15, 'Wall-mounted'], [16, 'Rugs']];
 for (const [c, label] of CATEGORIES) {
-  const b = document.createElement('button'); b.textContent = label; b.dataset.cat = c;
+  const b = document.createElement('button'); b.className = 'btn btn-sm btn-tool py-0'; b.textContent = label; b.dataset.cat = c;
   b.onclick = () => { catFilter = c; renderList(); };
   $('cats').append(b);
 }
@@ -1296,8 +1350,9 @@ async function placeNew(f) {
 
 $('filter').oninput = renderList;
 $('filter').onkeydown = e => { if (e.key === 'Escape') { e.target.value = ''; renderList(); e.target.blur(); } };
-$('listHide').onclick = () => { $('list').classList.toggle('closed'); localStorage.setItem('listClosed', $('list').classList.contains('closed') ? '1' : '0'); };
-if (localStorage.getItem('listClosed') === '1') $('list').classList.add('closed');
+function showList(open) { $('list').classList.toggle('closed', !open); $('listHide').firstChild.className = `fa-solid fa-chevron-${open ? 'up' : 'down'}`; localStorage.setItem('listClosed', open ? '0' : '1'); }
+$('listHide').onclick = e => { e.currentTarget.blur(); showList($('list').classList.contains('closed')); };
+showList(localStorage.getItem('listClosed') !== '1');
 
 // ---------- Dyes: the game's stains, stored in the save as properties.color = "RRGGBB" + alpha ----------
 const isDyeable = o => { let d = false; o.traverse(m => { if (m.isMesh) for (const x of [].concat(m.material)) if (x.userData.dyeColor) d = true; }); return d; };
@@ -1363,9 +1418,9 @@ const clock = new THREE.Clock();
   if (lit && useAO) composer.render(); else renderer.render(scene, cam);
 })();
 
-// Start with an empty house; the user opens their own save (Open… or drag & drop) or starts designing.
+// Start with an empty house; the user opens their own save (Open or drag & drop) or starts designing.
 await connectGame();
 if (!await restoreDraft()) await newDesign(true);
-if (cur.isNew && !objs.length && !edited) $('stat').textContent = 'Open a MakePlace save (Open… or drag one in), or start designing here.';
+if (cur.isNew && !objs.length && !edited) $('stat').textContent = 'Open a MakePlace save or start a new house.';
 window.__ready = true;
 </script></body></html>

@@ -56,9 +56,9 @@ const OPS = {
   async init(source) {
     const getFile = fileGetter(source), repo = new Repo(getFile);
     version = await repo.version();
-    if (!version) throw new Error('this is not the game folder: there is no ffxivgame.ver in it');
+    if (!version) throw new Error('That is not the game folder: ffxivgame.ver is missing.');
     if (!await getFile('sqpack/ffxiv/0a0000.win32.index'))
-      throw new Error('the game data (sqpack/ffxiv) is missing from this folder');
+      throw new Error('The game data (sqpack/ffxiv) is missing from this folder.');
     lib = new GameLibrary(repo, {encodeImage, log});
     store = await openStore();
     return {version};

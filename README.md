@@ -72,8 +72,13 @@ and then cached in the browser for that game version. After a game patch the cac
   Lighting shaders are compiled in the background (the view keeps its last picture meanwhile), so opening a house
   or switching Lighting on doesn't freeze the page. Lamps and windows are a table the shaders loop over, not one piece of
   shader code each, so the lighting prepares in a couple of seconds (also in Firefox, which can't prepare it in the
-  background) and placing or deleting lamps never makes it prepare again. A pill under the toolbar shows
-  what is loading or being prepared.
+  background) and placing or deleting lamps never makes it prepare again. Game materials share their shaders (every
+  material has all its texture slots, neutral ones where the game has none), so a house needs about a third as many.
+  A pill under the toolbar shows what is loading or being prepared.
+- **Slower graphics cards.** Ambient occlusion is computed at half resolution; textures go to the graphics card a few at
+  a time after loading instead of all on the first look around; and when the frame rate can't keep up, the view
+  renders at a lower resolution (down to half, shown in the bottom bar) and goes back up once it can. A Settings
+  switch turns that off.
 - **Folding sidebars.** Both sidebars fold away to a thin strip with an arrow for more room.
 - **Unsaved work survives a reload.** Leaving the page asks first, and unsaved changes are restored on the next
   start.

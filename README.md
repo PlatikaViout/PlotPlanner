@@ -23,7 +23,9 @@ and open http://localhost:8766/. Browsers only allow folder access on `localhost
 
 On first start, choose the game's `game` folder (the one containing `ffxivgame.ver` and `sqpack`), for example
 `C:\Program Files (x86)\SquareEnix\FINAL FANTASY XIV - A Realm Reborn\game` or, on Steam,
-`steamapps\common\FINAL FANTASY XIV Online\game`. Picking the installation folder above it works too.
+`steamapps\common\FINAL FANTASY XIV Online\game`. On Linux with XIVLauncher it is `~/.xlcore/ffxiv/game`, a hidden
+folder (Ctrl+H shows it in the folder window, Ctrl+L lets you type the path). Picking the installation folder above
+it works too.
 
 - Chrome and Edge remember the folder. Later visits only ask for permission again.
 - Firefox can't keep folder access, so it asks for the folder on every visit.

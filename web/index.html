@@ -437,7 +437,7 @@ const EXPOSURE = 1.0;
 for (const id of ['roomLvl', 'furnLvl']) $(id).value = localStorage.getItem(id) ?? 1;
 function applyLighting() {
   const room = +$('roomLvl').value, furn = +$('furnLvl').value;
-  for (const l of gameLights) { l.visible = lit; l.intensity = l.userData.baseIntensity * (l.userData.room ? room * ROOM_DIRECT : furn); }
+  for (const l of gameLights) { l.intensity = l.userData.baseIntensity * (l.userData.room ? room * ROOM_DIRECT : furn); }
   for (const m of glowMats) m.emissiveIntensity = lit ? m.userData.glow * GLOW_SCALE * furn : 0;
   probe.visible = lit && hasProbe; probe.intensity = AMBIENT_SCALE * room;
   hemi.visible = !lit || !hasProbe;  // no probe (no shell): fall back to a neutral fill
@@ -2112,16 +2112,16 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadow
 const shadows = {casters: new Set(), pickedAt: 0, pickedFrom: new THREE.Vector3(1e9, 0, 0), seen: -1, dirty: true};
 const _sp = new THREE.Vector3();
 function shadowsStep(now) {
-  const key = `${shadowsOn && lit}|${gameLights.length}`;  // switched on or off, lamps added or taken away
+  const key = `${shadowsOn && lit}|${gameLights.length}|${slotted.seq}`;  // switched on or off, lamps added or taken away, slots given out
   if (key !== shadows.key || (now - shadows.pickedAt > 500 && cam.position.distanceToSquared(shadows.pickedFrom) > 1.5)) {
     shadows.key = key; shadows.pickedAt = now; shadows.pickedFrom.copy(cam.position);
     const want = new Set();
     if (shadowsOn && lit) {
       const points = [], spots = [];
       for (const l of gameLights) {
-        if (!l.userData.room || !l.visible || !l.intensity || !(l.isPointLight || l.isSpotLight)) continue;
+        if (!l.userData.room || !l.visible || !(l.isPointLight || l.isSpotLight)) continue;
         const d = l.getWorldPosition(_sp).distanceTo(cam.position);
-        (l.isSpotLight ? spots : points).push([l.intensity / (1 + 0.15 * d * d), l]);
+        (l.isSpotLight ? spots : points).push([l.userData.baseIntensity / (1 + 0.15 * d * d), l]);
       }
       for (const [list, n] of [[points, SHADOW_POINTS], [spots, SHADOW_SPOTS]])
         for (const [, l] of list.sort((a, b) => b[0] - a[0]).slice(0, n)) want.add(l);
@@ -2148,29 +2148,46 @@ function shadowsStep(now) {
 // So when that changes, the shaders are compiled with the browser's parallel compile (compileAsync) and the view
 // keeps its last picture until they are ready; a save that is still loading lamp by lamp is waited out first.
 const warm = {sig: null, pending: null, since: 0, busy: false};
-// Spare lights: placing or deleting a lamp would change the number of lights and so rebuild every shader (the
-// "Preparing the lighting" wait). So the shaders are built for the lamps in use rounded up to a step, and dark,
-// far-away spare lights fill the gap: a new lamp takes a spare's place and nothing is rebuilt until a step fills.
-const SPARE_STEP = {point: 8, spot: 4, rect: 4};
+// Light slots, as a game engine has: three.js builds every shader for an exact number of lights, so placing or
+// deleting a lamp would rebuild them all (the "Preparing the lighting" wait). Instead the shaders always have the
+// same number of slots: the lamps that light the camera's surroundings most get them, the others are off until
+// you come closer (a lamp's reach is a few metres anyway), and dark spare lights fill unused slots. So the shaders
+// are prepared once, when Lighting is switched on, and never again for lamps. The slots are given out again
+// several times a second, at once when lamps are added or taken away; the shadow lamps always keep theirs.
+const SLOTS = {point: 16, spot: 4, rect: 8};
 const spares = {point: [], spot: [], rect: []};
 const spareRoot = new THREE.Group(); spareRoot.position.set(0, -1e4, 0); scene.add(spareRoot);
 const newSpare = {point: () => new THREE.PointLight(0, 0, 0.01), spot: () => new THREE.SpotLight(0, 0, 0.01), rect: () => new THREE.RectAreaLight(0, 0, 0.01, 0.01)};
-function padLights(n) {
-  for (const k of ['point', 'spot', 'rect']) {
-    const want = !lit ? 0 : (Math.floor(n[k] / SPARE_STEP[k]) + 1) * SPARE_STEP[k] - n[k];  // always at least one spare
-    while (spares[k].length < want) { const l = newSpare[k](); l.visible = false; spares[k].push(l); spareRoot.add(l); }
-    spares[k].forEach((l, i) => { l.visible = i < want; });
+for (const k in SLOTS) for (let i = 0; i < SLOTS[k]; i++) { const l = newSpare[k](); l.visible = false; spares[k].push(l); spareRoot.add(l); }
+const kindOf = l => l.isSpotLight ? 'spot' : l.isPointLight ? 'point' : l.isRectAreaLight ? 'rect' : null;
+const slotted = {at: 0, n: -1, lit: null, seq: 0};
+function slotsStep(now) {
+  if (now - slotted.at < 250 && gameLights.length === slotted.n && lit === slotted.lit) return;
+  slotted.at = now; slotted.n = gameLights.length; slotted.lit = lit;
+  const byKind = {point: [], spot: [], rect: []};
+  for (const l of gameLights) {
+    const k = kindOf(l); if (!k) continue;
+    const d = l.getWorldPosition(_sp).distanceTo(cam.position), reach = l.isRectAreaLight ? 8 : l.distance;
+    // How much it matters here: shadow lamps first, then the strongest light within reach of the camera.
+    byKind[k].push([l.castShadow ? Infinity : l.userData.baseIntensity * Math.max(0.02, 1 - d / (reach + 4)), l]);
   }
+  let changed = false;
+  for (const k in SLOTS) {
+    const list = byKind[k].sort((a, b) => b[0] - a[0]);
+    list.forEach(([, l], i) => { const on = lit && i < SLOTS[k]; if (l.visible !== on) { l.visible = on; changed = true; } });
+    const free = lit ? Math.max(0, SLOTS[k] - list.length) : 0;
+    spares[k].forEach((l, i) => { l.visible = i < free; });
+  }
+  if (changed) slotted.seq++;
 }
 function lightingShape() {
   // Counted as three.js counts them: every visible light, whatever its strength.
   const n = {point: 0, spot: 0, rect: 0}; let ps = 0, ss = 0;
-  for (const l of gameLights) if (l.visible) {
-    if (l.isSpotLight) { n.spot++; ss += l.castShadow; } else if (l.isPointLight) { n.point++; ps += l.castShadow; } else if (l.isRectAreaLight) n.rect++;
+  for (const l of [...gameLights, ...spareRoot.children]) if (l.visible) {
+    const k = kindOf(l); if (k) n[k]++;
+    if (l.castShadow) { if (k === 'spot') ss++; else if (k === 'point') ps++; }
   }
-  padLights(n);
-  const pad = k => n[k] + spares[k].filter(l => l.visible).length;
-  return `${pad('point')} ${pad('spot')} ${ps} ${ss} ${pad('rect')} ${!!scene.environment} ${renderer.toneMapping} ${lit && useAO}`;
+  return `${n.point} ${n.spot} ${ps} ${ss} ${n.rect} ${!!scene.environment} ${renderer.toneMapping} ${lit && useAO}`;
 }
 function shadersReady(now) {
   if (warm.busy) return false;
@@ -2184,7 +2201,9 @@ function shadersReady(now) {
   // With ambient occlusion the house is drawn into the composer's buffer, not the screen: three.js builds other
   // shader variants for that (no tone mapping, linear output), so those are the ones to compile.
   renderer.setRenderTarget(lit && useAO ? composer.readBuffer : null);
-  const ready = renderer.compileAsync(scene, cam);
+  // three.js's background compile never settles if a material is thrown away meanwhile (an item deleted while it
+  // runs): it fails inside a timer. So it gets 8 seconds at most; drawing then builds whatever is left.
+  const ready = Promise.race([renderer.compileAsync(scene, cam), new Promise(r => setTimeout(r, 8000))]);
   renderer.setRenderTarget(null);
   ready.catch(e => console.warn('shaders', e)).finally(() => {
     warm.busy = false; warm.sig = shape; job();
@@ -2230,7 +2249,7 @@ composer.render();  // compile the occlusion pass's own shaders now, while the s
   }
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
   doorsStep(dt);
-  shadowsStep(now);
+  slotsStep(now); shadowsStep(now);
   if (!shadersReady(now)) return;
   if (lit && useAO) composer.render(); else renderer.render(scene, cam);
 })();

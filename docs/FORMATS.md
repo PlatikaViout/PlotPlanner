@@ -359,7 +359,8 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
 ## 10. Known gaps
 
 - Crests: there is no crest to show (see section 7). `bguvscroll.shpk` second layers (scrolling water and the like) aren't animated or blended.
-- Light slots: the shaders are built for a fixed 16 point, 4 spot and 8 area (window) lights; the lamps that matter most near the camera get them, the rest are off until you come closer. A house with more lamps than that near one spot would show fewer than the game.
+- Light slots: the shaders are built for a fixed 24 point, 6 spot and 10 area (window) lights, and always 3 shadow lamps (stand-ins below the house when there are fewer); the lamps that matter most near the camera get them, the rest are off until you come closer. Lamps fade in and out over 0.4 s as they gain or lose a slot, and keep a slot until another matters 1.5× more, so they don't flicker. A house with more lamps than that near one spot would show fewer than the game.
+- Window lights (plane lights, placed windows too) follow the room light slider at house-window strength: they bring in the daylight.
 - Lamp shadows: only the house's own lamps cast them, the 3 strongest near the camera (always that many: a change in the count recompiles every shader, a freeze of a second or more). Placed furniture lamps and windows don't, and the walk-mode character doesn't cast one. The lights' own shadow flags (around +88) aren't used.
 - The global `.envb` (time of day) isn't used.
 

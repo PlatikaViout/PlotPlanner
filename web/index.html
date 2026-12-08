@@ -423,7 +423,7 @@ async function setEnvMap(path) {
 THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace(
   'float distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );',
   'if ( cutoffDistance > 0.0 ) return pow( saturate( 1.0 - lightDistance / cutoffDistance ), decayExponent );\n\tfloat distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );');
-const LIGHT_SCALE = {point: 4, spot: 7, plane: 4, line: 2};  // plane: see planeLights
+const LIGHT_SCALE = {point: 4, spot: 7, plane: 2.5, line: 2};  // plane: see planeLights
 const RANGE_SCALE = 9;  // metres of reach per game "range" unit; limits light leaking through floors
 const AMBIENT_SCALE = 4.8, ENV_SCALE = 0.35;
 // The house fixtures' lights (windows, ceiling lamps) read too directional at full strength next to the game,
@@ -437,7 +437,7 @@ const EXPOSURE = 1.0;
 for (const id of ['roomLvl', 'furnLvl']) $(id).value = localStorage.getItem(id) ?? 1;
 function applyLighting() {
   const room = +$('roomLvl').value, furn = +$('furnLvl').value;
-  for (const l of gameLights) { l.intensity = l.userData.baseIntensity * (l.userData.room ? room * ROOM_DIRECT : furn); }
+  for (const l of gameLights) l.userData.level = l.userData.baseIntensity * (l.userData.room ? room * ROOM_DIRECT : furn);  // slotsStep fades it in
   for (const m of glowMats) m.emissiveIntensity = lit ? m.userData.glow * GLOW_SCALE * furn : 0;
   probe.visible = lit && hasProbe; probe.intensity = AMBIENT_SCALE * room;
   hemi.visible = !lit || !hasProbe;  // no probe (no shell): fall back to a neutral fill
@@ -452,7 +452,9 @@ function applyLighting() {
 }
 function setupGameLight(l, room) {
   const g = l.userData.game || {}; // raw game values from the glb (KHR_lights_punctual extras)
-  l.userData.room = room;  // house fixture (room level) or placed furniture (furniture level)
+  // House fixture or window light (room level: windows bring in the daylight, placed ones too) or placed lamp
+  // (furniture level).
+  l.userData.room = room || !!l.isRectAreaLight;
   l.userData.baseIntensity = l.intensity = (g.intensity ?? 1) * (LIGHT_SCALE[g.type] ?? 4)
     // Plane lights: the game's intensity is the light's total, spread over the rectangle (a 2.5 m square, as on Fool's
     // Threshold, gives as much light as a 0.7 × 1 m house window, not nine times as much).
@@ -2112,7 +2114,7 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadow
 const shadows = {casters: new Set(), pickedAt: 0, pickedFrom: new THREE.Vector3(1e9, 0, 0), seen: -1, dirty: true};
 const _sp = new THREE.Vector3();
 function shadowsStep(now) {
-  const key = `${shadowsOn && lit}|${gameLights.length}|${slotted.seq}`;  // switched on or off, lamps added or taken away, slots given out
+  const key = `${shadowsOn && lit}|${gameLights.length}`;  // switched on or off, lamps added or taken away
   if (key !== shadows.key || (now - shadows.pickedAt > 500 && cam.position.distanceToSquared(shadows.pickedFrom) > 1.5)) {
     shadows.key = key; shadows.pickedAt = now; shadows.pickedFrom.copy(cam.position);
     const want = new Set();
@@ -2136,6 +2138,10 @@ function shadowsStep(now) {
       }
       shadows.casters = want; shadows.dirty = true;
     }
+    // Fewer shadow lamps than that (a house still loading, a room with no ceiling lamps): stand-ins far below the
+    // house keep the count, so it never changes the shaders.
+    const fill = shadowsOn && lit ? SHADOW_POINTS - [...want].filter(l => l.isPointLight).length : 0;
+    shadowFill.forEach((l, i) => { l.visible = i < fill; });
   }
   if (!shadows.casters.size) { shadows.dirty = false; return; }
   if (shadows.dirty || shadows.seen !== collidersChanged || dragState || doors.leaves.some(d => d.open > 0 && d.open < 1)) {
@@ -2154,31 +2160,57 @@ const warm = {sig: null, pending: null, since: 0, busy: false};
 // you come closer (a lamp's reach is a few metres anyway), and dark spare lights fill unused slots. So the shaders
 // are prepared once, when Lighting is switched on, and never again for lamps. The slots are given out again
 // several times a second, at once when lamps are added or taken away; the shadow lamps always keep theirs.
-const SLOTS = {point: 16, spot: 4, rect: 8};
+// Lamps fade in and out over a moment as they gain or lose a slot (no popping), a lamp keeps its slot until another
+// matters clearly more (no swapping back and forth between two of about the same weight), and a few slots are kept
+// free so a lamp can fade in while another fades out.
+const SLOTS = {point: 24, spot: 6, rect: 10}, RESERVE = {point: 4, spot: 2, rect: 2}, FADE = 0.4, KEEP = 1.5;
 const spares = {point: [], spot: [], rect: []};
 const spareRoot = new THREE.Group(); spareRoot.position.set(0, -1e4, 0); scene.add(spareRoot);
 const newSpare = {point: () => new THREE.PointLight(0, 0, 0.01), spot: () => new THREE.SpotLight(0, 0, 0.01), rect: () => new THREE.RectAreaLight(0, 0, 0.01, 0.01)};
 for (const k in SLOTS) for (let i = 0; i < SLOTS[k]; i++) { const l = newSpare[k](); l.visible = false; spares[k].push(l); spareRoot.add(l); }
+const shadowFill = Array.from({length: SHADOW_POINTS}, () => {  // see shadowsStep; they take spare slots
+  const l = newSpare.point(); l.visible = false; l.castShadow = true; l.shadow.mapSize.set(16, 16);
+  l.shadow.camera.near = 0.001; l.shadow.camera.far = 0.01; spareRoot.add(l); return l;
+});
 const kindOf = l => l.isSpotLight ? 'spot' : l.isPointLight ? 'point' : l.isRectAreaLight ? 'rect' : null;
-const slotted = {at: 0, n: -1, lit: null, seq: 0};
+const slotted = {at: 0, n: -1, lit: null, last: 0, house: null};
 function slotsStep(now) {
-  if (now - slotted.at < 250 && gameLights.length === slotted.n && lit === slotted.lit) return;
-  slotted.at = now; slotted.n = gameLights.length; slotted.lit = lit;
-  const byKind = {point: [], spot: [], rect: []};
+  const dt = Math.min(0.1, (now - (slotted.last || now)) / 1000); slotted.last = now;
+  // A fresh start (Lighting switched on, another house): the chosen lamps are on at once, no fade from dark.
+  const fresh = lit !== slotted.lit || shell !== slotted.house;
+  if (fresh || now - slotted.at >= 250 || gameLights.length !== slotted.n) {
+    slotted.at = now; slotted.n = gameLights.length; slotted.lit = lit; slotted.house = shell;
+    const byKind = {point: [], spot: [], rect: []};
+    for (const l of gameLights) {
+      const k = kindOf(l); if (!k) continue;
+      const d = l.getWorldPosition(_sp).distanceTo(cam.position), reach = l.isRectAreaLight ? 8 : l.distance;
+      // How much it matters here: shadow lamps first, then the strongest light within reach of the camera; a lamp
+      // that has a slot counts for more, so it keeps it.
+      const w = l.userData.baseIntensity * Math.max(0.02, 1 - d / (reach + 4)) * (l.userData.slot ? KEEP : 1);
+      byKind[k].push([l.castShadow ? Infinity : w, l]);
+    }
+    for (const k in SLOTS) {
+      byKind[k].sort((a, b) => b[0] - a[0]).forEach(([, l], i) => {
+        l.userData.slot = lit && i < SLOTS[k] - RESERVE[k];
+        if (fresh) l.userData.fade = l.userData.slot ? 1 : 0;
+      });
+    }
+  }
+  // Fades, and which lights are drawn: a lamp holds its slot until it has faded out; one fades in only into a free slot.
+  const used = {point: 0, spot: 0, rect: 0};
+  for (const l of gameLights) { const k = kindOf(l); if (k && l.userData.fade > 0) used[k]++; }
   for (const l of gameLights) {
     const k = kindOf(l); if (!k) continue;
-    const d = l.getWorldPosition(_sp).distanceTo(cam.position), reach = l.isRectAreaLight ? 8 : l.distance;
-    // How much it matters here: shadow lamps first, then the strongest light within reach of the camera.
-    byKind[k].push([l.castShadow ? Infinity : l.userData.baseIntensity * Math.max(0.02, 1 - d / (reach + 4)), l]);
+    const u = l.userData; u.fade ??= 0;
+    const was = u.fade > 0;
+    if (u.slot && !was) { if (used[k] >= SLOTS[k]) { l.visible = false; continue; } used[k]++; }
+    u.fade = u.slot ? Math.min(1, u.fade + dt / FADE) : Math.max(0, u.fade - dt / FADE);
+    if (was && u.fade === 0) used[k]--;
+    l.visible = u.fade > 0;
+    l.intensity = (u.level ?? u.baseIntensity) * u.fade;
   }
-  let changed = false;
-  for (const k in SLOTS) {
-    const list = byKind[k].sort((a, b) => b[0] - a[0]);
-    list.forEach(([, l], i) => { const on = lit && i < SLOTS[k]; if (l.visible !== on) { l.visible = on; changed = true; } });
-    const free = lit ? Math.max(0, SLOTS[k] - list.length) : 0;
-    spares[k].forEach((l, i) => { l.visible = i < free; });
-  }
-  if (changed) slotted.seq++;
+  used.point += shadowFill.filter(l => l.visible).length;
+  for (const k in SLOTS) { const free = lit ? Math.max(0, SLOTS[k] - used[k]) : 0; spares[k].forEach((l, i) => { l.visible = i < free; }); }
 }
 function lightingShape() {
   // Counted as three.js counts them: every visible light, whatever its strength.
@@ -2207,7 +2239,7 @@ function shadersReady(now) {
   renderer.setRenderTarget(null);
   ready.catch(e => console.warn('shaders', e)).finally(() => {
     warm.busy = false; warm.sig = shape; job();
-    console.info(`Lighting shaders ready in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+    console.info(`Lighting shaders ready in ${((performance.now() - t0) / 1000).toFixed(1)} s (lights: ${shape})`);
   });
   return false;
 }

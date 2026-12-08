@@ -51,8 +51,7 @@ and then cached in the browser for that game version. After a game patch the cac
 - **Wallpaper and flooring on items** that take one, such as partitions: pick any interior wall or flooring from the game.
 - **Lighting** with the game's own lamps and windows, and sliders for room and furniture light.
 - **Walk mode** with collision and gravity, in first person or third person as a Miqo'te built from the game (models, gear and dyes),
-  with the game's idle, run, walk and jump animations. In Settings you can load your own character from a character
-  creator appearance file (`FFXIV_CHARA_01.dat` …) and pick a hairstyle. Items can still be selected and moved.
+  with the game's idle, run, walk and jump animations. Items can still be selected and moved.
 - **Settings** (gear in the toolbar): pick the accent colour from eight themes; the choice is remembered.
 - **Folding sidebars.** Both sidebars fold away to a thin strip with an arrow for more room.
 - **Unsaved work survives a reload.** Leaving the page asks first, and unsaved changes are restored on the next

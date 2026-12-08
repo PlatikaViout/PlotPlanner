@@ -123,11 +123,7 @@ canvas{display:block}
 <footer id="foot"><span id="stat">Loading…</span><span id="pick">Click an item to select it.</span><span>Game version <span id="gameVer">–</span> · <button id="gameBtn" title="Use a different game folder">change folder</button></span></footer>
 <div id="settings" hidden><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div>
 <h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
-<div class="btn-group w-100 mb-2"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
-<select id="charaRace" class="form-select form-select-sm mb-2" title="Who you walk around as in third person"><option value="default">Moon (Miqo'te)</option><option value="look" hidden>From the appearance file</option></select>
-<div class="d-flex gap-2"><button id="charaLook" class="btn btn-tool btn-sm flex-grow-1" title="A character creator appearance file, FFXIV_CHARA_01.dat … (in Documents\My Games\FINAL FANTASY XIV - A Realm Reborn)"><i class="fa-solid fa-user-pen"></i>Load appearance…</button>
-<input id="charaHair" type="number" min="1" max="999" class="form-control form-control-sm" style="width:6.5em" placeholder="Hairstyle" title="Hairstyle number (empty: the character's own)"></div>
-<input id="charaLookFile" type="file" accept=".dat" hidden></div>
+<div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div></div>
 <div id="drop">Drop a MakePlace save to open it</div>
 <div id="gameDlg" hidden><div class="box">
 <h5 class="mb-3">Choose your game folder</h5>
@@ -144,7 +140,6 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GameClient, canKeepFolder, savedFolder, saveFolder, store} from './game/client.js';
 import {gameDirFromHandle, sourceFromFileList} from './game/folder.js';
-import {readCharaDat, specFromCustomize} from './game/appearance.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
@@ -919,8 +914,7 @@ function walkStep(dt) {
 // run, walk and jump animations. The camera follows behind it (right-drag turns it, the wheel zooms) and comes in
 // closer rather than going through walls.
 let view = localStorage.getItem('walkView') ?? 'third';
-const chara = {root: null, mixer: null, actions: {}, cur: null, loading: null, spec: null,
-               who: localStorage.getItem('charaRace') === 'look' ? 'look' : 'default', look: JSON.parse(localStorage.getItem('charaLook') ?? 'null'),
+const chara = {root: null, mixer: null, actions: {}, cur: null, loading: null,
                yaw: 0, dist: 3, airTime: 0, landing: 0, last: new THREE.Vector3()};
 function setView(v) {
   view = v; localStorage.setItem('walkView', v);
@@ -962,20 +956,7 @@ function loadCharacter() {
 const DEFAULT_CHARA = {customize: [4, 1, 1, 0, 8, 4, 102, 128, 3, 129, 68, 0, 8, 174, 3, 129, 3, 0, 1, 130, 171, 0, 3, 0, 0, 0],
                        hair: 195, gear: [[24602, 101, 2], [40413, 101, 2], [39254, 2, 1], [15943], [32802, 2, 1]],
                        colors: {hair: [0.93, 0.92, 0.9], highlights: null, eyes: [0.68, 0.7, 0.72]}};
-/** What to build: the loaded appearance file (game/appearance.js, in smallclothes) or the default, with the
- *  hairstyle field's number if set. */
-function charaSpec() {
-  const hair = Math.round(+$('charaHair').value) || 0;
-  const spec = chara.who === 'look' && chara.look ? {customize: chara.look.customize} : DEFAULT_CHARA;
-  return hair > 0 ? {...spec, hair} : spec;
-}
-function setRace(who) {
-  chara.who = who; localStorage.setItem('charaRace', who);
-  $('charaRace').value = who;
-  if (chara.root) { scene.remove(chara.root); chara.root = null; chara.mixer = null; }
-  chara.loading = null;
-  if (walking && view === 'third') loadCharacter();
-}
+const charaSpec = () => DEFAULT_CHARA;
 function playAnim(name, fade = 0.2) {
   if (chara.cur === name || !chara.actions[name]) return;
   const next = chara.actions[name], prev = chara.actions[chara.cur];
@@ -1024,29 +1005,6 @@ function thirdPerson(dt) {
 }
 $('view1').onclick = e => { e.currentTarget.blur(); setView('first'); };
 $('view3').onclick = e => { e.currentTarget.blur(); setView('third'); };
-function showLook() {
-  const o = $('charaRace').options[0];
-  o.hidden = !chara.look; o.textContent = chara.look ? `Appearance: ${chara.look.description || chara.look.name}` : '';
-  if (chara.who === 'look' && !chara.look) chara.who = 'default';
-  $('charaRace').value = chara.who;
-}
-showLook();
-$('charaRace').onchange = e => setRace(e.target.value);
-$('charaHair').value = localStorage.getItem('charaHair') ?? '';
-$('charaHair').onchange = e => { localStorage.setItem('charaHair', e.target.value); setRace(chara.who); };
-$('charaLook').onclick = e => { e.currentTarget.blur(); $('charaLookFile').click(); };
-$('charaLookFile').onchange = async e => {
-  const f = e.target.files[0]; e.target.value = '';
-  if (!f) return;
-  try {
-    const {customize, description} = readCharaDat(new Uint8Array(await f.arrayBuffer()));
-    specFromCustomize(customize);  // throws for what it can't build
-    chara.look = {customize, description, name: f.name};
-    localStorage.setItem('charaLook', JSON.stringify(chara.look));
-    showLook(); setRace('look');
-    $('stat').textContent = `Appearance loaded from ${f.name}.` + (walking && view === 'third' ? '' : ' You see it in walk mode, third person.');
-  } catch (err) { $('stat').textContent = `Couldn't read ${f.name}: ${err.message}`; }
-};
 setView(view);
 
 // ---------- Picking ----------

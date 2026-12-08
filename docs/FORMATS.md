@@ -337,7 +337,7 @@ The importer builds everything on demand from the installed game, in a web worke
 2. If items go missing, check the SGB heuristic (section 5) and the asset paths (section 4).
 3. If you change what the builders output, bump `FORMAT` in `web/game/worker.js` so old caches aren't reused.
 
-## 12. Characters: skeletons, animations, bodies (research, `dev` branch)
+## 12. Characters: skeletons, animations, bodies, gear
 
 Built by `web/game/chara.js` (skeleton, meshes, animations into one skinned, animated .glb) with `web/game/havok.js` (the Havok reader). Test page: `web/chara.html`. Verified for Miqo'te (c0801 female, c0701 male).
 

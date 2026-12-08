@@ -47,6 +47,7 @@ and then cached in the browser for that game version. After a game patch the cac
 - **Wallpaper and flooring on items** that take one, such as partitions: pick any interior wall or flooring from the game.
 - **Lighting** with the game's own lamps and windows, and sliders for room and furniture light.
 - **Walk mode** with collision and gravity. Items can still be selected and moved.
+- **Settings** (gear in the toolbar): pick the accent colour from eight themes; the choice is remembered.
 - **Folding sidebars.** Both sidebars fold away to a thin strip with an arrow for more room.
 - **Unsaved work survives a reload.** Leaving the page asks first, and unsaved changes are restored on the next
   start.
@@ -58,7 +59,7 @@ and then cached in the browser for that game version. After a game patch the cac
 | WASD, E / Space, Q / C | Fly; up; down. Hold Shift to go faster |
 | Right or middle mouse button | Look around |
 | Left click | Select an item, then drag the arrows |
-| G / R | Move / rotate |
+| G / R | Move mode / rotate mode |
 | X / H | Snap / settle on or off |
 | Del, Ctrl+D | Delete, duplicate |
 | Ctrl+Z, Ctrl+Y | Undo, redo |

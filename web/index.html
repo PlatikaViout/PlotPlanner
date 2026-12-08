@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 <style>
-:root{--accent:#d0a04c;--accent-ink:#1b1610;--chrome:#202226;--chrome-2:#292c31;--line:#3a3d43;--top:42px;--foot:26px;--dock:290px;
+:root{--accent:#d0a04c;--accent-ink:#1b1610;--accent-hover:color-mix(in srgb,var(--accent) 82%,#fff);--chrome:#202226;--chrome-2:#292c31;--line:#3a3d43;--top:42px;--foot:26px;--dock:290px;
   --bs-border-radius:2px;--bs-border-radius-sm:2px;--bs-border-radius-lg:2px;--bs-body-bg:#17181b;--bs-body-font-size:.85rem}
 body{overflow:hidden;background:#17181b}
 canvas{display:block}
@@ -63,14 +63,24 @@ canvas{display:block}
 #gameDlg{position:fixed;inset:0;background:#0009;display:flex;align-items:center;justify-content:center;z-index:10}
 #gameDlg .box{max-width:560px;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);padding:1.2rem 1.4rem}
 #gameDlg code{color:var(--bs-body-color);word-break:break-word}
-#gameDlg .btn-primary{--bs-btn-bg:var(--accent);--bs-btn-border-color:var(--accent);--bs-btn-color:var(--accent-ink);--bs-btn-hover-bg:#e0b25c;--bs-btn-hover-border-color:#e0b25c;--bs-btn-hover-color:var(--accent-ink)}
+#gameDlg .btn-primary{--bs-btn-bg:var(--accent);--bs-btn-border-color:var(--accent);--bs-btn-color:var(--accent-ink);--bs-btn-hover-bg:var(--accent-hover);--bs-btn-hover-border-color:var(--accent-hover);--bs-btn-hover-color:var(--accent-ink)}
 #gameDlg .btn-tool{border-color:var(--line)}
-#drop{position:fixed;inset:0;border:3px dashed var(--accent);background:#d0a04c22;display:none;align-items:center;justify-content:center;font-size:1.25rem;pointer-events:none;z-index:9}
+#settings{position:fixed;top:calc(var(--top) + 4px);right:.5rem;width:300px;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);
+  padding:.7rem .8rem .8rem;z-index:8;box-shadow:0 8px 24px #0008}
+#settings h6{font-size:.85rem;font-weight:600;margin:0 0 .55rem} #settings h6 i{color:var(--accent);width:1.2em;margin-right:.3rem;text-align:center}
+#themes{display:grid;grid-template-columns:repeat(4,1fr);gap:.35rem}
+#themes button{border:1px solid transparent;background:none;color:var(--bs-secondary-color);font-size:.72rem;padding:.35rem .1rem .25rem;border-radius:2px;line-height:1.2}
+#themes button:hover{background:var(--chrome-2);color:var(--bs-body-color)} #themes button.on{border-color:var(--line);background:var(--chrome-2);color:var(--bs-body-color)}
+#themes button span{display:block;width:26px;height:26px;margin:0 auto .3rem;border-radius:50%;box-shadow:0 0 0 1px #0008}
+#themes button.on span{box-shadow:0 0 0 2px var(--chrome),0 0 0 4px currentColor}
+#drop{position:fixed;inset:0;border:3px dashed var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);display:none;align-items:center;justify-content:center;font-size:1.25rem;pointer-events:none;z-index:9}
 </style>
 <script type="importmap">{"imports":{
   "three":"https://unpkg.com/three@0.170.0/build/three.module.js",
   "three/addons/":"https://unpkg.com/three@0.170.0/examples/jsm/",
   "three-mesh-bvh":"https://unpkg.com/three-mesh-bvh@0.8.3/build/index.module.js"}}</script>
+<script>{ const a = JSON.parse(localStorage.getItem('accent') || 'null');  // [colour, text on it]: see the settings
+  if (a) { document.documentElement.style.setProperty('--accent', a[0]); document.documentElement.style.setProperty('--accent-ink', a[1]); } }</script>
 </head><body>
 <header id="top"><span id="brand">HousingEditor</span><span id="title"></span><span class="tsep"></span>
   <button id="newBtn" class="btn btn-tool" title="Start a new house"><i class="fa-regular fa-file"></i><span class="lbl">New</span></button>
@@ -79,14 +89,15 @@ canvas{display:block}
   <button id="saveAsBtn" class="btn btn-tool" title="Save under a new name (Ctrl+Shift+S)"><i class="fa-solid fa-file-pen"></i><span class="lbl">Save as</span></button>
   <input id="file" type="file" accept=".json" hidden><span class="tsep"></span>
   <span id="editRow" class="d-flex gap-1">
-  <button id="tMove" class="btn btn-tool on" title="Move (G)"><i class="fa-solid fa-up-down-left-right"></i><span class="lbl">Move</span></button>
-  <button id="tRot" class="btn btn-tool" title="Rotate (R)"><i class="fa-solid fa-rotate"></i><span class="lbl">Rotate</span></button>
-  <button id="snap" class="btn btn-tool" title="Snap to the house grid: 10 cm and 15° steps (X)"><i class="fa-solid fa-border-all"></i><span class="lbl">Snap</span></button>
-  <button id="float" class="btn btn-tool" title="Floor items drop onto the floor and wall items onto the wall when let go close to it, as in MakePlace (H)"><i class="fa-solid fa-arrows-down-to-line"></i><span class="lbl">Settle</span></button></span>
+  <button id="tMove" class="btn btn-tool on" title="Move mode: drag the arrows to move the selected item (G)"><i class="fa-solid fa-up-down-left-right"></i><span class="lbl">Move</span></button>
+  <button id="tRot" class="btn btn-tool" title="Rotate mode: drag the ring to turn the selected item (R)"><i class="fa-solid fa-rotate"></i><span class="lbl">Rotate</span></button>
+  <button id="snap" class="btn btn-tool" title="Snap on or off: move in 10 cm steps and turn in 15° steps on the house grid (X)"><i class="fa-solid fa-border-all"></i><span class="lbl">Snap</span></button>
+  <button id="float" class="btn btn-tool" title="Settle on or off: items let go close to the floor or a wall settle onto it, as in MakePlace (H)"><i class="fa-solid fa-arrows-down-to-line"></i><span class="lbl">Settle</span></button></span>
   <span class="tsep"></span>
-  <button id="walk" class="btn btn-tool" title="Walk around (F)"><i class="fa-solid fa-person-walking"></i><span class="lbl">Walk</span></button>
-  <button id="lit" class="btn btn-tool" title="In-game lighting (L)"><i class="fa-regular fa-lightbulb"></i><span class="lbl">Lighting</span></button>
+  <button id="walk" class="btn btn-tool" title="Walk mode: walk around the house with gravity (F)"><i class="fa-solid fa-person-walking"></i><span class="lbl">Walk</span></button>
+  <button id="lit" class="btn btn-tool" title="In-game lighting on or off (L)"><i class="fa-regular fa-lightbulb"></i><span class="lbl">Lighting</span></button>
   <button id="helpBtn" class="btn btn-tool ms-auto" title="Show the controls"><i class="fa-regular fa-circle-question"></i><span class="lbl">Controls</span></button>
+  <button id="setBtn" class="btn btn-tool" title="Settings"><i class="fa-solid fa-gear"></i><span class="lbl">Settings</span></button>
 </header>
 <aside id="side" class="dock"><button id="sideHide" class="fold" title="Hide the panel"><i class="fa-solid fa-chevron-left"></i></button>
 <section id="housePanel"><h6><i class="fa-solid fa-house"></i>House</h6>
@@ -110,6 +121,7 @@ canvas{display:block}
 <aside id="list" class="dock"><div id="listHead"><button id="tabPlaced" class="tab on" title="Items in this house">Placed <span id="count"></span></button><button id="tabCat" class="tab" title="All housing items. Click one to place it.">Catalog</button></div><button id="listHide" class="fold" title="Hide the list"><i class="fa-solid fa-chevron-right"></i></button>
 <input id="filter" class="form-control form-control-sm" placeholder="Search" spellcheck="false"><div id="cats" hidden></div><div id="items"></div></aside>
 <footer id="foot"><span id="stat">Loading…</span><span id="pick">Click an item to select it.</span><span>Game version <span id="gameVer">–</span> · <button id="gameBtn" title="Use a different game folder">change folder</button></span></footer>
+<div id="settings" hidden><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div></div>
 <div id="drop">Drop a MakePlace save to open it</div>
 <div id="gameDlg" hidden><div class="box">
 <h5 class="mb-3">Choose your game folder</h5>
@@ -153,7 +165,7 @@ const FLY_HELP = [
   ['W A S D', 'Fly'], ['E Space', 'Up'], ['Q C', 'Down'], ['Shift', 'Faster'],
   ['Right-drag', 'Look around (middle button too)'], ['Wheel', 'Forward and back'],
   ['Click', 'Select an item'],
-  ['G', 'Move'], ['R', 'Rotate'], ['X', 'Snap on or off'], ['H', 'Settle on or off'],
+  ['G', 'Move mode'], ['R', 'Rotate mode'], ['X', 'Snap on or off'], ['H', 'Settle on or off'],
   ['Del', 'Delete'], ['Ctrl+D', 'Duplicate'], ['Ctrl+Z', 'Undo'], ['Ctrl+Y', 'Redo'],
   ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save as'], ['Esc', 'Deselect'],
   ['F', 'Walk mode'], ['L', 'Game lighting']];
@@ -787,7 +799,7 @@ const WALK_HELP = [
   ['W A S D', 'Walk'], ['Shift', 'Run'], ['Space', 'Jump'],
   ['Right-drag', 'Look around (middle button too)'],
   ['Click', 'Select an item'],
-  ['G', 'Move'], ['R', 'Rotate'], ['Del', 'Delete'], ['Ctrl+Z', 'Undo'],
+  ['G', 'Move mode'], ['R', 'Rotate mode'], ['Del', 'Delete'], ['Ctrl+Z', 'Undo'],
   ['F', 'Back to flying']];
 function showKeys(rows) {
   const t = $('keys'); t.textContent = '';
@@ -1431,6 +1443,27 @@ function showDye() {
   $('dyeReset').disabled = !c;
   for (const sw of $('dyes').children) sw.classList.toggle('on', sw.dataset.color === c);
 }
+// ---------- Settings: the accent colour ----------
+const THEMES = [['Gold', '#d0a04c', '#1b1610'], ['Jade', '#3fb8a3', '#062b25'], ['Aether', '#5fb4e8', '#08202e'], ['Lavender', '#a594f0', '#1a1533'],
+                ['Terracotta', '#e07a5f', '#2a120b'], ['Sage', '#93c26f', '#17240d'], ['Rose', '#e0789b', '#2e0f1a'], ['Ember', '#f08a3c', '#2b1404']];
+function setAccent([name, color, ink]) {
+  document.documentElement.style.setProperty('--accent', color); document.documentElement.style.setProperty('--accent-ink', ink);
+  localStorage.setItem('accent', JSON.stringify([color, ink]));
+  for (const b of $('themes').children) b.classList.toggle('on', b.dataset.color === color);
+}
+for (const t of THEMES) {
+  const b = document.createElement('button'), dot = document.createElement('span');
+  dot.style.background = t[1]; b.dataset.color = t[1]; b.append(dot, t[0]); b.title = t[0];
+  b.onclick = () => setAccent(t);
+  $('themes').append(b);
+}
+{ const now = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toLowerCase();
+  for (const b of $('themes').children) b.classList.toggle('on', b.dataset.color === now); }
+function showSettings(open) { $('settings').hidden = !open; $('setBtn').classList.toggle('on', open); }
+$('setBtn').onclick = e => { e.currentTarget.blur(); showSettings($('settings').hidden); };
+addEventListener('pointerdown', e => { if (!$('settings').hidden && !$('settings').contains(e.target) && !$('setBtn').contains(e.target)) showSettings(false); }, true);
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('settings').hidden) { showSettings(false); e.stopImmediatePropagation(); } }, true);
+
 // ---------- Wallpaper / flooring on items that take one (partitions etc.): MakePlace's properties.material ----------
 // Such items use the game's placeholder wall or floor material (dyna/mat/wl or fl); the builder swaps it for the
 // chosen interior wall or flooring item's material.

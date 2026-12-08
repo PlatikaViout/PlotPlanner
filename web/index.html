@@ -943,7 +943,7 @@ function loadCharacter() {
     gltf.scene.traverse(o => { if (o.isMesh) o.frustumCulled = false; });  // skinned: the rest-pose bounds don't follow the animation
     chara.root = gltf.scene; chara.mixer = new THREE.AnimationMixer(gltf.scene); chara.actions = {}; chara.cur = null;
     for (const clip of gltf.animations) chara.actions[clip.name] = chara.mixer.clipAction(clip);
-    for (const name of ['jumpAir', 'jumpLand']) {  // played once; a long fall holds the last frame
+    for (const name of ['jumpAir', 'jumpLand', 'blink']) {  // played once; a long fall holds the last frame
       const a = chara.actions[name];
       if (a) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
     }
@@ -1006,6 +1006,10 @@ function thirdPerson(dt) {
     chara.landing -= dt;
     if (speed > 0.3) playAnim(speed > (RUN + WALK) / 2 ? 'run' : 'walk', 0.2);
     else if (chara.landing <= 0) playAnim('idle', 0.25);
+  }
+  // A blink every few seconds, over whatever the body plays (it moves only the eyelids).
+  if ((chara.blinkIn = (chara.blinkIn ?? 2) - dt) <= 0 && chara.actions.blink) {
+    chara.actions.blink.reset().play(); chara.blinkIn = 2.5 + Math.random() * 3.5;
   }
   chara.mixer.update(dt);
   chara.root.position.copy(player.feet); chara.root.rotation.y = chara.yaw;

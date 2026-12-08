@@ -55,16 +55,18 @@ function estLookup(d, id, race) {
   return 0;
 }
 
-/** The race's skeleton with the face and hair parts merged in: {names, parents, pose, world}. */
+/** The race's skeleton with the face and hair parts merged in: {names, parents, pose, world, bodyBones (how many
+ *  come first from the body), faceSkeleton (its id), faceNames (its own bone names, which face animations index)}. */
 async function skeleton(repo, race, face, hair) {
   const r = pad4(race), sk = readSkeleton(await repo.read(`chara/human/c${r}/skeleton/base/b0001/skl_c${r}b0001.sklb`));
-  const names = [...sk.names], parents = [...sk.parents], pose = [...sk.pose];
+  const names = [...sk.names], parents = [...sk.parents], pose = [...sk.pose], extra = {bodyBones: names.length};
   for (const [kind, letter, id] of [['face', 'f', face], ['hair', 'h', hair]]) {
     const est = await repo.read(`chara/xls/charadb/${kind}SkeletonTemplate.est`).catch(() => null);
     const sid = est && estLookup(est, id, race);
     if (!sid) continue;
     const path = `chara/human/c${r}/skeleton/${kind}/${letter}${pad4(sid)}/skl_c${r}${letter}${pad4(sid)}.sklb`;
     const part = readSkeleton(await repo.read(path));
+    if (kind === 'face') Object.assign(extra, {faceSkeleton: sid, faceNames: part.names});
     part.names.forEach((n, i) => {
       if (names.includes(n)) return;  // the attachment bones (j_kao, …) are the body skeleton's
       const p = part.parents[i];
@@ -76,7 +78,7 @@ async function skeleton(repo, race, face, hair) {
     const local = compose(pose[i].t, pose[i].r, pose[i].s);
     world[i] = parents[i] < 0 ? local : mul(world[parents[i]], local);
   });
-  return {names, parents, pose, world};
+  return {names, parents, pose, world, ...extra};
 }
 
 /** The race deformer (chara/xls/boneDeformer/human.pbd) from race `from`'s models to race `to`: per joint of `sk`,
@@ -416,8 +418,26 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
     const path = `chara/human/c${r}/animation/a0001/bt_common/resident/${file}.pap`;
     if (!paps.has(path)) paps.set(path, await repo.read(path).then(readPap).catch(() => null));
     const pap = paps.get(path), info = pap?.anims.find(a => a.name === name);
-    if (!info) continue;
-    const an = splineAnimation(pap.container.bindings[info.index]);
+    if (info) addClip(b, clip, splineAnimation(pap.container.bindings[info.index]), bone => bone);
+  }
+
+  // The blink, from the face's animations (chara/human/cRRRR/animation/fNNNN/resident/face.pap, NNNN the face
+  // skeleton). Face animations are additive (offsets on the rest pose) and index the face skeleton's own bones;
+  // the bones the body owns (the head) are left alone. The neutral face, cfxf_base, adds nothing.
+  const facePap = sk.faceSkeleton ? await repo.read(`chara/human/c${r}/animation/f${pad4(sk.faceSkeleton)}/resident/face.pap`).then(readPap).catch(() => null) : null;
+  const blink = facePap?.anims.find(a => a.name === 'cfxb_blink1');
+  if (blink) addClip(b, 'blink', splineAnimation(facePap.container.bindings[blink.index]),
+    bone => { const n = sk.names.indexOf(sk.faceNames[bone]); return n >= sk.bodyBones ? n : -1; }, sk.pose);
+
+  b.nodes.push({name: `c${r}`, children: [...roots, ...meshNodes]});
+  return {glb: b.write(b.nodes.length - 1), warnings: b.warnings, bones: sk.names.length};
+}
+
+/** An animation clip from a Havok animation, every track sampled per frame; `node(bone)` maps the animation's bone
+ *  index to a node (-1: skip the track). With `rest` (poses by node), the animation is additive: translation added,
+ *  rotation applied after the rest rotation, scale multiplied. */
+function addClip(b, clip, an, node, rest = null) {
+  {
     const frames = an.frames, times = new Float32Array(frames);
     for (let f = 0; f < frames; f++) times[f] = an.duration * f / (frames - 1);
     const samples = Array.from(times, t => an.sample(t));
@@ -425,18 +445,25 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
     b.accs[input].min = [0]; b.accs[input].max = [an.duration];
     const channels = [], samplers = [];
     an.bones.forEach((bone, k) => {
+      const target = node(bone);
+      if (target < 0) return;
       for (const [path, key, size] of [['translation', 't', 3], ['rotation', 'r', 4], ['scale', 's', 3]]) {
         const out = new Float32Array(frames * size);
-        samples.forEach((pose, f) => out.set(pose[k][key].slice(0, size), f * size));
+        samples.forEach((pose, f) => out.set(rest ? addPose(rest[target], pose[k], key) : pose[k][key].slice(0, size), f * size));
         samplers.push({input, output: b._add(out, 5126, size === 4 ? 'VEC4' : 'VEC3'), interpolation: 'LINEAR'});
-        channels.push({sampler: samplers.length - 1, target: {node: bone, path}});
+        channels.push({sampler: samplers.length - 1, target: {node: target, path}});
       }
     });
-    b.animations.push({name: clip, channels, samplers});
+    if (channels.length) b.animations.push({name: clip, channels, samplers});
   }
+}
 
-  b.nodes.push({name: `c${r}`, children: [...roots, ...meshNodes]});
-  return {glb: b.write(b.nodes.length - 1), warnings: b.warnings, bones: sk.names.length};
+function addPose(base, add, key) {
+  if (key === 't') return [0, 1, 2].map(i => base.t[i] + add.t[i]);
+  if (key === 's') return [0, 1, 2].map(i => base.s[i] * add.s[i]);
+  const [ax, ay, az, aw] = base.r, [bx, by, bz, bw] = add.r;  // base · add
+  return [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+          aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
 }
 
 // glTF additions the furniture builder doesn't need: matrices, skins and animations.

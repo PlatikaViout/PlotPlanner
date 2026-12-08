@@ -372,6 +372,8 @@ Built by `web/game/chara.js` (skeleton, meshes, animations into one skinned, ani
 
 **Character shaders** take their colours from the character's settings, not textures: `skin.shpk` (tinted `_base`), `hair.shpk` (hair, tail, brows: colour setting, cut out by the normal map's alpha; one-sided: the hair is layered shells; `_mask` alpha shades the strands), `iris.shpk`, `character.shpk` (colour table in the material). `characterocclusion.shpk` and `charactertattoo.shpk` meshes are overlays and are skipped. Hair highlights go where the hair normal map's blue channel is set.
 
+**Face animations:** `chara/human/c{race}/animation/f{face skeleton}/resident/face.pap` (`cfxf_*` expressions, `cfxb_blink1`, `cfxl_lip_*`). They are additive (`blendHint` 1: translation added, rotation after the rest rotation, scale multiplied) and index the bones of the skeleton named in `originalSkeletonName` (face skeletons share one bone order). `cfxf_base` is an identity: the rest pose is the neutral face. Eye direction in the game comes from its look-at, not from these.
+
 **Gear** (`chara.js`, `dye.js`):
 - Item sheet: column 17 is EquipSlotCategory (3 head `met`, 4 body `top`, 5 hands `glv`, 7 legs `dwn`, 8 feet `sho`); column 47 is ModelMain (set in bits 0–15, variant in 16–31).
 - Model `chara/equipment/e{set}/model/c{race}e{set}_{slot}.mdl`: the race's own if it exists, else the Hyur female, else male one, reshaped by the race deformer.

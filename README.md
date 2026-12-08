@@ -45,6 +45,8 @@ and then cached in the browser for that game version. After a game patch the cac
   where you are looking.
 - **Placed list.** Every item in the house, items standing on tables indented under them. Double-click to fly to one.
 - **Editing.** Move and rotate with the gizmo, delete, duplicate, undo and redo. Items on a table move with it.
+- **Exact positions.** The Position panel shows the selected item's place in metres and its turn in degrees; type
+  new values and press Enter. Undo works as for the gizmo.
 - **Snap** to the house grid: 10 cm steps and 15° turns, measured from the house, not from where the item started.
 - **Settle**, as in MakePlace: floor items let go close to the floor drop onto it, wall-mounted items let go close
   to a wall (or a partition) turn to face out of it and sit flat against it. Items recessed into a wall stay there.

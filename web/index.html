@@ -192,8 +192,21 @@ gtao.blendIntensity = 0.9;
 // leaf cards and lace would occlude as solid squares. Draw that buffer with per-mesh materials that discard
 // the cut-out texels like the main render does.
 const aoNormalMats = new Map();
-const AO_CUTOUT_VS = `varying vec3 vN; varying vec2 vUv;
-void main() { vUv = uv; vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+// Skinned meshes (the walk-mode character) go through three.js's skinning chunks, so they occlude where they are
+// drawn, not in their rest pose.
+const AO_CUTOUT_VS = `#include <common>
+#include <skinning_pars_vertex>
+varying vec3 vN; varying vec2 vUv;
+void main() {
+  vUv = uv;
+  #include <beginnormal_vertex>
+  #include <skinbase_vertex>
+  #include <skinnormal_vertex>
+  vN = normalize(normalMatrix * objectNormal);
+  #include <begin_vertex>
+  #include <skinning_vertex>
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
+}`;
 const AO_CUTOUT_FS = `uniform sampler2D map; uniform float alphaTest; varying vec3 vN; varying vec2 vUv;
 void main() {
   if (texture2D(map, vUv).a < alphaTest) discard;

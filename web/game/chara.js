@@ -7,7 +7,7 @@
 
 import {GlbBuilder} from './build.js';
 import {parseMdl, lodMeshes, meshArrays, meshSkin} from './mdl.js';
-import {parseMtrl, decodeTex} from './textures.js';
+import {parseMtrl, decodeTex, resize} from './textures.js';
 import {readSkeleton, readPap, splineAnimation} from './havok.js';
 
 const ANIMS = [  // [clip name, file, animation name]
@@ -78,25 +78,37 @@ async function skeleton(repo, race, face, hair) {
 class CharaBuilder extends GlbBuilder {
   constructor(repo, opts, colors) { super(repo, opts); this.colors = colors; }
 
-  /** Character shaders take their colours from the character's settings; these are approximations. */
+  /** Character shaders take their colours from the character's settings; these are approximations. All of them
+   *  get their normal map (red/green; most of the detail is there). */
   async material(path) {
-    const mat = {name: path.slice(path.lastIndexOf('/') + 1), pbrMetallicRoughness: {baseColorFactor: [0.85, 0.85, 0.85, 1], metallicFactor: 0, roughnessFactor: 0.8}};
+    const mat = {name: path.slice(path.lastIndexOf('/') + 1), pbrMetallicRoughness: {baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 0.6}};
     let m;
     try { m = parseMtrl(await this.repo.read(path)); } catch (e) { this.warnings.push(`material ${path}: ${e.message}`); return mat; }
-    const norm = m.textures.find(t => t.endsWith('_norm.tex') || t.endsWith('_n.tex'));
-    const base = m.textures.find(t => t.endsWith('_base.tex') || t.endsWith('_d.tex'));
+    const find = (...ends) => m.textures.find(t => ends.some(e => t.endsWith(e)));
+    const norm = find('_norm.tex', '_n.tex'), base = find('_base.tex', '_d.tex'), mask = find('_mask.tex');
     mat.extras = {shader: m.shader};
     const lin = c => [...c.map(srgb), 1];
+    if (norm && m.shader !== 'iris.shpk') {
+      try { mat.normalTexture = {index: await this.image(norm, 'normal')}; } catch (e) { this.warnings.push(`normal ${norm}: ${e.message}`); }
+    }
     if (m.shader === 'skin.shpk') {
+      // The base texture is already skin coloured; the skin colour setting only nudges it.
       if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgb')};
       mat.pbrMetallicRoughness.baseColorFactor = lin(this.colors.skin);
+      mat.pbrMetallicRoughness.roughnessFactor = 0.55;
     } else if (m.shader === 'hair.shpk') {
-      // Hair, tail, brows and lashes: colour from the settings, cut out by the normal map's alpha.
+      // Hair, tail, brows and lashes: the hair colour, shaded strand by strand by the mask's alpha and cut out by
+      // the normal map's alpha.
       mat.pbrMetallicRoughness.baseColorFactor = lin(this.colors.hair);
+      mat.pbrMetallicRoughness.roughnessFactor = 0.45;
       if (norm) {
-        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${norm}|alpha`, async () => {
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${norm}|${mask}|hair`, async () => {
           const img = decodeTex(await this.repo.read(norm)), d = img.data;
-          for (let i = 0; i < d.length; i += 4) { d[i] = d[i + 1] = d[i + 2] = 255; }
+          const shade = mask ? resize(decodeTex(await this.repo.read(mask)), img.width, img.height).data : null;
+          for (let i = 0; i < d.length; i += 4) {
+            const v = shade ? Math.round(255 * (0.45 + 0.55 * shade[i + 3] / 255)) : 255;
+            d[i] = d[i + 1] = d[i + 2] = v;
+          }
           return img;
         }, 'png')};
         mat.alphaMode = 'MASK'; mat.alphaCutoff = 0.5; mat.doubleSided = true;
@@ -104,10 +116,12 @@ class CharaBuilder extends GlbBuilder {
     } else if (m.shader === 'iris.shpk') {
       if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgb')};
       mat.pbrMetallicRoughness.baseColorFactor = lin(this.colors.eyes);
+      mat.pbrMetallicRoughness.roughnessFactor = 0.2;
     } else if (base) {
       mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgba')};
     } else {
-      mat.pbrMetallicRoughness.baseColorFactor = lin(this.colors.cloth);
+      mat.pbrMetallicRoughness.baseColorFactor = lin(this.colors.cloth);  // the colour is in the material's colour table
+      mat.pbrMetallicRoughness.roughnessFactor = 0.75;
     }
     return mat;
   }
@@ -162,7 +176,7 @@ class CharaBuilder extends GlbBuilder {
 export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   const race = spec.race ?? 801, r = pad4(race), face = spec.face ?? 1, hair = spec.hair ?? 1, tail = spec.tail ?? 1;
   const female = Math.floor(race / 100) % 2 === 0, gear = female ? 201 : 101, g = pad4(gear);
-  const colors = {skin: [0.92, 0.78, 0.68], hair: [0.32, 0.2, 0.14], eyes: [0.45, 0.7, 0.35], cloth: [0.85, 0.85, 0.85], ...spec.colors};
+  const colors = {skin: [1, 1, 1], hair: [0.32, 0.2, 0.14], eyes: [0.45, 0.7, 0.35], cloth: [0.85, 0.85, 0.85], ...spec.colors};
   const b = new CharaBuilder(repo, {encodeImage, images}, colors);
   const sk = await skeleton(repo, race, face, hair);
 

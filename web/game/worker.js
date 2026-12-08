@@ -11,6 +11,7 @@ import {encodeImage} from './encode.js';
 
 const FORMAT = 1;  // bump when the builder's output changes, so old cached files are not used
 const PREFIX = 'plot-planner-game/';
+const CHARA_FORMAT = 2;  // bump when chara.js output changes (characters only, the furniture cache stays)
 let lib = null, store = null, version = null;
 const inflight = new Map();  // cache key -> Promise, so the same model asked for twice is built once
 
@@ -73,7 +74,7 @@ const OPS = {
     return cached(`model/${itemId}-${materialItem || 0}.glb`, 'model/gltf-binary', () => lib.model(itemId, materialItem || null));
   },
   async character(spec) {
-    return cached(`character/${await digest(spec)}.glb`, 'model/gltf-binary', () => lib.character(spec));
+    return cached(`character/${CHARA_FORMAT}-${await digest(spec)}.glb`, 'model/gltf-binary', () => lib.character(spec));
   },
   async shell(spec) {
     const key = {houseSize: spec.houseSize, interiorFixture: spec.interiorFixture ?? [],

@@ -176,7 +176,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
 - We read them by scanning for type-3 objects with a plausible transform and parameters (`sgb.lights`).
 - Falloff (as the editor draws it): full strength at the lamp, fading to zero at its reach, `(1 - d / reach) ^ attenuation`, with attenuation the +52 value (2 or 3). Inverse-distance falloff instead put a burnt spot on anything right next to a lamp, e.g. the Heavenly Ornamental Array, whose light hangs 21 cm in front of it.
 - Typical values: ceiling lamp = point, intensity 4, range 1. Window = plane, 10, cone 50°, following the daylight.
-- A plane light's scale is the rectangle's size: a house window's is 0.7 × 1.0 m, in front of the glass. The editor draws them as three.js area lights (`RectAreaLight`), a soft glow from the whole window; area lights cast no shadows.
+- A plane light's scale is the rectangle's size: a house window's is 0.7 × 1.0 m, in front of the glass. The editor draws them as three.js area lights (`RectAreaLight`), a soft glow from the whole window; area lights cast no shadows. The intensity is taken as the light's total, spread over the rectangle: Fool's Threshold's plane light is 2.5 m square and gives no more light than a window.
 - The interior level `bg.lgb` itself only has one helper light under the house. The room light comes from the fixtures and furniture.
 - Exported as glTF `KHR_lights_punctual` inside each model, with the raw game values in `extras.game`. The editor maps them to three.js units (`LIGHT_SCALE`, `RANGE_SCALE` in `web/index.html`, tuned by eye).
 - The editor uses linear falloff (`decay = 1`) rather than physical inverse-square. The game's lights are soft and wide, and inverse-square left dark gaps between lamps.

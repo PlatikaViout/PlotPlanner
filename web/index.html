@@ -453,7 +453,10 @@ function applyLighting() {
 function setupGameLight(l, room) {
   const g = l.userData.game || {}; // raw game values from the glb (KHR_lights_punctual extras)
   l.userData.room = room;  // house fixture (room level) or placed furniture (furniture level)
-  l.userData.baseIntensity = l.intensity = (g.intensity ?? 1) * (LIGHT_SCALE[g.type] ?? 4);
+  l.userData.baseIntensity = l.intensity = (g.intensity ?? 1) * (LIGHT_SCALE[g.type] ?? 4)
+    // Plane lights: the game's intensity is the light's total, spread over the rectangle (a 2.5 m square, as on Fool's
+    // Threshold, gives as much light as a 0.7 × 1 m house window, not nine times as much).
+    * (l.isRectAreaLight ? 0.7 / Math.max(l.width * l.height, 0.01) : 1);
   l.distance = Math.max(2, (g.range || 1) * RANGE_SCALE);
   l.decay = g.attenuation || 2;  // the game's attenuation exponent (see the falloff above)
   if (l.isSpotLight) {  // after cloning, point the light at its own (cloned) target child again
@@ -2145,12 +2148,29 @@ function shadowsStep(now) {
 // So when that changes, the shaders are compiled with the browser's parallel compile (compileAsync) and the view
 // keeps its last picture until they are ready; a save that is still loading lamp by lamp is waited out first.
 const warm = {sig: null, pending: null, since: 0, busy: false};
-function lightingShape() {
-  let p = 0, s = 0, ps = 0, ss = 0, a = 0;
-  for (const l of gameLights) if (l.visible && l.intensity) {
-    if (l.isSpotLight) { s++; ss += l.castShadow; } else if (l.isPointLight) { p++; ps += l.castShadow; } else if (l.isRectAreaLight) a++;
+// Spare lights: placing or deleting a lamp would change the number of lights and so rebuild every shader (the
+// "Preparing the lighting" wait). So the shaders are built for the lamps in use rounded up to a step, and dark,
+// far-away spare lights fill the gap: a new lamp takes a spare's place and nothing is rebuilt until a step fills.
+const SPARE_STEP = {point: 8, spot: 4, rect: 4};
+const spares = {point: [], spot: [], rect: []};
+const spareRoot = new THREE.Group(); spareRoot.position.set(0, -1e4, 0); scene.add(spareRoot);
+const newSpare = {point: () => new THREE.PointLight(0, 0, 0.01), spot: () => new THREE.SpotLight(0, 0, 0.01), rect: () => new THREE.RectAreaLight(0, 0, 0.01, 0.01)};
+function padLights(n) {
+  for (const k of ['point', 'spot', 'rect']) {
+    const want = !lit ? 0 : (Math.floor(n[k] / SPARE_STEP[k]) + 1) * SPARE_STEP[k] - n[k];  // always at least one spare
+    while (spares[k].length < want) { const l = newSpare[k](); l.visible = false; spares[k].push(l); spareRoot.add(l); }
+    spares[k].forEach((l, i) => { l.visible = i < want; });
   }
-  return `${p} ${s} ${ps} ${ss} ${a} ${!!scene.environment} ${renderer.toneMapping} ${lit && useAO}`;
+}
+function lightingShape() {
+  // Counted as three.js counts them: every visible light, whatever its strength.
+  const n = {point: 0, spot: 0, rect: 0}; let ps = 0, ss = 0;
+  for (const l of gameLights) if (l.visible) {
+    if (l.isSpotLight) { n.spot++; ss += l.castShadow; } else if (l.isPointLight) { n.point++; ps += l.castShadow; } else if (l.isRectAreaLight) n.rect++;
+  }
+  padLights(n);
+  const pad = k => n[k] + spares[k].filter(l => l.visible).length;
+  return `${pad('point')} ${pad('spot')} ${ps} ${ss} ${pad('rect')} ${!!scene.environment} ${renderer.toneMapping} ${lit && useAO}`;
 }
 function shadersReady(now) {
   if (warm.busy) return false;

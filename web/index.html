@@ -29,7 +29,7 @@ canvas{display:block}
 .form-select,.form-control{background-color:var(--chrome-2);border-color:var(--line)}
 .form-select:focus,.form-control:focus{border-color:var(--accent);box-shadow:none}
 #hLevels{display:flex;margin:.6rem 0 .5rem} #hLevels .btn{flex:1;border-color:var(--line);white-space:nowrap;--bs-btn-padding-x:.3rem}
-#expoRow label{display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%} #expoRow .form-range{flex:1}
+#expoRow label{display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%} #expoRow .form-range{flex:1} #expoRow label>span{flex:none;width:4.8rem}
 .form-range::-webkit-slider-thumb{background:var(--accent)} .form-range::-moz-range-thumb{background:var(--accent)}
 #dyeNow{display:inline-block;width:.9rem;height:.9rem;vertical-align:-.15rem;margin-right:.35rem;box-shadow:0 0 0 1px #000}
 #dyeRow .btn-tool{border-color:var(--line)}
@@ -121,8 +121,8 @@ canvas{display:block}
 <label for="hFloor">Floor</label><select id="hFloor" class="form-select form-select-sm"></select>
 <label for="hLight">Lights</label><select id="hLight" class="form-select form-select-sm" title="Ceiling lights on this floor"></select></div>
 <div id="houseStat" class="small text-body-secondary mt-1"></div></section>
-<section id="expoRow" hidden><h6><i class="fa-regular fa-lightbulb"></i>Lighting</h6><label title="House lights and ambient light, like the in-game light level">Room <input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
-<label title="Lamps and glowing parts of furniture">Furniture <input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label></section>
+<section id="expoRow" hidden><h6><i class="fa-regular fa-lightbulb"></i>Lighting</h6><label title="House lights and ambient light, like the in-game light level"><span>Room</span><input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
+<label title="Lamps and glowing parts of furniture"><span>Furniture</span><input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label></section>
 <section id="dyeRow" hidden><h6><i class="fa-solid fa-palette"></i>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
 <div id="dyes" hidden></div></section>
 <section id="posRow" hidden><h6><i class="fa-solid fa-location-crosshairs"></i>Position</h6>

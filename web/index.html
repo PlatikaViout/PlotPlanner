@@ -1055,8 +1055,19 @@ function findFloor(from) {
 // ---------- First-person walk mode ----------
 // A jump about 1.5 m high and 0.67 s long; the game's jump animation (jumpAir, 0.97 s) is sped up to fit it.
 const EYE = 1.55, RADIUS = 0.3, STEP = 0.45, GRAVITY = 27, JUMP = 9;
+// The feet stand on a disc, not a point: the floor is looked for under the middle and a ring around it, and the
+// highest floor found is stood on, so small gaps (between floor tiles, furniture, stair parts) aren't fallen into.
+const FOOT = 0.25, FOOT_RING = Array.from({length: 8}, (_, i) => [Math.cos(i * Math.PI / 4) * FOOT, Math.sin(i * Math.PI / 4) * FOOT]);
+function findGround(feet, len) {
+  let best = null;
+  for (const [x, z] of [[0, 0], ...FOOT_RING]) {
+    const r = castFirst(new THREE.Vector3(feet.x + x, feet.y + STEP, feet.z + z), DOWN, len);
+    if (r && (!best || r.point.y > best.point.y)) best = r;
+  }
+  return best;
+}
 const RUN = 4.5, WALK = 1.8;  // m/s: what the game's run and walk animations are made for
-const player = {feet: new THREE.Vector3(), vy: 0, grounded: false, jumped: false};
+const player = {feet: new THREE.Vector3(), vy: 0, grounded: false, jumped: false, air: new THREE.Vector3(), facing: null};
 const keys = {};
 let walking = false;
 addEventListener('keydown', e => {
@@ -1114,7 +1125,7 @@ function toggleWalk() {
     // below the camera is stood on at once instead of fallen through.
     const under = castFirst(cam.position, DOWN, EYE);
     player.feet.copy(cam.position).setY(under ? under.point.y : cam.position.y - EYE);
-    player.vy = 0; player.grounded = false; player.start = cam.position.clone(); player.startFeet = player.feet.clone(); player.viewY = player.feet.y;
+    player.vy = 0; player.grounded = false; player.air.set(0, 0, 0); player.start = cam.position.clone(); player.startFeet = player.feet.clone(); player.viewY = player.feet.y;
     cam.position.setY(player.feet.y + EYE);
     showKeys(WALK_HELP);
     fly.sync(); chara.yaw = fly.yaw + Math.PI; chara.faceYaw = undefined;  // facing where the camera looks
@@ -1155,6 +1166,11 @@ function walkStep(dt) {
   if (keys.KeyW || bothButtons) wish.add(fwd); if (keys.KeyS) wish.sub(fwd);
   if (keys.KeyD) wish.add(right); if (keys.KeyA) wish.sub(right);
   if (wish.lengthSq()) wish.normalize().multiplyScalar((keys.ShiftLeft || keys.ShiftRight ? WALK : RUN) * dt);
+  // In the air (a jump, or off a ledge) the move keeps the speed and direction it had when the feet left the ground,
+  // as in the game; the keys only turn the character (thirdPerson faces player.facing).
+  player.facing = !player.grounded && wish.lengthSq() ? Math.atan2(wish.x, wish.z) : null;
+  if (player.grounded) player.air.copy(wish).divideScalar(Math.max(dt, 1e-4));
+  else wish.copy(player.air).multiplyScalar(dt);
   player.feet.add(collideHorizontal(wish));
 
   // Gravity, step-up and floors (stairs are just many small steps).
@@ -1168,7 +1184,7 @@ function walkStep(dt) {
   }
   // Walking off a step down stays on the ground: from the ground, the floor is looked for up to a step below.
   const below = wasGrounded && player.vy <= 0 ? STEP : 0;
-  const ground = castFirst(player.feet.clone().setY(player.feet.y + STEP), DOWN, STEP + Math.max(0, -dy) + below + 0.02);
+  const ground = findGround(player.feet, STEP + Math.max(0, -dy) + below + 0.02);
   if (ground && player.vy <= 0) {
     player.feet.y = ground.point.y; player.vy = 0; player.grounded = true; player.jumped = false;
   } else {
@@ -1177,7 +1193,7 @@ function walkStep(dt) {
   // Walked, jumped or fell out of the house (or started outside it): back in.
   const box = walkBounds();
   if (box && !box.containsPoint(player.feet)) {
-    player.feet.copy(insideSpot(box)); player.vy = 0; player.grounded = false; player.jumped = false;
+    player.feet.copy(insideSpot(box)); player.vy = 0; player.grounded = false; player.jumped = false; player.air.set(0, 0, 0);
     chara.last.copy(player.feet); chara.airTime = 0;
     player.viewY = player.feet.y;
   } else if (!box && player.feet.y < -200) { cam.position.copy(player.start); toggleWalk(); return; }  // fell into the void: back to the start
@@ -1254,7 +1270,8 @@ function thirdPerson(dt) {
   chara.last.copy(player.feet);
   // Face where it moves, and finish the turn after the keys are let go (a short tap of S still turns it fully
   // around to face the camera, as in the game).
-  if (speed > 0.3) chara.faceYaw = Math.atan2(moved.x, moved.z);
+  if (player.facing !== null) chara.faceYaw = player.facing;  // in the air: where the keys point
+  else if (speed > 0.3 && player.grounded) chara.faceYaw = Math.atan2(moved.x, moved.z);
   if (chara.faceYaw !== undefined) {
     let d = chara.faceYaw - chara.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
     chara.yaw += d * Math.min(1, dt * 16);
@@ -2061,7 +2078,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); if (sel) dyeItem(sel, null); };
 
-window.__v = {get shadows() { return shadows; }, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, doorsStep, refreshColliders, get walking() { return walking; },
+window.__v = {get shadows() { return shadows; }, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, doorsStep, refreshColliders, get walking() { return walking; },
   toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();

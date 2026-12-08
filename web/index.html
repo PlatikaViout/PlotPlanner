@@ -267,17 +267,25 @@ let drag = null;  // {x, y, moved} while the right or middle button is held
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
 // The left button is for items (select, gizmo); the right or middle button turns the camera, in fly and walk mode.
 renderer.domElement.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });  // no autoscroll
+// While turning, the pointer is locked (hidden, and it can't run off onto another screen); it comes back where it was.
 renderer.domElement.addEventListener('pointerdown', e => {
   if (e.button !== 1 && e.button !== 2) return;
   fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; renderer.domElement.setPointerCapture(e.pointerId);
+  renderer.domElement.requestPointerLock?.()?.catch?.(() => {});
 });
 renderer.domElement.addEventListener('pointermove', e => {
   if (!drag) return;
-  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  const locked = document.pointerLockElement === renderer.domElement;
+  const dx = locked ? e.movementX : e.clientX - drag.x, dy = locked ? e.movementY : e.clientY - drag.y;
+  drag.x = e.clientX; drag.y = e.clientY;
   drag.moved += Math.abs(dx) + Math.abs(dy);
   fly.yaw -= dx * 0.004; fly.pitch = THREE.MathUtils.clamp(fly.pitch - dy * 0.004, -1.55, 1.55); fly.apply();  // walk mode looks the same way
 });
-renderer.domElement.addEventListener('pointerup', e => { if (e.button === 1 || e.button === 2) drag = null; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (e.button !== 1 && e.button !== 2) return;
+  drag = null;
+  if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+});
 renderer.domElement.addEventListener('wheel', e => {
   e.preventDefault();
   if (walking) { if (view === 'third') chara.dist = THREE.MathUtils.clamp(chara.dist * (e.deltaY > 0 ? 1.15 : 1 / 1.15), 0.8, 8); return; }
@@ -786,9 +794,10 @@ function findFloor(from) {
 }
 
 // ---------- First-person walk mode ----------
-const EYE = 1.55, RADIUS = 0.3, STEP = 0.45, GRAVITY = 20, JUMP = 5.5;
+// A jump about 1 m high and 0.9 s long: the game's jump animation (jumpAir, 0.97 s) plays through, as in the game.
+const EYE = 1.55, RADIUS = 0.3, STEP = 0.45, GRAVITY = 9.9, JUMP = 4.45;
 const RUN = 4.5, WALK = 1.8;  // m/s: what the game's run and walk animations are made for
-const player = {feet: new THREE.Vector3(), vy: 0, grounded: false};
+const player = {feet: new THREE.Vector3(), vy: 0, grounded: false, jumped: false};
 const keys = {};
 let walking = false;
 addEventListener('keydown', e => {
@@ -885,16 +894,19 @@ function walkStep(dt) {
   player.feet.add(collideHorizontal(wish));
 
   // Gravity, step-up and floors (stairs are just many small steps).
-  if (player.grounded && keys.Space) { player.vy = JUMP; player.grounded = false; }
+  const wasGrounded = player.grounded;
+  if (player.grounded && keys.Space) { player.vy = JUMP; player.grounded = false; player.jumped = true; }
   player.vy -= GRAVITY * dt;
   let dy = player.vy * dt;
   if (dy > 0) {  // head bump
     const ceil = castFirst(player.feet.clone().setY(player.feet.y + EYE), UP, dy + 0.15);
     if (ceil) { dy = Math.max(0, ceil.dist - 0.15); player.vy = 0; }
   }
-  const ground = castFirst(player.feet.clone().setY(player.feet.y + STEP), DOWN, STEP + Math.max(0, -dy) + 0.02);
+  // Walking off a step down stays on the ground: from the ground, the floor is looked for up to a step below.
+  const below = wasGrounded && player.vy <= 0 ? STEP : 0;
+  const ground = castFirst(player.feet.clone().setY(player.feet.y + STEP), DOWN, STEP + Math.max(0, -dy) + below + 0.02);
   if (ground && player.vy <= 0) {
-    player.feet.y = ground.point.y; player.vy = 0; player.grounded = true;
+    player.feet.y = ground.point.y; player.vy = 0; player.grounded = true; player.jumped = false;
   } else {
     player.feet.y += dy; player.grounded = false;
     if (player.feet.y < -50) { cam.position.copy(player.start); toggleWalk(); return; }  // fell out of the house: back to where the walk began
@@ -931,8 +943,10 @@ function loadCharacter() {
     gltf.scene.traverse(o => { if (o.isMesh) o.frustumCulled = false; });  // skinned: the rest-pose bounds don't follow the animation
     chara.root = gltf.scene; chara.mixer = new THREE.AnimationMixer(gltf.scene); chara.actions = {}; chara.cur = null;
     for (const clip of gltf.animations) chara.actions[clip.name] = chara.mixer.clipAction(clip);
-    const land = chara.actions.jumpLand;
-    if (land) { land.setLoop(THREE.LoopOnce); land.clampWhenFinished = true; }
+    for (const name of ['jumpAir', 'jumpLand']) {  // played once; a long fall holds the last frame
+      const a = chara.actions[name];
+      if (a) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
+    }
     scene.add(chara.root); showCharacter();
     const msg = `Character ready in ${((performance.now() - t0) / 1000).toFixed(1)} s (${((t1 - t0) / 1000).toFixed(1)} s building or from cache, ${(buf.byteLength / 1e6).toFixed(1)} MB).`;
     console.info(msg); $('stat').textContent = msg;
@@ -942,10 +956,10 @@ function loadCharacter() {
 // The default character: Moon, a Miqo'te (Keeper of the Moon) from the character creator's appearance bytes, in
 // hairstyle 195 and her glamour ([item, first dye, second dye]: Far Eastern Schoolgirl's Hair Ribbon, Chocobo Pajama
 // Shirt, Isle Vacationer's Wrist Torques, Scion Healer's Halftights, Calfskin Rider's Shoes; dyes 101 Pure White,
-// 2 Ash Grey, 1 Snow White). Neutral colours rather than her own: white hair and tail, no highlights, brown eyes.
+// 2 Ash Grey, 1 Snow White). Neutral colours rather than her own: white hair and tail, no highlights, silver-grey eyes.
 const DEFAULT_CHARA = {customize: [4, 1, 1, 0, 8, 4, 102, 128, 3, 129, 68, 0, 8, 174, 3, 129, 3, 0, 1, 130, 171, 0, 3, 0, 0, 0],
                        hair: 195, gear: [[24602, 101, 2], [40413, 101, 2], [39254, 2, 1], [15943], [32802, 2, 1]],
-                       colors: {hair: [0.93, 0.92, 0.9], highlights: null, eyes: [0.55, 0.4, 0.27]}};
+                       colors: {hair: [0.93, 0.92, 0.9], highlights: null, eyes: [0.68, 0.7, 0.72]}};
 /** What to build: the loaded appearance file (game/appearance.js, in smallclothes) or the default, with the
  *  hairstyle field's number if set. */
 function charaSpec() {
@@ -978,9 +992,14 @@ function thirdPerson(dt) {
     let d = target - chara.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
     chara.yaw += d * Math.min(1, dt * 12);
   }
-  if (!player.grounded) { chara.airTime += dt; if (chara.airTime > 0.12) playAnim('jumpAir', 0.15); }
+  // In the air: the jump animation for a jump or a real fall, not for a short drop (a step, a ledge).
+  if (!player.grounded) {
+    chara.airTime += dt;
+    if (player.jumped) playAnim('jumpAir', 0.1);
+    else if (chara.airTime > 0.3 && chara.cur !== 'jumpAir') { playAnim('jumpAir', 0.15); chara.actions.jumpAir.time = 0.5; }  // a fall: from the arc's way down
+  }
   else {
-    if (chara.airTime > 0.35) { chara.landing = 0.3; playAnim('jumpLand', 0.08); }
+    if (chara.cur === 'jumpAir' && chara.airTime > 0.35) { chara.landing = 0.3; playAnim('jumpLand', 0.08); }
     chara.airTime = 0;
     chara.landing -= dt;
     if (speed > 0.3) playAnim(speed > (RUN + WALK) / 2 ? 'run' : 'walk', 0.2);

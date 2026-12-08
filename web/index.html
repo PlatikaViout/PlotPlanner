@@ -415,11 +415,17 @@ async function setEnvMap(path) {
   roomEnv = pmrem.fromCubemap(cube).texture; cube.dispose();
   applyLighting();
 }
-// Game light units -> three.js. The game's lamps fall off more gently than real (inverse-square) light,
-// so decay is 1 (inverse-distance). Tuned by eye; see docs/FORMATS.md.
+// Game light units -> three.js. Tuned by eye; see docs/FORMATS.md.
+// Falloff: the game's lamps have a fixed reach and an attenuation exponent (2 or 3). Light is full strength at the
+// lamp and fades to nothing at its reach: (1 - distance / reach) ^ attenuation. three.js's own falloff (1 / distance)
+// grows without limit near the lamp, so a lamp sitting just in front of an ornament (Heavenly Ornamental Array)
+// burnt a bright spot onto it. Every light with a reach is a game light, so the shader's falloff is replaced.
+THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace(
+  'float distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );',
+  'if ( cutoffDistance > 0.0 ) return pow( saturate( 1.0 - lightDistance / cutoffDistance ), decayExponent );\n\tfloat distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );');
 const LIGHT_SCALE = {point: 4, spot: 7, plane: 4, line: 2};  // plane: see planeLights
 const RANGE_SCALE = 9;  // metres of reach per game "range" unit; limits light leaking through floors
-const LIGHT_DECAY = 1, AMBIENT_SCALE = 4.8, ENV_SCALE = 0.35;
+const AMBIENT_SCALE = 4.8, ENV_SCALE = 0.35;
 // The house fixtures' lights (windows, ceiling lamps) read too directional at full strength next to the game,
 // which looks flatter: they get half strength, and the ambient probe makes up the difference.
 const ROOM_DIRECT = 0.5;
@@ -449,7 +455,7 @@ function setupGameLight(l, room) {
   l.userData.room = room;  // house fixture (room level) or placed furniture (furniture level)
   l.userData.baseIntensity = l.intensity = (g.intensity ?? 1) * (LIGHT_SCALE[g.type] ?? 4);
   l.distance = Math.max(2, (g.range || 1) * RANGE_SCALE);
-  l.decay = LIGHT_DECAY;
+  l.decay = g.attenuation || 2;  // the game's attenuation exponent (see the falloff above)
   if (l.isSpotLight) {  // after cloning, point the light at its own (cloned) target child again
     let t = l.children.find(c => !c.isLight);
     if (!t) { t = new THREE.Object3D(); t.position.set(0, 0, -1); l.add(t); }

@@ -41,7 +41,7 @@ select{max-width:220px} button.on{background:#4a6;color:#fff} .keys{color:#999;f
 <div class="row"><button id="newBtn" title="Start a new, empty house design">New</button><button id="open" title="Open a MakePlace save (or drag one onto the page)">Open…</button><button id="saveBtn" title="Save (Ctrl+S)">Save</button><button id="saveAsBtn" title="Save under a new name (Ctrl+Shift+S)">Save as…</button><input id="file" type="file" accept=".json" hidden></div>
 <div id="stat">Loading…</div>
 <div id="pick">Click an item to see its name.</div>
-<div class="row" id="editRow"><button id="tMove" class="on" title="Move the selected item (G)">Move (G)</button><button id="tRot" title="Turn the selected item (R)">Rotate (R)</button><span class="sep"></span><button id="snap" title="Snap to the house grid: 10 cm and 15° steps (X)">Snap (X)</button><button id="float" title="Floor items settle onto a surface near their base, as in MakePlace's minimum float height (H)">Settle (H)</button></div>
+<div class="row" id="editRow"><button id="tMove" class="on" title="Move the selected item (G)">Move (G)</button><button id="tRot" title="Turn the selected item (R)">Rotate (R)</button><span class="sep"></span><button id="snap" title="Snap to the house grid: 10 cm and 15° steps (X)">Snap (X)</button><button id="float" title="As in MakePlace: floor items settle onto the floor near their base (minimum float height), wall-mounted items onto a wall just behind them (H)">Settle (H)</button></div>
 <div class="row"><button id="houseBtn" title="The house itself: style, size, walls, floors, lights, door and windows">House</button><span class="sep"></span><button id="walk" title="Walk around the house (F)">Walk (F)</button><button id="lit" title="The game's own lighting (L)">Lit (L)</button><button id="helpBtn" title="Show or hide the controls">?</button></div>
 <div id="expoRow" class="row"><label title="House lights (ceiling lamps, windows) and ambient light, like the in-game lighting level">Room <input id="roomLvl" type="range" min="0" max="2" step="0.05" value="1"></label>
 <label title="Lights and glow of placed furniture">Furniture <input id="furnLvl" type="range" min="0" max="2" step="0.05" value="1"></label></div>
@@ -398,6 +398,8 @@ const modelKey = x => `${x.itemId}-${x.properties?.material?.itemId || 0}`;
 // MakePlace gives it to items it tags FloorSnap, which are, nearly one for one, the game's furnishings, tables
 // and rugs (HousingFurniture categories 12, 13, 16).
 const FLOOR_SNAP = new Set([12, 13, 16]);
+// Wall-mounted items (category 15, MakePlace's WallSnap) settle onto walls instead: see wallTarget().
+const WALL_SNAP = 15;
 function minFloatOf(p) {
   if (p.userData.minFloat === undefined) {
     p.updateMatrixWorld(true);
@@ -414,7 +416,8 @@ function makeItem(p, x) {
   o.scale.set(t.scale[0], t.scale[2], t.scale[1]);
   const color = x.properties?.color;
   const info = catalog.get(x.itemId);
-  o.userData = {isItem: true, id: x.itemId, name: x.name || info?.name, color, minFloat: minFloatOverride.get(x.itemId) ?? (FLOOR_SNAP.has(info?.category) ? minFloatOf(p) : 0)};
+  o.userData = {isItem: true, id: x.itemId, name: x.name || info?.name, color, minFloat: minFloatOverride.get(x.itemId) ?? (FLOOR_SNAP.has(info?.category) ? minFloatOf(p) : 0),
+                wallSnap: info?.category === WALL_SNAP};
   const hex = color ? color.slice(0, 6) : catalog.get(x.itemId)?.defaultColor;  // dye, else the default stain
   applyDye(o, hex ? new THREE.Color('#' + hex) : null);
   o.traverse(l => l.isLight && setupGameLight(l, false));
@@ -818,8 +821,9 @@ let sel = null, gizmoUsed = false, snapOn = localStorage.getItem('snap') === '1'
 const SNAP_MOVE = 0.1, SNAP_TURN = THREE.MathUtils.degToRad(15);
 const undoStack = [], redoStack = [], dirty = new Set();  // dirty: items whose transform must be written on save
 
-// The selected item is tinted instead of boxed. Floor items, while Settle is on: red if letting go here would move
-// it (onto the floor), green if it stays put (already on the floor, or floating). Other items, or Settle off: yellow.
+// The selected item is tinted instead of boxed. Floor and wall-mounted items, while Settle is on: red if letting go
+// here would move it (onto the floor, or against a wall), green if it stays put (already there, or floating).
+// Other items, or Settle off: yellow.
 const TINT_SNAP = new THREE.Color(0xdd3333), TINT_FLOAT = new THREE.Color(0x22cc55), TINT_SEL = new THREE.Color(0xddaa22);
 let tinted = null, tintedObj = null;  // [[mesh, its own material]] while the selected item wears tinted copies
 function tint(o, color) {
@@ -851,8 +855,15 @@ function untint() {
 }
 function showSettle() {
   if (!sel) return untint();
-  if (!floatOn || !sel.userData.minFloat) return tint(sel, TINT_SEL);
-  const t = settleTarget(sel), moves = t && Math.abs(t.y - sel.getWorldPosition(new THREE.Vector3()).y) > 0.005;
+  if (!floatOn || !(sel.userData.minFloat || sel.userData.wallSnap)) return tint(sel, TINT_SEL);
+  let moves;
+  if (sel.userData.wallSnap) {
+    const t = wallTarget(sel);
+    moves = t && (t.pos.distanceTo(sel.getWorldPosition(new THREE.Vector3())) > 0.005 || t.quat.angleTo(sel.getWorldQuaternion(new THREE.Quaternion())) > 0.005);
+  } else {
+    const t = settleTarget(sel);
+    moves = t && Math.abs(t.y - sel.getWorldPosition(new THREE.Vector3()).y) > 0.005;
+  }
   tint(sel, moves ? TINT_SNAP : TINT_FLOAT);
 }
 function select(o) {
@@ -908,8 +919,51 @@ function settleTarget(o) {
   p.y = Math.round(hit.point.y * 100) / 100;  // MakePlace rounds the height to whole centimetres
   return p;
 }
+// Wall-mounted items: their model's origin is the middle of their back, and they face +Z. Let go with a wall less
+// than WALL_REACH behind their back, facing within WALL_ANGLE of straight out of it, they turn to face straight
+// out and their back goes flat against it, at the same height and the same place along the wall. Items whose back
+// is sunk into a wall are left as they are: recessing windows and the like into walls is a common trick.
+// Walls are the house's own and partitions (which take wall-mounted items in game), never other furniture.
+const WALL_REACH = 0.3, WALL_ANGLE = Math.cos(THREE.MathUtils.degToRad(45));
+function wallMeshes(o) {
+  const mine = new Set(); for (const x of family(o)) x.traverse(m => mine.add(m));
+  const walls = new Set();
+  shell?.traverse(m => m.isMesh && !floorMeshes.has(m) && walls.add(m));
+  for (const x of objs) if (!mine.has(x) && /partition/i.test(x.userData.name || '')) x.traverse(m => m.isMesh && walls.add(m));
+  return walls;
+}
+/** A wall's side facing `toward` (horizontal unit vector), or null if the hit isn't a wall (floor, ceiling, slope). */
+function wallSide(hit, toward) {
+  if (!hit || Math.abs(hit.normal.y) > 0.3) return null;
+  const n = hit.normal.clone().setY(0).normalize();
+  return n.dot(toward) < 0 ? n.negate() : n;
+}
+/** Where a wall-mounted item would settle: {pos, quat} (world) against the wall behind it, or null. */
+function wallTarget(o) {
+  if (!o.userData.wallSnap) return null;
+  const p = o.getWorldPosition(new THREE.Vector3());
+  const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion())).setY(0);
+  if (fwd.lengthSq() < 1e-6) return null;
+  fwd.normalize();
+  const back = fwd.clone().negate(), walls = wallMeshes(o), EPS = 0.002;
+  // Sunk in: a wall's room side lies just in front of the back.
+  const front = castFirst(p.clone().addScaledVector(fwd, WALL_REACH), back, WALL_REACH - EPS, 0, null, walls);
+  if (front && wallSide(front, fwd)?.dot(fwd) > WALL_ANGLE && front.normal.clone().setY(0).normalize().dot(fwd) > 0) return null;
+  const hit = castFirst(p.clone().addScaledVector(fwd, EPS), back, WALL_REACH + EPS, 0, null, walls), n = wallSide(hit, fwd);
+  if (!n || n.dot(fwd) < WALL_ANGLE) return null;  // no wall behind, or turned too far from it
+  const pos = p.clone().addScaledVector(n, -p.clone().sub(hit.point).dot(n));  // straight onto the wall's plane
+  return {pos, quat: new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(n.x, n.z))};
+}
 function settle(o) {
-  const p = floatOn && settleTarget(o);
+  if (!floatOn) return;
+  if (o.userData.wallSnap) {
+    const t = wallTarget(o);
+    if (!t) return;
+    o.position.copy(o.parent.worldToLocal(t.pos));
+    o.quaternion.copy(o.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(t.quat));
+    return;
+  }
+  const p = settleTarget(o);
   if (p) o.position.copy(o.parent.worldToLocal(p));
 }
 
@@ -940,7 +994,7 @@ tc.addEventListener('dragging-changed', e => {
     dragState = {before: snapshot(sel),
       rel: fam.slice(1).map(x => { x.updateMatrix(); return [x, inv.clone().multiply(x.matrix)]; })};
   } else if (dragState) {
-    if (tc.mode === 'translate') { settle(sel); moveAttachments(); }  // let go: settle onto the floor if near it
+    if (tc.mode === 'translate') { settle(sel); moveAttachments(); }  // let go: settle onto the floor or wall if near it
     showSettle();
     const after = snapshot(sel), before = dragState.before;
     if (after.some(([x, p, q], i) => !p.equals(before[i][1]) || !q.equals(before[i][2]))) {
@@ -1298,7 +1352,7 @@ function showDye() {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); if (sel) dyeItem(sel, null); };
 
-window.__v = {openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
+window.__v = {wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
   toggleLit, gameLights, glowMats, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();

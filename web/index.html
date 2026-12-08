@@ -121,7 +121,10 @@ canvas{display:block}
 <aside id="list" class="dock"><div id="listHead"><button id="tabPlaced" class="tab on" title="Items in this house">Placed <span id="count"></span></button><button id="tabCat" class="tab" title="All housing items. Click one to place it.">Catalog</button></div><button id="listHide" class="fold" title="Hide the list"><i class="fa-solid fa-chevron-right"></i></button>
 <input id="filter" class="form-control form-control-sm" placeholder="Search" spellcheck="false"><div id="cats" hidden></div><div id="items"></div></aside>
 <footer id="foot"><span id="stat">Loading…</span><span id="pick">Click an item to select it.</span><span>Game version <span id="gameVer">–</span> · <button id="gameBtn" title="Use a different game folder">change folder</button></span></footer>
-<div id="settings" hidden><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div></div>
+<div id="settings" hidden><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div>
+<h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
+<div class="btn-group w-100 mb-2"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
+<select id="charaRace" class="form-select form-select-sm" title="Who you walk around as in third person"><option value="801">Miqo'te, female</option><option value="701">Miqo'te, male</option></select></div>
 <div id="drop">Drop a MakePlace save to open it</div>
 <div id="gameDlg" hidden><div class="box">
 <h5 class="mb-3">Choose your game folder</h5>
@@ -259,7 +262,8 @@ renderer.domElement.addEventListener('pointermove', e => {
 });
 renderer.domElement.addEventListener('pointerup', e => { if (e.button === 1 || e.button === 2) drag = null; });
 renderer.domElement.addEventListener('wheel', e => {
-  if (walking) return; e.preventDefault();
+  e.preventDefault();
+  if (walking) { if (view === 'third') chara.dist = THREE.MathUtils.clamp(chara.dist * (e.deltaY > 0 ? 1.15 : 1 / 1.15), 0.8, 8); return; }
   cam.position.addScaledVector(cam.getWorldDirection(new THREE.Vector3()), -Math.sign(e.deltaY) * 0.8);
 }, {passive: false});
 function flyStep(dt) {
@@ -766,6 +770,7 @@ function findFloor(from) {
 
 // ---------- First-person walk mode ----------
 const EYE = 1.55, RADIUS = 0.3, STEP = 0.45, GRAVITY = 20, JUMP = 5.5;
+const RUN = 4.5, WALK = 1.8;  // m/s: what the game's run and walk animations are made for
 const player = {feet: new THREE.Vector3(), vy: 0, grounded: false};
 const keys = {};
 let walking = false;
@@ -790,14 +795,15 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.repeat) return;
   if (e.code === 'KeyF') toggleWalk();
+  if (e.code === 'KeyV') setView(view === 'third' ? 'first' : 'third');
   if (e.code === 'KeyL') toggleLit();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 $('walk').onclick = e => { e.currentTarget.blur(); toggleWalk(); };
 const WALK_HELP = [
-  ['W A S D', 'Walk'], ['Shift', 'Run'], ['Space', 'Jump'],
-  ['Right-drag', 'Look around (middle button too)'],
+  ['W A S D', 'Run'], ['Shift', 'Walk'], ['Space', 'Jump'],
+  ['Right-drag', 'Look around (middle button too)'], ['V', 'First or third person'], ['Wheel', 'Camera closer or further (third person)'],
   ['Click', 'Select an item'],
   ['G', 'Move mode'], ['R', 'Rotate mode'], ['Del', 'Delete'], ['Ctrl+Z', 'Undo'],
   ['F', 'Back to flying']];
@@ -821,10 +827,14 @@ function toggleWalk() {
     player.vy = 0; player.grounded = false; player.start = cam.position.clone();
     cam.position.setY(player.feet.y + EYE);
     showKeys(WALK_HELP);
+    fly.sync(); chara.yaw = fly.yaw + Math.PI;  // facing where the camera looks
+    chara.last.copy(player.feet); chara.airTime = 0;
+    if (view === 'third') loadCharacter();
   } else {
     fly.sync();  // keep the view: fly on from exactly where you were standing
     showKeys(FLY_HELP);
   }
+  showCharacter();
 }
 
 /** Slide a horizontal move vector `d` along walls hit at knee/waist/head height. */
@@ -854,7 +864,7 @@ function walkStep(dt) {
   const wish = new THREE.Vector3();
   if (keys.KeyW) wish.add(fwd); if (keys.KeyS) wish.sub(fwd);
   if (keys.KeyD) wish.add(right); if (keys.KeyA) wish.sub(right);
-  if (wish.lengthSq()) wish.normalize().multiplyScalar((keys.ShiftLeft || keys.ShiftRight ? 6 : 3) * dt);
+  if (wish.lengthSq()) wish.normalize().multiplyScalar((keys.ShiftLeft || keys.ShiftRight ? WALK : RUN) * dt);
   player.feet.add(collideHorizontal(wish));
 
   // Gravity, step-up and floors (stairs are just many small steps).
@@ -874,6 +884,91 @@ function walkStep(dt) {
   }
   cam.position.set(player.feet.x, player.feet.y + EYE, player.feet.z);
 }
+
+// ---------- Third person: the player's character, built from the game (game/chara.js) ----------
+// The character stands where the walk-mode player's feet are, turns to where it moves, and plays the game's idle,
+// run, walk and jump animations. The camera follows behind it (right-drag turns it, the wheel zooms) and comes in
+// closer rather than going through walls.
+let view = localStorage.getItem('walkView') ?? 'third';
+const chara = {root: null, mixer: null, actions: {}, cur: null, loading: null, race: +(localStorage.getItem('charaRace') ?? 801),
+               yaw: 0, dist: 3, airTime: 0, landing: 0, last: new THREE.Vector3()};
+function setView(v) {
+  view = v; localStorage.setItem('walkView', v);
+  $('view1').classList.toggle('on', v === 'first'); $('view3').classList.toggle('on', v === 'third');
+  if (walking && v === 'third') loadCharacter();
+  if (walking && v === 'first') cam.position.set(player.feet.x, player.feet.y + EYE, player.feet.z);
+  showCharacter();
+}
+function showCharacter() { if (chara.root) chara.root.visible = walking && view === 'third'; }
+/** Load the character once (built in the worker, cached in the browser like the furniture). */
+function loadCharacter() {
+  if (chara.loading || !game) return chara.loading;
+  const t0 = performance.now(), race = chara.race;
+  $('stat').textContent = 'Loading your character…';
+  chara.loading = (async () => {
+    const buf = await game.character({race});
+    const t1 = performance.now();
+    const gltf = await parseGlb(buf);
+    if (race !== chara.race) return;  // changed while loading
+    gltf.scene.traverse(o => { if (o.isMesh) o.frustumCulled = false; });  // skinned: the rest-pose bounds don't follow the animation
+    chara.root = gltf.scene; chara.mixer = new THREE.AnimationMixer(gltf.scene); chara.actions = {}; chara.cur = null;
+    for (const clip of gltf.animations) chara.actions[clip.name] = chara.mixer.clipAction(clip);
+    const land = chara.actions.jumpLand;
+    if (land) { land.setLoop(THREE.LoopOnce); land.clampWhenFinished = true; }
+    scene.add(chara.root); showCharacter();
+    const msg = `Character ready in ${((performance.now() - t0) / 1000).toFixed(1)} s (${((t1 - t0) / 1000).toFixed(1)} s building or from cache, ${(buf.byteLength / 1e6).toFixed(1)} MB).`;
+    console.info(msg); $('stat').textContent = msg;
+  })().catch(e => { chara.loading = null; $('stat').textContent = `Couldn't load the character: ${e.message}`; console.error(e); });
+  return chara.loading;
+}
+function setRace(race) {
+  chara.race = race; localStorage.setItem('charaRace', String(race));
+  if (chara.root) { scene.remove(chara.root); chara.root = null; chara.mixer = null; }
+  chara.loading = null;
+  if (walking && view === 'third') loadCharacter();
+}
+function playAnim(name, fade = 0.2) {
+  if (chara.cur === name || !chara.actions[name]) return;
+  const next = chara.actions[name], prev = chara.actions[chara.cur];
+  next.reset().play();
+  if (prev) next.crossFadeFrom(prev, fade, false);
+  chara.cur = name;
+}
+const _head = new THREE.Vector3(), _back = new THREE.Vector3();
+function thirdPerson(dt) {
+  if (view !== 'third' || !chara.root) return;
+  // Movement since the last frame says which way to face and which animation to play.
+  const moved = _back.subVectors(player.feet, chara.last).setY(0), speed = moved.length() / Math.max(dt, 1e-4);
+  chara.last.copy(player.feet);
+  if (speed > 0.3) {
+    const target = Math.atan2(moved.x, moved.z);
+    let d = target - chara.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+    chara.yaw += d * Math.min(1, dt * 12);
+  }
+  if (!player.grounded) { chara.airTime += dt; if (chara.airTime > 0.12) playAnim('jumpAir', 0.15); }
+  else {
+    if (chara.airTime > 0.35) { chara.landing = 0.3; playAnim('jumpLand', 0.08); }
+    chara.airTime = 0;
+    chara.landing -= dt;
+    if (speed > 0.3) playAnim(speed > (RUN + WALK) / 2 ? 'run' : 'walk', 0.2);
+    else if (chara.landing <= 0) playAnim('idle', 0.25);
+  }
+  chara.mixer.update(dt);
+  chara.root.position.copy(player.feet); chara.root.rotation.y = chara.yaw;
+  // Camera behind the head, pulled in where a wall is in the way.
+  _head.copy(player.feet); _head.y += 1.45;
+  cam.getWorldDirection(_back).negate();
+  let d = chara.dist;
+  const hit = castFirst(_head, _back, d + 0.2, 0.05);
+  if (hit) d = Math.max(0.3, hit.dist - 0.2);
+  cam.position.copy(_head).addScaledVector(_back, d);
+  chara.root.visible = d > 0.5;  // the camera is inside the head: don't draw it
+}
+$('view1').onclick = e => { e.currentTarget.blur(); setView('first'); };
+$('view3').onclick = e => { e.currentTarget.blur(); setView('third'); };
+$('charaRace').value = String(chara.race);
+$('charaRace').onchange = e => setRace(+e.target.value);
+setView(view);
 
 // ---------- Picking ----------
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
@@ -1525,13 +1620,13 @@ $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes
 $('dyeReset').onclick = e => { e.currentTarget.blur(); if (sel) dyeItem(sel, null); };
 
 window.__v = {wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
-  toggleLit, gameLights, glowMats, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
+  toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();
 (function loop() {
   requestAnimationFrame(loop);
   const dt = Math.min(clock.getDelta(), 0.05);
-  if (walking) walkStep(dt); else flyStep(dt);
+  if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
   if (lit && useAO) composer.render(); else renderer.render(scene, cam);
 })();
 

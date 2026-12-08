@@ -181,6 +181,7 @@ import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+import {SMAAPass} from 'three/addons/postprocessing/SMAAPass.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {RectAreaLightUniformsLib} from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import {computeBoundsTree} from 'three-mesh-bvh';
@@ -309,6 +310,9 @@ gtao.renderOverride = (r, override, target, clearColor, clearAlpha) => {
 };
 composer.addPass(gtao);
 composer.addPass(new OutputPass());
+// Edge smoothing on the finished picture as well: multisampling smooths only the edges of triangles, so cut-out
+// edges (hair, tails, lace, leaves) stayed jagged. (Alpha to coverage, the other way, speckled the game's hair.)
+composer.addPass(new SMAAPass(innerWidth, innerHeight));
 addEventListener('resize', () => { cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });
 composer.setSize(innerWidth, innerHeight);  // the occlusion pass at its own (half) size
 
@@ -1321,6 +1325,7 @@ function showCharacter() { if (chara.root) chara.root.visible = walking && view 
 function loadCharacter() {
   if (chara.loading || !game) return chara.loading;
   const t0 = performance.now(), spec = charaSpec(), key = JSON.stringify(spec);
+  const before = $('stat').textContent;  // the house's summary comes back when the character is ready
   $('stat').textContent = 'Loading your character…';
   const job = busyStart('Loading your character…');
   chara.loading = (async () => {
@@ -1339,7 +1344,8 @@ function loadCharacter() {
     if (air) air.timeScale = air.getClip().duration / (2 * JUMP / GRAVITY);  // the arc in the jump's time
     scene.add(chara.root); showCharacter();
     const msg = `Character ready in ${((performance.now() - t0) / 1000).toFixed(1)} s (${((t1 - t0) / 1000).toFixed(1)} s building or from cache, ${(buf.byteLength / 1e6).toFixed(1)} MB).`;
-    console.info(msg); $('stat').textContent = msg;
+    console.info(msg);
+    if ($('stat').textContent === 'Loading your character…') $('stat').textContent = before;
   })().catch(e => { chara.loading = null; $('stat').textContent = `Couldn't load the character: ${e.message}`; console.error(e); });
   chara.loading.finally(() => job());
   return chara.loading;

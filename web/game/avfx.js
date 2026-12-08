@@ -125,7 +125,7 @@ export function parseAvfx(data) {
       life: p.one('Life')?.float('Val', -1) ?? -1,  // frames; -1: lives as long as the effect
       color: {rgb: curve(col?.one('RGB')), a: curve(col?.one('A'))},
       pos: connected(p.one('Pos')), rot: connected(p.one('Rot')), scl: {...connected(p.one('Scl')), all: curve(p.one('Scl')?.one('XYZ'))},
-      facing: p.int('RBDT'),  // how it turns: 5 and 8 face the camera (as read; 2 keeps the effect's own turn)
+      facing: p.int('RBDT'),  // how it turns, as read: 0 to 2 keep the effect's own turn; other quads face the camera, models with 5 or 8 turn about their upright
       // Model particles: colour by how squarely the surface faces the camera, from ColB (side on) to ColE (face on)
       // by the facing to the FrC power: soft edges on steam and flames.
       fresnel: data && data.int('FrsT') ? {power: curve(data.one('FrC')), b: {rgb: curve(data.one('ColB')?.one('RGB')), a: curve(data.one('ColB')?.one('A'))},

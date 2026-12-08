@@ -358,7 +358,8 @@ export class GlbBuilder {
       if (t !== null && t !== undefined) masks.push({t, set: sl.set, color: sl.color, alpha: sl.alpha, border: sl.border, c2a: sl.c2a});
     }
     // Turning to the camera: 1 fully (a quad: a sprite), 2 about its upright (a flat flame model).
-    const face = p.type === VFX_QUAD ? 1 : p.facing === 5 || p.facing === 8 ? 2 : 0;
+    // (RBDT 0 to 2 keep the effect's own turn: the Waterfall Partition's pool surface is a quad lying flat.)
+    const face = p.facing <= 2 ? 0 : p.type === VFX_QUAD ? 1 : p.facing === 5 || p.facing === 8 ? 2 : 0;
     // A turn over time (the Hand-poured Coffee's steam spins), as Euler XYZ curves.
     const spin = spins(p) ? {x: p.rot.x, y: p.rot.y, z: p.rot.z} : null;
     const vfx = {mode: p.mode, life: p.life, light: p.type === VFX_LIGHT_MODEL, rgb: p.color.rgb, a: p.color.a, face, fresnel: p.fresnel, spin,

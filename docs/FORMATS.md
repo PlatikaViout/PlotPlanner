@@ -369,7 +369,7 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
 - Texture slots in a particle: `TC1` colour (`TLst` texture index), `TC2`, `TC3`, `TC4` further layers (`TxNo`), `TN` normal, `TR` reflection, `TD` distortion (`DPow` power curve), `TP` palette. Each has `bEna`, `UvSN` (which UV set), and the TC slots `TCCT`/`TCAT`, how the layer's colour and alpha combine with what is before it (as read: 0 multiply; colour 1 add, 5 keep; alpha 1 max, 3 keep).
 - More particle fields, as read from the items (not confirmed by any documentation):
   - `ACT` in a `Pos`/`Rot`/`Scl` block connects the axes: 1 Y follows X, 2 Y and Z follow X, 3 Z follows X. The Candlelit Sundries' flame sets X 0.5 and Y 0.05 with 1: a flame 0.5 both ways, not a sideways smear.
-  - `RBDT` is how a particle turns: 5 and 8 face the camera (the viewer turns those models about their upright), 2 keeps the effect's own turn. Quads always face the camera.
+  - `RBDT` is how a particle turns: 0 to 2 keep the effect's own turn (the Waterfall Partition's pool surface is a quad lying flat, `RBDT` 2); quads with 4, 5 or 6 face the camera (candle flames, glows, steam puffs); models with 5 or 8 turn to the camera about their upright.
   - `Data.FrsT` 1 turns on fresnel colours: `ColB` (`RGB`, `A`) side on to `ColE` face on, by how squarely the surface faces the camera to the `FrC` power. Fire and steam sheets fade out at their edges with it.
   - In the texture slots, `TBUT`/`TBVT` are the border in U and V: 0 repeat, 1 clamp, 2 mirror (the Titania Shadow Box's half wing mirrors). `bC2A` makes the texture's brightness its alpha.
   - A `Rot` curve with more than one key turns the particle over time (the Hand-poured Coffee's steam spins once in 150 frames).

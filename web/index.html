@@ -843,7 +843,7 @@ function vfxMeshes(root) {
         face: {value: fx.face ?? 0}, cBorder: {value: new THREE.Vector2(...(fx.colorBorder ?? [0, 0]))},
         c2a: {value: [!!fx.colorC2a, !!fx.masks?.[0]?.c2a, !!fx.masks?.[1]?.c2a]}, spin: {value: new THREE.Matrix3()}, useFres: {value: !!fx.fresnel},
         fresB: {value: new THREE.Vector4(1, 1, 1, 1)}, fresE: {value: new THREE.Vector4(1, 1, 1, 1)}, fresP: {value: 1}},
-      vertexShader: VFX_VS, fragmentShader: VFX_FS, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      vertexShader: VFX_VS, fragmentShader: VFX_FS, transparent: true, depthWrite: false, side: fx.oneSided && !fx.face ? THREE.BackSide : THREE.DoubleSide,  // the game's front faces wind clockwise: three.js's back (turned-to-camera ones show either side)
       // The target's alpha says how much ambient occlusion a pixel gets (see the character mask): an effect takes
       // its share away, so a flame isn't darkened by the corner it burns in (and additive alpha can't pass 1).
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor,

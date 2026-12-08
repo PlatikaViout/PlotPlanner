@@ -125,6 +125,7 @@ export function parseAvfx(data) {
       life: p.one('Life')?.float('Val', -1) ?? -1,  // frames; -1: lives as long as the effect
       color: {rgb: curve(col?.one('RGB')), a: curve(col?.one('A'))},
       pos: connected(p.one('Pos')), rot: connected(p.one('Rot')), scl: {...connected(p.one('Scl')), all: curve(p.one('Scl')?.one('XYZ'))},
+      cull: p.int('CulT'),  // 0: only the front (clockwise, as in Direct3D) is drawn: a ring of flame shows its near half; 3: both sides (as read)
       facing: p.int('RBDT'),  // how it turns, as read: 0 to 2 keep the effect's own turn; other quads face the camera, models with 5 or 8 turn about their upright
       // Model particles: colour by how squarely the surface faces the camera, from ColB (side on) to ColE (face on)
       // by the facing to the FrC power: soft edges on steam and flames.

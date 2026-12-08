@@ -372,6 +372,7 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
   - `RBDT` is how a particle turns: 0 to 2 keep the effect's own turn (the Waterfall Partition's pool surface is a quad lying flat, `RBDT` 2); quads with 4, 5 or 6 face the camera (candle flames, glows, steam puffs); models with 5 or 8 turn to the camera about their upright.
   - `Data.FrsT` 1 turns on fresnel colours: `ColB` (`RGB`, `A`) side on to `ColE` face on, by how squarely the surface faces the camera to the `FrC` power. Fire and steam sheets fade out at their edges with it.
   - In the texture slots, `TBUT`/`TBVT` are the border in U and V: 0 repeat, 1 clamp, 2 mirror (the Titania Shadow Box's half wing mirrors). `bC2A` makes the texture's brightness its alpha.
+  - `CulT` 0 draws only the front side, which winds clockwise as in Direct3D (three.js's back side): of the Manor Fireplace's ring of flame sheets only the near half shows, so no fire over the mantel or through the side panels. Other values draw both sides. Particles turned to the camera show either side.
   - A `Rot` curve with more than one key turns the particle over time (the Hand-poured Coffee's steam spins once in 150 frames).
 - Curves: `KeyC` count, `BvPr`/`BvPo` (1 = repeat), `Keys` of 16 bytes: u16 frame, u16 key type, 3 f32 (a scalar is the third; RGB is all three). 30 frames a second.
 - `Emit`: `Pos`/`Rot`/`Scl` curves, and `ItPr` lists of the particles it emits (the last list has them all; an item starts at its `bEnb`, `TgtB` is the particle index).

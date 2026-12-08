@@ -92,6 +92,8 @@ Licensed under the [GNU General Public License v3.0 or later](LICENSE).
 - [three.js](https://threejs.org/) and [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) (MIT)
 - [Bootstrap](https://getbootstrap.com/) (MIT)
 - [Font Awesome Free](https://fontawesome.com/) (icons CC BY 4.0, fonts SIL OFL 1.1, code MIT)
+- The Havok skeleton and animation readers (`web/game/havok.js`) are based on [physis](https://github.com/redstrate/Physis)'
+  Havok code (Inseok Lee, MIT) and [HavokLib](https://github.com/PredatorCZ/HavokLib)'s spline decoder (Lukas Cone, GPL-3.0-or-later).
 - [MakePlace](https://makeplace.app/), whose save format this editor reads and writes. `web/minfloat.json` holds
   MakePlace's minimum float heights for a few dozen items.
 

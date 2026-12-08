@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><title>PlotPlanner – character test</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script type="importmap">{"imports":{
+  "three":"https://unpkg.com/three@0.170.0/build/three.module.js",
+  "three/addons/":"https://unpkg.com/three@0.170.0/examples/jsm/"}}</script>
+<style>
+  body { margin: 0; background: #1b1c1f; color: #ddd; font: 14px system-ui, sans-serif; overflow: hidden; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 10px; background: #232428; border-bottom: 1px solid #333; }
+  #bar b { color: #d6b35a; margin-right: 8px; }
+  button, select { background: #2e3035; color: #ddd; border: 1px solid #444; padding: 4px 9px; font: inherit; cursor: pointer; }
+  button.on { background: #d6b35a; color: #1b1c1f; border-color: #d6b35a; }
+  #stat { margin-left: auto; color: #999; }
+  #anims { display: contents; }
+</style></head><body>
+<div id="bar"><b>Character test</b>
+  <select id="race"><option value="801">Miqo'te, female</option><option value="701">Miqo'te, male</option></select>
+  <label>Face <select id="face"></select></label><label>Hair <select id="hair"></select></label>
+  <span id="anims"></span>
+  <button id="folder" hidden>Choose game folder</button><input id="files" type="file" webkitdirectory hidden>
+  <span id="stat">Starting…</span></div>
+<script type="module">
+// Research page: a player character built from the game (game/chara.js), with its movement animations.
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GameClient, canKeepFolder, savedFolder, saveFolder} from './game/client.js';
+import {gameDirFromHandle, sourceFromFileList} from './game/folder.js';
+
+const $ = id => document.getElementById(id), stat = t => { $('stat').textContent = t; };
+for (const [sel, n] of [['face', 4], ['hair', 12]])
+  for (let i = 1; i <= n; i++) $(sel).append(new Option(String(i), String(i)));
+
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight);
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1b1c1f);
+const cam = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.05, 100);
+cam.position.set(1.6, 1.3, 2.8);
+const controls = new OrbitControls(cam, renderer.domElement); controls.target.set(0, 0.85, 0); controls.update();
+scene.add(new THREE.HemisphereLight(0xffffff, 0x554433, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(2, 4, 3); scene.add(sun);
+scene.add(new THREE.GridHelper(6, 12, 0x555555, 0x333333));
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); });
+
+const game = new GameClient(), loader = new GLTFLoader(), clock = new THREE.Clock();
+let chara = null, mixer = null, action = null, current = 'idle';
+
+function play(name) {
+  current = name;
+  const clip = chara?.animations.find(a => a.name === name);
+  if (!clip) return;
+  const next = mixer.clipAction(clip);
+  if (action && action !== next) next.reset().crossFadeFrom(action, 0.2, false);
+  next.play(); action = next;
+  for (const b of $('anims').children) b.classList.toggle('on', b.dataset.name === name);
+}
+
+async function build() {
+  const spec = {race: +$('race').value, face: +$('face').value, hair: +$('hair').value};
+  stat('Building the character…');
+  const t0 = performance.now();
+  try {
+    const buf = await game.character(spec);
+    const gltf = await loader.parseAsync(buf, '');
+    if (chara) scene.remove(chara.scene);
+    chara = gltf; scene.add(gltf.scene);
+    mixer = new THREE.AnimationMixer(gltf.scene); action = null;
+    $('anims').replaceChildren(...gltf.animations.map(a => {
+      const b = Object.assign(document.createElement('button'), {textContent: a.name, onclick: () => play(a.name)});
+      b.dataset.name = a.name; return b;
+    }));
+    play(current);
+    stat(`Built in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+  } catch (e) { stat(`Couldn't build it: ${e.message}`); console.error(e); }
+}
+for (const id of ['race', 'face', 'hair']) $(id).onchange = build;
+
+async function start(source) {
+  stat('Reading the game…');
+  await game.init(source);
+  $('folder').hidden = true;
+  await build();
+}
+async function connect() {
+  const saved = canKeepFolder ? await savedFolder() : null;
+  if (saved && await saved.queryPermission({mode: 'read'}).catch(() => 'denied') === 'granted') return start({handle: saved});
+  $('folder').hidden = false;
+  stat('Choose the game folder (as in the editor).');
+  $('folder').onclick = async () => {
+    try {
+      if (saved && await saved.requestPermission({mode: 'read'}) === 'granted') return await start({handle: saved});
+      if (canKeepFolder) {
+        const dir = await gameDirFromHandle(await showDirectoryPicker({id: 'ffxiv-game', mode: 'read'}));
+        if (!dir) return stat('That is not the game folder.');
+        await saveFolder(dir); return await start({handle: dir});
+      }
+      $('files').click();
+    } catch (e) { if (e.name !== 'AbortError') stat(e.message); }
+  };
+  $('files').onchange = () => { const src = sourceFromFileList($('files').files); src ? start(src) : stat('That is not the game folder.'); };
+}
+connect();
+window.__chara = () => ({chara, play, stat: $('stat').textContent});
+
+renderer.setAnimationLoop(() => { mixer?.update(clock.getDelta()); renderer.render(scene, cam); });
+</script></body></html>

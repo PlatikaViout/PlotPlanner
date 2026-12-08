@@ -72,6 +72,9 @@ const OPS = {
   model(itemId, materialItem) {
     return cached(`model/${itemId}-${materialItem || 0}.glb`, 'model/gltf-binary', () => lib.model(itemId, materialItem || null));
   },
+  async character(spec) {
+    return cached(`character/${await digest(spec)}.glb`, 'model/gltf-binary', () => lib.character(spec));
+  },
   async shell(spec) {
     const key = {houseSize: spec.houseSize, interiorFixture: spec.interiorFixture ?? [],
                  exteriorFixture: (spec.exteriorFixture ?? []).filter(f => f.type === 'Window' || f.type === 'Door')};

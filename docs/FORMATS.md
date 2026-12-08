@@ -209,7 +209,9 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - submeshes (×16)
   - terrain shadow submeshes (×12)
   - **material name offsets (×4, into the string block)**. Use this table, not the string order.
-- **Vertex usage:** 0 = position, 3 = normal, 4 = uv, 6 = tangent, 7 = colour.
+  - bone name offsets (×4, into the string block)
+  - bone tables (Dawntrail layout): `boneTableCount` pairs of `u16 offset, u16 count`, then the u16 lists. The offset is in **4-byte units from that pair's own position** (lists are padded to 4 bytes). Each list maps a mesh's per-vertex bone indices to the model's bone names; a mesh picks its list with `boneTable`.
+- **Vertex usage:** 0 = position, 1 = blend weights, 2 = blend indices, 3 = normal, 4 = uv, 6 = tangent, 7 = colour. Weights are bytes summing to 255.
 - **Vertex types:**
 
   | Type | Format |
@@ -220,6 +222,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
   | 8 | ubyte4n |
   | 13 | half2 |
   | 14 | half4 |
+  | 17 | ubyte8 (eight bone weights or indices; face models) |
 
 - Indices are u16 at `indexOffset + startIndex*2`.
 
@@ -333,3 +336,35 @@ The importer builds everything on demand from the installed game, in a web worke
 1. If the browser console shows build errors or names look wrong, a sheet's columns probably moved. Fix the column constants in `web/game/library.js` and `shell.js`, and update section 3.
 2. If items go missing, check the SGB heuristic (section 5) and the asset paths (section 4).
 3. If you change what the builders output, bump `FORMAT` in `web/game/worker.js` so old caches aren't reused.
+
+## 12. Characters: skeletons, animations, bodies (research, `dev` branch)
+
+Built by `web/game/chara.js` (skeleton, meshes, animations into one skinned, animated .glb) with `web/game/havok.js` (the Havok reader). Test page: `web/chara.html`. Verified for Miqo'te (c0801 female, c0701 male).
+
+**Paths** (`r` = race code, e.g. 0801):
+- Skeleton: `chara/human/c{r}/skeleton/base/b0001/skl_c{r}b0001.sklb` (106 bones for c0801).
+- Face and hair bones are separate skeletons, attached under the body's `j_kao` (head). Their id is not the face/hair id: look it up in `chara/xls/charadb/faceSkeletonTemplate.est` / `hairSkeletonTemplate.est` (`u32 count; count × (u16 id, u16 race); count × u16 skeleton id`). Miqo'te female face 1 → `skeleton/face/f0002/skl_c0801f0002.sklb`.
+- Face `chara/human/c{r}/obj/face/f{id}/model/c{r}f{id}_fac.mdl` (materials in `…/material/`, no version folder); hair `…/obj/hair/h{id}/model/c{r}h{id}_hir.mdl`, tail `…/obj/tail/t{id}/model/c{r}t{id}_til.mdl` (materials in `…/material/v0001/`).
+- Body and underwear exist only for some races: Miqo'te wear the Hyur ones, `chara/equipment/e0000/model/c0201e0000_{top,dwn,glv,sho}.mdl` (female) or `c0101…` (male). Their skin material is `chara/human/c0201/obj/body/b0001/material/v0001/mt_c0201b0001_a.mtrl`. The game reshapes them with `chara/xls/boneDeformer/human.pbd` (not read yet); binding them to the Hyur skeleton and moving them with the race's own gives a close match.
+- Movement animations: `chara/human/c{r}/animation/a0001/bt_common/resident/idle.pap` (`cbnm_id0`) and `move_a.pap` (`cbnm_01f_lp0` walk, `cbnm_01b_lp0` walk back, `cbnm_02f_lp0` run, `cbnm_sprint_lp0`, `cbnm_jump_1/2/3`); `move_b.pap` (strafe, turn) only for some races.
+
+**.sklb:** magic `blks`; version `0031`/`1031`: `u32 unk, u32 havokOffset` at 8 (version `0021`: u16s at 8 and 10). The Havok data runs from `havokOffset` to the end.
+
+**.pap:** magic `pap `; `i32 version; i16 animationCount; u16 modelId; u8 modelType; u8 variant; i32 infoOffset (26); i32 havokOffset; i32 timelineOffset`. Then per animation 40 bytes: `char name[32]; u16 type; i16 havokIndex; i32 face`. Havok data in `[havokOffset, timelineOffset)`; `havokIndex` picks the binding.
+
+**Havok binary tagfile** (signature `1E 0D B0 CA CE FA 11 D0`, tagfile version 3):
+- A stream of tags, each a packed int: 1 = file info (version), 2 = type, 4 = object, 7 = end.
+- Packed int: first byte bit 0 = sign, bits 1–6 = value, bit 7 = more; then 7 bits per byte.
+- Strings: packed length, or a negative index into the strings seen so far (starting `["string", ""]`).
+- Types: name, version, parent type index, members (name, type code, tuple size if tuple, type name if object/struct). Type codes: 1 byte, 2 int, 3 real, 4–7 vec4/8/12/16, 8 object, 9 struct, 10 string; `0x10` array, `0x20` tuple.
+- Objects: type index, a bit field of which members are present, then the members. Arrays of structs are stored by column. Int arrays have one extra packed int before the values.
+- The root is `hkRootLevelContainer`; its `namedVariants` holds `hkaAnimationContainer` (`skeletons`, `bindings`). Skeleton: `bones[].name`, `parentIndices`, `referencePose` (12 floats per bone: translation xyz w, rotation xyzw, scale xyz w). Binding: `transformTrackToBoneIndices`, `animation`.
+
+**hkaSplineCompressedAnimation** (all the movement animations): `duration`, `numFrames` (30 fps), `numberOfTransformTracks`, `maxFramesPerBlock`, `blockOffsets`, `maskAndQuantizationSize`, `data`.
+- Per block: per track 4 bytes (quantization byte: position `&3`, rotation `>>2 &15`, scale `>>6`; then position, rotation, scale flags), padded to 4.
+- Position/scale flags: bit i = static axis (one float), bit i+4 = spline axis. Rotation: high nibble = spline, low = static.
+- A spline: `u16 n, u8 degree, (n + degree + 2) knot bytes` (in frames), padded; per spline axis a `min, max` float pair (static axes a float, interleaved in x, y, z order); then `n+1` control points of 8 or 16 bits per spline axis, mapped into [min, max]; padded to 4.
+- Rotations: POLAR32 (4 bytes, almost all tracks), THREECOMP40 (5), THREECOMP48 (6, aligned to 2), uncompressed (16). Control points are evaluated as a B-spline (NURBS book A2.1 for the span) and normalised.
+- Track values are local (parent-relative) transforms.
+
+**Character shaders** take their colours from the character's settings, not textures: `skin.shpk` (tinted `_base`), `hair.shpk` (hair, tail, brows: colour setting, cut out by the normal map's alpha), `iris.shpk`, `character.shpk` (colour table in the material). `characterocclusion.shpk` and `charactertattoo.shpk` meshes are overlays and are skipped. Real skin and hair colours are in `chara/xls/charamake/human.cmp` (not read yet).

@@ -1,4 +1,5 @@
-// Models (.mdl, as rebuilt by sqpack.js): meshes of LOD 0 with positions, normals, UVs and vertex colours.
+// Models (.mdl, as rebuilt by sqpack.js): meshes of LOD 0 with positions, normals, UVs and vertex colours, and for
+// character models the bone names, bone tables and per-vertex bone weights.
 
 const utf8 = new TextDecoder();
 
@@ -23,6 +24,7 @@ export function parseMdl(data) {
   // LOD count u8, flags1 u8, element u16, terrain shadow mesh u8, flags2 u8, …
   const radius = v.getFloat32(p, true);
   const nmesh = v.getUint16(p + 4, true), nattr = v.getUint16(p + 6, true), nsub = v.getUint16(p + 8, true), nmatl = v.getUint16(p + 10, true);
+  const nbone = v.getUint16(p + 12, true), nbt = v.getUint16(p + 14, true);
   const nelem = v.getUint16(p + 24, true), nterr = v.getUint8(p + 26), f2 = v.getUint8(p + 27);
   const nterrsub = v.getUint16(hdr + 38, true);
   p += 0x38 + nelem * 32;
@@ -40,15 +42,23 @@ export function parseMdl(data) {
   const meshes = [];
   for (let i = 0; i < nmesh; i++, p += 36)
     meshes.push({vc: v.getUint16(p, true), ic: v.getUint32(p + 4, true), mat: v.getUint16(p + 8, true), start: v.getUint32(p + 16, true),
+                 boneTable: v.getUint16(p + 14, true),
                  vbo: [0, 1, 2].map(k => v.getUint32(p + 20 + k * 4, true)), strides: [0, 1, 2].map(k => v.getUint8(p + 32 + k)),
                  decl: decls[i]});
   // Material names come from the material-name offset table, not string-block order.
   p += nattr * 4 + nterr * 20 + nsub * 16 + nterrsub * 12;
-  const materials = Array.from({length: nmatl}, (_, i) => {
-    const off = v.getUint32(p + i * 4, true);
-    return utf8.decode(strings.subarray(off, strings.indexOf(0, off)));
+  const name = off => utf8.decode(strings.subarray(off, strings.indexOf(0, off)));
+  const materials = Array.from({length: nmatl}, (_, i) => name(v.getUint32(p + i * 4, true)));
+  p += nmatl * 4;
+  const bones = Array.from({length: nbone}, (_, i) => name(v.getUint32(p + i * 4, true)));
+  p += nbone * 4;
+  // Bone tables (Dawntrail layout): (offset, count) u16 pairs, then the u16 bone index lists. The offset is in
+  // 4-byte units from the table's own (offset, count) entry.
+  const boneTables = Array.from({length: nbt}, (_, t) => {
+    const at = p + t * 4, off = v.getUint16(at, true), n = v.getUint16(at + 2, true);
+    return Array.from({length: n}, (_, i) => v.getUint16(at + off * 4 + i * 2, true));
   });
-  return {lods, meshes, materials, radius};
+  return {lods, meshes, materials, radius, bones, boneTables};
 }
 
 const VISIBLE_EXTRA = ['glass', 'materialChange', 'crestChange'];
@@ -77,8 +87,22 @@ const READ = {
   8: [4, (v, o, k) => v.getUint8(o + k) / 255],
   13: [2, (v, o, k) => half(v.getUint16(o + k * 2, true))],
   14: [4, (v, o, k) => half(v.getUint16(o + k * 2, true))],
+  17: [8, (v, o, k) => v.getUint8(o + k)],  // 8 bytes: up to eight bone weights or indices
 };
 const KEEP = {0: ['pos', 3], 3: ['nrm', 3], 4: ['uv', 2], 7: ['col', 4]};  // usage -> [name, components kept]
+
+/** A mesh's bone weights and bone-table indices: {weights, joints} with `n` (4 or 8) per vertex, or null. */
+export function meshSkin(data, m, lod) {
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength), out = {};
+  for (const {stream, offset, type, usage} of m.decl) {
+    if (usage !== 1 && usage !== 2) continue;
+    const n = type === 17 ? 8 : 4, base = lod.vtxOff + m.vbo[stream] + offset, stride = m.strides[stream];
+    const arr = new Uint8Array(m.vc * n);
+    for (let i = 0; i < m.vc; i++) for (let c = 0; c < n; c++) arr[i * n + c] = v.getUint8(base + i * stride + c);
+    out[usage === 1 ? 'weights' : 'joints'] = arr; out.n = n;
+  }
+  return out.weights && out.joints ? out : null;
+}
 
 /** One mesh's arrays: {pos, nrm, uv, col} (Float32Array or null) and idx (Uint16Array). */
 export function meshArrays(data, m, lod) {

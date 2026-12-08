@@ -1,0 +1,236 @@
+// A player character as one .glb: the race's skeleton (body, face and hair parts), skinned body, face, hair and tail
+// meshes, and the basic movement animations (idle, walk, run, sprint, jump), all read from the game.
+//
+// Body and underwear: the game has them for a few races only (c0101 male, c0201 female); the others wear those,
+// reshaped. Here they are bound to the Hyur skeleton and moved by the character's own, which reshapes them to the
+// race's proportions (the game does this more precisely with chara/xls/boneDeformer/human.pbd).
+
+import {GlbBuilder} from './build.js';
+import {parseMdl, lodMeshes, meshArrays, meshSkin} from './mdl.js';
+import {parseMtrl, decodeTex} from './textures.js';
+import {readSkeleton, readPap, splineAnimation} from './havok.js';
+
+const ANIMS = [  // [clip name, file, animation name]
+  ['idle', 'idle', 'cbnm_id0'], ['walk', 'move_a', 'cbnm_01f_lp0'], ['walkBack', 'move_a', 'cbnm_01b_lp0'],
+  ['run', 'move_a', 'cbnm_02f_lp0'], ['sprint', 'move_a', 'cbnm_sprint_lp0'],
+  ['jumpStart', 'move_a', 'cbnm_jump_1'], ['jumpAir', 'move_a', 'cbnm_jump_2'], ['jumpLand', 'move_a', 'cbnm_jump_3'],
+  ['strafeLeft', 'move_b', 'cbnm_01l_lp0'], ['strafeRight', 'move_b', 'cbnm_01r_lp0'],
+];
+const SKIP = new Set(['characterocclusion.shpk', 'charactertattoo.shpk']);
+const pad4 = n => String(n).padStart(4, '0');
+const srgb = c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+
+// ---------- small matrix helpers (column-major, as glTF) ----------
+function compose(t, r, s) {
+  const [x, y, z, w] = r, x2 = x + x, y2 = y + y, z2 = z + z;
+  const xx = x * x2, xy = x * y2, xz = x * z2, yy = y * y2, yz = y * z2, zz = z * z2, wx = w * x2, wy = w * y2, wz = w * z2;
+  return [(1 - (yy + zz)) * s[0], (xy + wz) * s[0], (xz - wy) * s[0], 0,
+          (xy - wz) * s[1], (1 - (xx + zz)) * s[1], (yz + wx) * s[1], 0,
+          (xz + wy) * s[2], (yz - wx) * s[2], (1 - (xx + yy)) * s[2], 0, t[0], t[1], t[2], 1];
+}
+function mul(a, b) {
+  const o = new Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++)
+    o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+  return o;
+}
+function invert(m) {  // affine inverse
+  const [a, b, c, , d, e, f, , g, h, i] = m, t = [m[12], m[13], m[14]];
+  const A = e * i - f * h, B = -(b * i - c * h), C = b * f - c * e, det = a * A + d * B + g * C;
+  const D = -(d * i - f * g), E = a * i - c * g, F = -(a * f - c * d), G = d * h - e * g, H = -(a * h - b * g), I = a * e - b * d;
+  const inv = [A / det, B / det, C / det, 0, D / det, E / det, F / det, 0, G / det, H / det, I / det, 0, 0, 0, 0, 1];
+  for (let r = 0; r < 3; r++) inv[12 + r] = -(inv[r] * t[0] + inv[4 + r] * t[1] + inv[8 + r] * t[2]);
+  return inv;
+}
+
+/** EST table (chara/xls/charadb/*.est): the skeleton id for (set id, race code), or 0. */
+function estLookup(d, id, race) {
+  const v = new DataView(d.buffer, d.byteOffset, d.byteLength), n = v.getUint32(0, true);
+  for (let i = 0; i < n; i++)
+    if (v.getUint16(4 + i * 4, true) === id && v.getUint16(6 + i * 4, true) === race) return v.getUint16(4 + n * 4 + i * 2, true);
+  return 0;
+}
+
+/** The race's skeleton with the face and hair parts merged in: {names, parents, pose, world}. */
+async function skeleton(repo, race, face, hair) {
+  const r = pad4(race), sk = readSkeleton(await repo.read(`chara/human/c${r}/skeleton/base/b0001/skl_c${r}b0001.sklb`));
+  const names = [...sk.names], parents = [...sk.parents], pose = [...sk.pose];
+  for (const [kind, letter, id] of [['face', 'f', face], ['hair', 'h', hair]]) {
+    const est = await repo.read(`chara/xls/charadb/${kind}SkeletonTemplate.est`).catch(() => null);
+    const sid = est && estLookup(est, id, race);
+    if (!sid) continue;
+    const path = `chara/human/c${r}/skeleton/${kind}/${letter}${pad4(sid)}/skl_c${r}${letter}${pad4(sid)}.sklb`;
+    const part = readSkeleton(await repo.read(path));
+    part.names.forEach((n, i) => {
+      if (names.includes(n)) return;  // the attachment bones (j_kao, …) are the body skeleton's
+      const p = part.parents[i];
+      names.push(n); parents.push(p < 0 ? -1 : names.indexOf(part.names[p])); pose.push(part.pose[i]);
+    });
+  }
+  const world = [];
+  names.forEach((_, i) => {
+    const local = compose(pose[i].t, pose[i].r, pose[i].s);
+    world[i] = parents[i] < 0 ? local : mul(world[parents[i]], local);
+  });
+  return {names, parents, pose, world};
+}
+
+class CharaBuilder extends GlbBuilder {
+  constructor(repo, opts, colors) { super(repo, opts); this.colors = colors; }
+
+  /** Character shaders take their colours from the character's settings; these are approximations. */
+  async material(path) {
+    const mat = {name: path.slice(path.lastIndexOf('/') + 1), pbrMetallicRoughness: {baseColorFactor: [0.85, 0.85, 0.85, 1], metallicFactor: 0, roughnessFactor: 0.8}};
+    let m;
+    try { m = parseMtrl(await this.repo.read(path)); } catch (e) { this.warnings.push(`material ${path}: ${e.message}`); return mat; }
+    const norm = m.textures.find(t => t.endsWith('_norm.tex') || t.endsWith('_n.tex'));
+    const base = m.textures.find(t => t.endsWith('_base.tex') || t.endsWith('_d.tex'));
+    mat.extras = {shader: m.shader};
+    const lin = c => [...c.map(srgb), 1];
+    if (m.shader === 'skin.shpk') {
+      if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgb')};
+      mat.pbrMetallicRoughness.baseColorFactor = lin(this.colors.skin);
+    } else if (m.shader === 'hair.shpk') {
+      // Hair, tail, brows and lashes: colour from the settings, cut out by the normal map's alpha.
+      mat.pbrMetallicRoughness.baseColorFactor = lin(this.colors.hair);
+      if (norm) {
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${norm}|alpha`, async () => {
+          const img = decodeTex(await this.repo.read(norm)), d = img.data;
+          for (let i = 0; i < d.length; i += 4) { d[i] = d[i + 1] = d[i + 2] = 255; }
+          return img;
+        }, 'png')};
+        mat.alphaMode = 'MASK'; mat.alphaCutoff = 0.5; mat.doubleSided = true;
+      }
+    } else if (m.shader === 'iris.shpk') {
+      if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgb')};
+      mat.pbrMetallicRoughness.baseColorFactor = lin(this.colors.eyes);
+    } else if (base) {
+      mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgba')};
+    } else {
+      mat.pbrMetallicRoughness.baseColorFactor = lin(this.colors.cloth);
+    }
+    return mat;
+  }
+
+  /** A skinned mesh node for a .mdl; `skin` is the glTF skin index, `joint(name)` its joint index for a bone name. */
+  async skinnedMesh(path, matDir, skin, joint) {
+    const data = await this.repo.read(path), info = parseMdl(data), lod = info.lods[0];
+    const matIndex = [];
+    for (const name of info.materials) {
+      this.mats.push(await this.material(matDir(name)));
+      matIndex.push(this.mats.length - 1);
+    }
+    const prims = [];
+    for (const i of lodMeshes(info)) {
+      const m = info.meshes[i];
+      if (SKIP.has(this.mats[matIndex[m.mat]]?.extras?.shader)) continue;  // shadow and face-paint overlays
+      const {pos, nrm, uv, idx} = meshArrays(data, m, lod);
+      const sk = meshSkin(data, m, lod);
+      if (!pos || !idx.length || !sk) continue;
+      // Up to 4 influences per vertex (what three.js draws): the strongest, renormalised.
+      const table = info.boneTables[m.boneTable] ?? [], n = sk.n;
+      const J = new Uint16Array(m.vc * 4), W = new Uint8Array(m.vc * 4);
+      for (let v = 0; v < m.vc; v++) {
+        const inf = [];
+        for (let k = 0; k < n; k++) {
+          const w = sk.weights[v * n + k];
+          if (w) inf.push([joint(info.bones[table[sk.joints[v * n + k]]]), w]);
+        }
+        inf.sort((a, b) => b[1] - a[1]); inf.length = Math.min(inf.length, 4);
+        const total = inf.reduce((s, x) => s + x[1], 0) || 1;
+        let left = 255;
+        inf.forEach(([j, w], k) => {
+          const q = k === inf.length - 1 ? left : Math.round(w * 255 / total);
+          J[v * 4 + k] = j; W[v * 4 + k] = q; left -= q;
+        });
+      }
+      const attributes = {POSITION: this._add(pos, 5126, 'VEC3', 34962, true), JOINTS_0: this._add(J, 5123, 'VEC4', 34962),
+                          WEIGHTS_0: this._add(W, 5121, 'VEC4', 34962)};
+      this.accs[attributes.WEIGHTS_0].normalized = true;
+      if (nrm) attributes.NORMAL = this._add(nrm, 5126, 'VEC3', 34962);
+      if (uv) attributes.TEXCOORD_0 = this._add(uv, 5126, 'VEC2', 34962);
+      prims.push({attributes, indices: this._add(idx, 5123, 'SCALAR', 34963), material: matIndex[m.mat]});
+    }
+    if (!prims.length) return null;
+    this.meshes.push({name: path.slice(path.lastIndexOf('/') + 1), primitives: prims});
+    this.nodes.push({name: this.meshes.at(-1).name, mesh: this.meshes.length - 1, skin});
+    return this.nodes.length - 1;
+  }
+}
+
+/** The .glb of a character: {race (e.g. 801), face, hair, tail, colors}. */
+export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
+  const race = spec.race ?? 801, r = pad4(race), face = spec.face ?? 1, hair = spec.hair ?? 1, tail = spec.tail ?? 1;
+  const female = Math.floor(race / 100) % 2 === 0, gear = female ? 201 : 101, g = pad4(gear);
+  const colors = {skin: [0.92, 0.78, 0.68], hair: [0.32, 0.2, 0.14], eyes: [0.45, 0.7, 0.35], cloth: [0.85, 0.85, 0.85], ...spec.colors};
+  const b = new CharaBuilder(repo, {encodeImage, images}, colors);
+  const sk = await skeleton(repo, race, face, hair);
+
+  // Bones as nodes (local rest pose), joint i = node i.
+  sk.names.forEach((name, i) => {
+    const p = sk.pose[i];
+    b.nodes.push({name, translation: p.t, rotation: p.r, scale: p.s});
+  });
+  sk.names.forEach((_, i) => { const p = sk.parents[i]; if (p >= 0) (b.nodes[p].children ??= []).push(i); });
+  const roots = sk.names.map((_, i) => i).filter(i => sk.parents[i] < 0);
+  const jointOf = name => { const j = sk.names.indexOf(name); return j < 0 ? sk.names.indexOf('j_kao') : j; };
+
+  // Two skins over the same joints: the race's own meshes bind to its rest pose; the shared body binds to the Hyur one.
+  const gsk = gear === race ? sk : await skeleton(repo, gear, 0, 0);
+  const ibm = worlds => {
+    const out = new Float32Array(sk.names.length * 16);
+    sk.names.forEach((n, i) => { const gi = worlds === sk.world ? i : gsk.names.indexOf(n); out.set(invert(gi >= 0 ? worlds[gi] : sk.world[i]), i * 16); });
+    return out;
+  };
+  const joints = sk.names.map((_, i) => i);
+  const skinOwn = {joints, inverseBindMatrices: b._addMat(ibm(sk.world))}, skinGear = {joints, inverseBindMatrices: b._addMat(ibm(gsk.world))};
+  b.skins = [skinOwn, skinGear];
+
+  const meshNodes = [];
+  const add = n => { if (n !== null) meshNodes.push(n); };
+  const human = (kind, letter, id) => `chara/human/c${r}/obj/${kind}/${letter}${pad4(id)}`;
+  for (const slot of ['top', 'dwn', 'glv', 'sho'])
+    add(await b.skinnedMesh(`chara/equipment/e0000/model/c${g}e0000_${slot}.mdl`,
+      n => n.includes('b0001') ? `chara/human/c${g}/obj/body/b0001/material/v0001${n}` : `chara/equipment/e0000/material/v0001${n}`, 1, jointOf));
+  add(await b.skinnedMesh(`${human('face', 'f', face)}/model/c${r}f${pad4(face)}_fac.mdl`, n => `${human('face', 'f', face)}/material${n}`, 0, jointOf));
+  add(await b.skinnedMesh(`${human('hair', 'h', hair)}/model/c${r}h${pad4(hair)}_hir.mdl`, n => `${human('hair', 'h', hair)}/material/v0001${n}`, 0, jointOf));
+  if (await repo.exists(`${human('tail', 't', tail)}/model/c${r}t${pad4(tail)}_til.mdl`))
+    add(await b.skinnedMesh(`${human('tail', 't', tail)}/model/c${r}t${pad4(tail)}_til.mdl`, n => `${human('tail', 't', tail)}/material/v0001${n}`, 0, jointOf));
+
+  // Animations: every track sampled per frame.
+  b.animations = [];
+  const paps = new Map();
+  for (const [clip, file, name] of ANIMS) {
+    const path = `chara/human/c${r}/animation/a0001/bt_common/resident/${file}.pap`;
+    if (!paps.has(path)) paps.set(path, await repo.read(path).then(readPap).catch(() => null));
+    const pap = paps.get(path), info = pap?.anims.find(a => a.name === name);
+    if (!info) continue;
+    const an = splineAnimation(pap.container.bindings[info.index]);
+    const frames = an.frames, times = new Float32Array(frames);
+    for (let f = 0; f < frames; f++) times[f] = an.duration * f / (frames - 1);
+    const samples = Array.from(times, t => an.sample(t));
+    const input = b._add(times, 5126, 'SCALAR');
+    b.accs[input].min = [0]; b.accs[input].max = [an.duration];
+    const channels = [], samplers = [];
+    an.bones.forEach((bone, k) => {
+      for (const [path, key, size] of [['translation', 't', 3], ['rotation', 'r', 4], ['scale', 's', 3]]) {
+        const out = new Float32Array(frames * size);
+        samples.forEach((pose, f) => out.set(pose[k][key].slice(0, size), f * size));
+        samplers.push({input, output: b._add(out, 5126, size === 4 ? 'VEC4' : 'VEC3'), interpolation: 'LINEAR'});
+        channels.push({sampler: samplers.length - 1, target: {node: bone, path}});
+      }
+    });
+    b.animations.push({name: clip, channels, samplers});
+  }
+
+  b.nodes.push({name: `c${r}`, children: [...roots, ...meshNodes]});
+  return {glb: b.write(b.nodes.length - 1), warnings: b.warnings, bones: sk.names.length};
+}
+
+// glTF additions the furniture builder doesn't need: matrices, skins and animations.
+GlbBuilder.prototype._addMat = function (arr) {
+  const off = this._append(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength));
+  this.views.push({buffer: 0, byteOffset: off, byteLength: arr.byteLength});
+  this.accs.push({bufferView: this.views.length - 1, componentType: 5126, count: arr.length / 16, type: 'MAT4'});
+  return this.accs.length - 1;
+};

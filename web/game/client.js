@@ -32,6 +32,8 @@ export class GameClient {
   model(itemId, materialItem = 0) { return this.call('model', itemId, materialItem); }
   /** ArrayBuffer (.glb) of the house interior for {houseSize, interiorFixture, exteriorFixture}. */
   shell(spec) { return this.call('shell', spec); }
+  /** ArrayBuffer (.glb) of a player character, skinned and animated: {race, face, hair, tail, colors} (chara.js). */
+  character(spec) { return this.call('character', spec); }
   close() { this.worker.terminate(); }
 }
 

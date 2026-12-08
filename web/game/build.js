@@ -238,6 +238,8 @@ export class GlbBuilder {
     const gltf = {asset: {version: '2.0', generator: 'PlotPlanner'}, scene: 0, scenes: [{nodes: [root]}],
       nodes: this.nodes, meshes: this.meshes, materials: this.mats, images: this.images, textures: this.textures,
       samplers: [{wrapS: 10497, wrapT: 10497}], buffers: [{byteLength: this.binLength}], bufferViews: this.views, accessors: this.accs};
+    if (this.skins?.length) gltf.skins = this.skins;
+    if (this.animations?.length) gltf.animations = this.animations;
     if (this.lights.length) { this.ext.add('KHR_lights_punctual'); gltf.extensions = {KHR_lights_punctual: {lights: this.lights}}; }
     if (this.ext.size) gltf.extensionsUsed = [...this.ext].sort();
     let js = new TextEncoder().encode(JSON.stringify(gltf));

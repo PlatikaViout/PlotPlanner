@@ -43,6 +43,8 @@ and then cached in the browser for that game version. After a game patch the cac
   size, door and windows, and per floor the walls, flooring and ceiling lights. The choices come from the game.
 - **Catalog.** Every indoor housing item, with its game icon, searchable and by category. Click an item to place it
   where you are looking.
+- **Preview** (P): look at items one at a time on a plain stage, turned with the mouse, with their size. The arrows
+  step through the list on the right (catalog or placed, as filtered); catalog items can be placed from there.
 - **Placed list.** Every item in the house, items standing on tables indented under them. Double-click to fly to one.
 - **Editing.** Move and rotate with the gizmo, delete, duplicate, undo and redo. Items on a table move with it.
 - **Exact positions.** The Position panel shows the selected item's place in metres and its turn in degrees; type

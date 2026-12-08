@@ -34,6 +34,9 @@ canvas{display:block}
 #dyeNow{display:inline-block;width:.9rem;height:.9rem;vertical-align:-.15rem;margin-right:.35rem;box-shadow:0 0 0 1px #000}
 #dyeRow .btn-tool{border-color:var(--line)}
 #posGrid{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:.3rem .45rem;align-items:center} #posGrid label{color:var(--bs-secondary-color)}
+#stage{position:fixed;inset:var(--top) 0 var(--foot) 0;z-index:3;cursor:grab} #stage:active{cursor:grabbing}
+#pvBar{position:absolute;top:.6rem;left:50%;transform:translateX(-50%);display:flex;gap:.3rem;align-items:center;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);padding:.3rem .4rem;cursor:default;max-width:calc(100% - 2 * var(--dock) - 2rem)}
+#pvBar .btn-tool{border-color:var(--line)} #pvName{padding:0 .5rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #pvInfo{color:var(--bs-secondary-color);font-size:.8rem;white-space:nowrap;padding-right:.3rem}
 #posGrid input{padding:.1rem .35rem;font-variant-numeric:tabular-nums}
 #dyes{display:grid;grid-template-columns:repeat(12,1fr);gap:2px;margin-top:.5rem}
 #dyes span{aspect-ratio:1;cursor:pointer;box-shadow:0 0 0 1px #0009} #dyes span:hover,#dyes span.on{box-shadow:0 0 0 2px var(--accent)}
@@ -99,6 +102,7 @@ canvas{display:block}
   <span class="tsep"></span>
   <button id="walk" class="btn btn-tool" title="Walk mode: walk around the house with gravity (F)"><i class="fa-solid fa-person-walking"></i><span class="lbl">Walk</span></button>
   <button id="lit" class="btn btn-tool" title="In-game lighting on or off (L)"><i class="fa-regular fa-lightbulb"></i><span class="lbl">Lighting</span></button>
+  <button id="pvBtn" class="btn btn-tool" title="Preview: look at items one at a time, on their own (P)"><i class="fa-regular fa-eye"></i><span class="lbl">Preview</span></button>
   <button id="helpBtn" class="btn btn-tool ms-auto" title="Show the controls"><i class="fa-regular fa-circle-question"></i><span class="lbl">Controls</span></button>
   <button id="setBtn" class="btn btn-tool" title="Settings"><i class="fa-solid fa-gear"></i><span class="lbl">Settings</span></button>
 </header>
@@ -129,6 +133,12 @@ canvas{display:block}
 </aside>
 <aside id="list" class="dock"><div id="listHead"><button id="tabPlaced" class="tab on" title="Items in this house">Placed <span id="count"></span></button><button id="tabCat" class="tab" title="All housing items. Click one to place it.">Catalog</button></div><button id="listHide" class="fold" title="Hide the list"><i class="fa-solid fa-chevron-right"></i></button>
 <input id="filter" class="form-control form-control-sm" placeholder="Search" spellcheck="false"><div id="cats" hidden></div><div id="items"></div></aside>
+<div id="stage" hidden><div id="pvBar">
+  <button id="pvPrev" class="btn btn-tool btn-sm" title="Previous item in the list (←)"><i class="fa-solid fa-chevron-left"></i></button>
+  <span id="pvName"></span><span id="pvInfo"></span>
+  <button id="pvNext" class="btn btn-tool btn-sm" title="Next item in the list (→)"><i class="fa-solid fa-chevron-right"></i></button>
+  <button id="pvPlace" class="btn btn-tool btn-sm" title="Place it in the house (Enter)"><i class="fa-solid fa-plus"></i> Place</button>
+  <button id="pvClose" class="btn btn-tool btn-sm" title="Back to the house (Esc)"><i class="fa-solid fa-xmark"></i></button></div></div>
 <footer id="foot"><span id="stat">Loading…</span><span id="pick">Click an item to select it.</span><span id="fps" title="Frames per second">– fps</span><span>Game version <span id="gameVer">–</span> · <button id="gameBtn" title="Use a different game folder">change folder</button></span></footer>
 <div id="settings" hidden><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div>
 <h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
@@ -153,6 +163,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GameClient, canKeepFolder, savedFolder, saveFolder, store} from './game/client.js';
 import {gameDirFromHandle, sourceFromFileList} from './game/folder.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
@@ -182,7 +193,7 @@ const FLY_HELP = [
   ['G', 'Move mode (furniture)'], ['R', 'Rotate mode (furniture)'], ['X', 'Snap on or off'], ['H', 'Settle on or off'],
   ['Del', 'Delete'], ['Ctrl+D', 'Duplicate'], ['Ctrl+Z', 'Undo'], ['Ctrl+Y', 'Redo'],
   ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save as'], ['Esc', 'Deselect'],
-  ['F', 'Walk mode'], ['L', 'Game lighting']];
+  ['F', 'Walk mode'], ['L', 'Game lighting'], ['P', 'Preview items one at a time']];
 showKeys(FLY_HELP);
 $('keysBox').hidden = localStorage.getItem('help') === '0';  // shown until turned off
 $('helpBtn').classList.toggle('on', !$('keysBox').hidden);
@@ -550,6 +561,7 @@ function makeItem(p, x) {
 // ---------- The open house ----------
 const root = new THREE.Group(); scene.add(root);
 let shell = null, objs = [], colliders = [], openSeq = 0;
+let listShown = [];  // what the list on the right shows: catalog entries or placed items
 const floorMeshes = new Set();  // the shell's floors and stairs: what floor items settle onto
 /** Floors (`…_fl_…`) and stairs (`slp`, `ter`) of the house shell, by model name. */
 function isFloorPart(m) {
@@ -840,6 +852,8 @@ const keys = {};
 let walking = false;
 addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+  if (pv.on) return previewKey(e);
+  if (e.code === 'KeyP' && !e.repeat && !e.ctrlKey && !e.metaKey) return togglePreview();
   if (e.ctrlKey || e.metaKey) {  // editor shortcuts; don't let Ctrl+S/D also fly the camera
     const k = e.code;
     if (k === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
@@ -865,6 +879,9 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 $('walk').onclick = e => { e.currentTarget.blur(); toggleWalk(); };
+const PREVIEW_HELP = [
+  ['Left-drag', 'Turn around the item'], ['Right-drag', 'Move the view'], ['Wheel', 'Closer or further'],
+  ['← →', 'Previous or next in the list'], ['Click', 'A row in the list shows it'], ['Enter', 'Place it (catalog)'], ['Esc P', 'Back to the house']];
 const WALK_HELP = [
   ['W A S D', 'Run'], ['Shift', 'Walk'], ['Space', 'Jump'],
   ['Right-drag', 'Look around'], ['Left + right', 'Walk forward; turning steers'], ['V', 'First or third person'], ['Wheel', 'Camera closer or further (third person)'],
@@ -1472,7 +1489,7 @@ function renderList() {
   const box = $('items'), q = $('filter').value.trim().toLowerCase();
   box.textContent = ''; rowOf.clear(); iconSeen.disconnect();
   const byEntry = new Map(objs.map(o => [meta.get(o)?.entry, o]));
-  let n = 0;
+  let n = 0; listShown = [];
   (function walk(list, depth) {
     for (const x of list || []) {
       const o = byEntry.get(x);
@@ -1488,10 +1505,10 @@ function renderList() {
           }
           r.append(o.userData.name || `item ${o.userData.id}`);
           r.title = 'Click to select, double-click to look at it';
-          r.onclick = () => select(o);
+          r.onclick = () => { select(o); if (pv.on) previewOf(o); };
           r.ondblclick = () => focusItem(o);
           if (o === sel) r.classList.add('sel');
-          box.append(r); rowOf.set(o, r);
+          box.append(r); rowOf.set(o, r); listShown.push(o);
         }
       }
       walk(x.attachments, depth + (o ? 1 : 0));
@@ -1525,12 +1542,13 @@ function renderCatalog() {
   for (const b of $('cats').children) b.classList.toggle('on', +b.dataset.cat === catFilter);
   const list = catalogList.filter(f => (!catFilter || f.category === catFilter) && (!q || f.name.toLowerCase().includes(q)));
   box.textContent = ''; box.scrollTop = 0; iconSeen.disconnect();
+  listShown = list;
   let shown = 0;
   const more = () => {
     for (const f of list.slice(shown, shown + CATALOG_PAGE)) {
       const r = document.createElement('div'); r.className = 'cat';
       r.append(iconImg(f.icon), f.name); r.title = 'Click to place it in front of you';
-      r.onclick = () => placeNew(f);
+      r.onclick = () => pv.on ? previewOf(f) : placeNew(f);
       box.append(r);
     }
     shown = Math.min(list.length, shown + CATALOG_PAGE);
@@ -1590,6 +1608,92 @@ async function placeNew(f) {
 }
 
 $('filter').oninput = renderList;
+
+// ---------- Preview: one item at a time ----------
+// The house view gives way to a plain stage with one item on it, turned with the mouse (left-drag orbits, right-drag
+// pans, the wheel zooms). The arrows step through the list on the right as it is shown (catalog or placed, with its
+// filter); clicking a row there shows that one. Catalog items can be placed from here.
+const pv = {on: false, scene: new THREE.Scene(), cam: new THREE.PerspectiveCamera(35, 1, 0.01, 500), obj: null, list: [], i: 0, seq: 0, controls: null};
+pv.scene.background = new THREE.Color(0x232428);
+pv.scene.add(new THREE.HemisphereLight(0xffffff, 0x4a4540, 1.5));
+{ const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(3, 6, 4); pv.scene.add(key);
+  const rim = new THREE.DirectionalLight(0xffffff, 0.8); rim.position.set(-4, 3, -5); pv.scene.add(rim); }
+const pvGrid = new THREE.GridHelper(10, 20, 0x55575c, 0x3a3c40); pv.scene.add(pvGrid);
+pv.controls = new OrbitControls(pv.cam, $('stage'));
+pv.controls.enableDamping = true;
+$('pvBar').addEventListener('pointerdown', e => e.stopPropagation());  // the bar's buttons don't turn the view
+/** The list as preview entries: {name, key (model), hex (dye), f (catalog entry) or o (placed item)}. */
+function previewList() {
+  return listShown.map(x => x.isObject3D
+    ? {o: x, name: x.userData.name || `item ${x.userData.id}`, key: modelKey(meta.get(x).entry), hex: x.userData.color?.slice(0, 6) || catalog.get(x.userData.id)?.defaultColor}
+    : {f: x, name: x.name, key: modelKey({itemId: x.item}), hex: x.defaultColor});
+}
+function togglePreview() {
+  if (pv.on) return closePreview();
+  if (walking) toggleWalk();
+  pv.list = previewList();
+  if (!pv.list.length) { $('pick').textContent = 'Nothing in the list to preview.'; return; }
+  pv.on = true; $('stage').hidden = false; $('pvBtn').classList.add('on'); showKeys(PREVIEW_HELP);
+  const i = sel ? pv.list.findIndex(it => it.o === sel) : -1;
+  previewShow(Math.max(0, i));
+}
+function closePreview() {
+  pv.on = false; pv.seq++; $('stage').hidden = true; $('pvBtn').classList.remove('on'); showKeys(FLY_HELP);
+  if (pv.obj) { pv.scene.remove(pv.obj); pv.obj = null; }
+}
+/** Show the list entry for catalog entry or placed item `x` (the list may have been filtered since). */
+function previewOf(x) {
+  pv.list = previewList();
+  const i = pv.list.findIndex(it => it.f === x || it.o === x);
+  if (i >= 0) previewShow(i);
+}
+async function previewShow(i) {
+  const n = pv.list.length;
+  if (!n) return;
+  pv.i = (i % n + n) % n;
+  const it = pv.list[pv.i], seq = ++pv.seq;
+  $('pvName').textContent = it.name; $('pvName').title = it.name; $('pvInfo').textContent = 'loading…';
+  $('pvPlace').hidden = !it.f || !cur.save;
+  const p = await proto(it.key);
+  if (seq !== pv.seq) return;  // another one was asked for meanwhile
+  if (pv.obj) { pv.scene.remove(pv.obj); pv.obj = null; }
+  if (!p) { $('pvInfo').textContent = `${pv.i + 1} / ${n} · couldn't build it`; return; }
+  const o = p.clone(true);
+  applyDye(o, it.hex ? new THREE.Color('#' + it.hex) : null);
+  o.traverse(l => { if (l.isLight) l.visible = false; });  // the stage has its own light
+  pv.scene.add(o); pv.obj = o;
+  const box = new THREE.Box3();  // what is drawn: not hidden parts, lights or their helpers
+  o.updateMatrixWorld(true);
+  o.traverseVisible(m => { if (m.isMesh) box.union(new THREE.Box3().setFromObject(m, true)); });
+  if (box.isEmpty()) box.setFromObject(o);
+  const size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
+  pvGrid.position.y = box.min.y;
+  const r = Math.max(size.length() / 2, 0.05), dist = r / Math.sin(THREE.MathUtils.degToRad(pv.cam.fov / 2)) * 1.1;
+  pv.controls.target.copy(mid);
+  pv.cam.position.copy(mid).add(new THREE.Vector3(0.9, 0.55, 1.4).normalize().multiplyScalar(dist));
+  pv.cam.near = dist / 200; pv.cam.far = dist * 50; pv.cam.updateProjectionMatrix();
+  pv.controls.minDistance = r * 0.5; pv.controls.maxDistance = dist * 6;
+  pv.controls.update();
+  const m = v => v.toFixed(2);
+  $('pvInfo').textContent = `${pv.i + 1} / ${n} · ${m(size.x)} × ${m(size.z)} × ${m(size.y)} m`;
+}
+function previewPlace() {
+  const it = pv.list[pv.i];
+  if (!it?.f || !cur.save) return;
+  closePreview(); placeNew(it.f);
+}
+function previewKey(e) {
+  if (e.ctrlKey || e.metaKey) return;
+  if (e.code === 'Escape' || e.code === 'KeyP') closePreview();
+  else if (e.code === 'ArrowLeft' || e.code === 'ArrowUp') { e.preventDefault(); previewShow(pv.i - 1); }
+  else if (e.code === 'ArrowRight' || e.code === 'ArrowDown') { e.preventDefault(); previewShow(pv.i + 1); }
+  else if (e.code === 'Enter') previewPlace();
+}
+$('pvBtn').onclick = e => { e.currentTarget.blur(); togglePreview(); };
+$('pvPrev').onclick = e => { e.currentTarget.blur(); previewShow(pv.i - 1); };
+$('pvNext').onclick = e => { e.currentTarget.blur(); previewShow(pv.i + 1); };
+$('pvPlace').onclick = e => { e.currentTarget.blur(); previewPlace(); };
+$('pvClose').onclick = e => { e.currentTarget.blur(); closePreview(); };
 $('filter').onkeydown = e => { if (e.key === 'Escape') { e.target.value = ''; renderList(); e.target.blur(); } };
 // The side panels fold to a strip with an arrow, for more room; remembered between visits.
 function foldDock(dock, btn, key, toward, name) {
@@ -1768,6 +1872,11 @@ markCap();
     fps.frames = 0; fps.since = now;
   }
   const dt = Math.min(clock.getDelta(), 0.05);
+  if (pv.on) {
+    const a = innerWidth / innerHeight;
+    if (pv.cam.aspect !== a) { pv.cam.aspect = a; pv.cam.updateProjectionMatrix(); }
+    pv.controls.update(); renderer.render(pv.scene, pv.cam); return;
+  }
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
   if (lit && useAO) composer.render(); else renderer.render(scene, cam);
 })();

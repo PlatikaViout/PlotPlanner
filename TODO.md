@@ -8,7 +8,7 @@
 - [x] Controls box: mark Move and Rotate as "(furniture)" so they don't read as character movement
 - [x] Option to cap the FPS (Settings: Off, 30, 60, 120, 144)
 - [x] Manual coordinate entry for the selected item (Position panel)
-- [ ] Preview mode: look at one item at a time
+- [x] Preview mode: look at one item at a time (Preview button, P)
 - [ ] Doors: the open animation
 - [ ] More texture options
 - [ ] Performance optimizations

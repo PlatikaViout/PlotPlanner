@@ -65,6 +65,10 @@ canvas{display:block}
   font-size:.78rem;color:var(--bs-secondary-color);z-index:5;white-space:nowrap}
 #foot #pick{flex:1;overflow:hidden;text-overflow:ellipsis;color:var(--bs-body-color)}
 #fps{font-variant-numeric:tabular-nums;min-width:4.2em;text-align:right}
+#busy{position:fixed;top:calc(var(--top) + 10px);left:50%;transform:translateX(-50%);z-index:7;display:flex;align-items:center;gap:.55rem;
+  padding:.35rem .85rem;border-radius:999px;background:var(--chrome);border:1px solid var(--line);box-shadow:0 4px 14px #0007;font-size:.85rem;pointer-events:none}
+#busy[hidden]{display:none}
+#busy .spinner-border{width:.9rem;height:.9rem;border-width:.15em;color:var(--accent)}
 #gameBtn{border:0;background:none;color:var(--accent);padding:0;font-size:inherit}
 #gameDlg{position:fixed;inset:0;background:#0009;display:flex;align-items:center;justify-content:center;z-index:10}
 #gameDlg .box{max-width:560px;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);padding:1.2rem 1.4rem}
@@ -153,6 +157,7 @@ canvas{display:block}
 <h6 class="mt-3"><i class="fa-solid fa-circle-half-stroke"></i>Shadows</h6>
 <div class="form-check form-switch small"><input id="shadowsOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="shadowsOn" title="With Lighting on, the strongest lamps near you cast shadows, as in the game. Turn it off on a slower computer.">Lamps cast shadows</label></div></div>
 <div id="drop">Drop a MakePlace save to open it</div>
+<div id="busy" hidden role="status" aria-live="polite"><span class="spinner-border"></span><span id="busyText"></span></div>
 <div id="gameDlg" hidden><div class="box">
 <h5 class="mb-3">Choose your game folder</h5>
 <p class="mb-2">PlotPlanner gets the furniture and house models, textures and item list from your own Final Fantasy XIV installation. Select the folder named <b>game</b> inside it, for example:</p>
@@ -207,6 +212,20 @@ $('keysBox').hidden = localStorage.getItem('help') === '0';  // shown until turn
 $('helpBtn').classList.toggle('on', !$('keysBox').hidden);
 $('helpBtn').onclick = e => { e.currentTarget.blur(); const k = $('keysBox'); k.hidden = !k.hidden; localStorage.setItem('help', k.hidden ? '0' : '1'); e.currentTarget.classList.toggle('on', !k.hidden); };
 
+// Loading indicator: a pill under the toolbar while anything is loading or being prepared. busy(text) shows it and
+// gives back a function that takes that job off again; the newest job's text is shown.
+const busyJobs = [];
+function busyStart(text) {
+  const job = {text}; busyJobs.push(job); showBusy();
+  return (newText) => {
+    if (newText !== undefined) { job.text = newText; return showBusy(); }  // update the text instead
+    const i = busyJobs.indexOf(job); if (i >= 0) busyJobs.splice(i, 1); showBusy();
+  };
+}
+function showBusy() {
+  $('busy').hidden = !busyJobs.length;
+  if (busyJobs.length) $('busyText').textContent = busyJobs.at(-1).text;
+}
 const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);  // sharper than 2× costs a lot and shows little
 document.body.appendChild(renderer.domElement);
@@ -383,7 +402,8 @@ async function setEnvMap(path) {
   const seq = ++envSeq;
   roomEnv?.dispose(); roomEnv = null; applyLighting();
   if (!path || !game) return;
-  const buf = await game.envMap(path).catch(e => { console.warn('reflections', path, e); return null; });
+  const job = busyStart('Loading reflections…');
+  const buf = await game.envMap(path).catch(e => { console.warn('reflections', path, e); return null; }).finally(() => job());
   if (seq !== envSeq || !buf) return;
   const size = new DataView(buf).getUint32(0, true), n = size * size * 4;
   const faces = [0, 1, 2, 3, 4, 5].map(i => {
@@ -678,6 +698,10 @@ const meta = new WeakMap();  // item object -> {entry (its JSON in the save), li
 
 async function openSave(save, name) {
   if (edited && !confirm('Discard unsaved changes?')) return;
+  const job = busyStart('Loading the house…');
+  try { return await openSaveNow(save, name, job); } finally { job(); }
+}
+async function openSaveNow(save, name, job) {
   if (!restoring) clearDraft();  // the unsaved work (if any) was given up
   const seq = ++openSeq;
   select(null); undoStack.length = 0; redoStack.length = 0; dirty.clear(); edited = false;
@@ -689,7 +713,10 @@ async function openSave(save, name) {
   const items = saveItems(save.interiorFurniture);
   const urls = [...new Set(items.map(modelKey))];
   let done = 0;
-  const status = () => $('stat').textContent = done < urls.length ? `Loading models ${done}/${urls.length}…` : `${objs.length} items, ${urls.length} different models`;
+  const status = () => {
+    $('stat').textContent = done < urls.length ? `Loading models ${done}/${urls.length}…` : `${objs.length} items, ${urls.length} different models`;
+    job(done < urls.length ? `Loading models ${done} of ${urls.length}…` : 'Building the house…');
+  };
   status();
   const shellReq = requestShell(save);
   await Promise.all(urls.map(u => proto(u).then(() => { done++; status(); })));
@@ -1153,6 +1180,7 @@ function loadCharacter() {
   if (chara.loading || !game) return chara.loading;
   const t0 = performance.now(), spec = charaSpec(), key = JSON.stringify(spec);
   $('stat').textContent = 'Loading your character…';
+  const job = busyStart('Loading your character…');
   chara.loading = (async () => {
     const buf = await game.character(spec);
     const t1 = performance.now();
@@ -1171,6 +1199,7 @@ function loadCharacter() {
     const msg = `Character ready in ${((performance.now() - t0) / 1000).toFixed(1)} s (${((t1 - t0) / 1000).toFixed(1)} s building or from cache, ${(buf.byteLength / 1e6).toFixed(1)} MB).`;
     console.info(msg); $('stat').textContent = msg;
   })().catch(e => { chara.loading = null; $('stat').textContent = `Couldn't load the character: ${e.message}`; console.error(e); });
+  chara.loading.finally(() => job());
   return chara.loading;
 }
 // The default character: Moon, a Miqo'te (Keeper of the Moon) from the character creator's appearance bytes, in
@@ -2003,7 +2032,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); if (sel) dyeItem(sel, null); };
 
-window.__v = {wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, doorsStep, refreshColliders, get walking() { return walking; },
+window.__v = {get shadows() { return shadows; }, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, doorsStep, refreshColliders, get walking() { return walking; },
   toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();
@@ -2034,7 +2063,8 @@ async function setTexSize(size) {
   await game.textureSize(size);
   protos.clear();
   $('texStat').textContent = 'Building the textures again…';
-  await Promise.all([reloadShell(), ...objs.map(o => rebuildItem(o))]);
+  const job = busyStart('Building the textures again…');
+  await Promise.all([reloadShell(), ...objs.map(o => rebuildItem(o))]).finally(() => job());
   if (texSize === size) $('texStat').textContent = '';
 }
 $('texSharp').checked = texSharp;
@@ -2044,26 +2074,30 @@ $('texSharp').onchange = e => {
 };
 // Lamp shadows (Lit mode): the game lets most of its lamps cast shadows, but a house has dozens and every point
 // light's shadow means six more renders of the house. So only the few strongest lamps near the camera cast them
-// (picked again twice a second), and the shadows are drawn again only when something moves, not every frame.
+// (picked again once the camera has moved a metre or so), and the shadows are drawn again only when something
+// moves, not every frame. The number of shadow lamps stays the same (always the strongest 3 lamps and 1 window
+// or spot light, near or not): three.js
+// compiles every material's shader again whenever that number changes, which froze the view for a second or more.
 // The shadow camera starts 0.4 m from the light, so a lamp's own shade doesn't put the lamp itself in the dark.
-const SHADOW_LIGHTS = 4, SHADOW_NEAR = 0.4;
+const SHADOW_POINTS = 3, SHADOW_SPOTS = 1, SHADOW_NEAR = 0.4;  // point and spot shadows are counted apart
 let shadowsOn = localStorage.getItem('shadows') !== '0';
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
-const shadows = {casters: new Set(), pickedAt: 0, seen: -1, dirty: true};
+const shadows = {casters: new Set(), pickedAt: 0, pickedFrom: new THREE.Vector3(1e9, 0, 0), seen: -1, dirty: true};
 const _sp = new THREE.Vector3();
 function shadowsStep(now) {
-  if (now - shadows.pickedAt > 500 || shadows.dirty) {
-    shadows.pickedAt = now;
+  const key = `${shadowsOn && lit}|${gameLights.length}`;  // switched on or off, lamps added or taken away
+  if (key !== shadows.key || (now - shadows.pickedAt > 500 && cam.position.distanceToSquared(shadows.pickedFrom) > 1.5)) {
+    shadows.key = key; shadows.pickedAt = now; shadows.pickedFrom.copy(cam.position);
     const want = new Set();
     if (shadowsOn && lit) {
-      const scored = [];
+      const points = [], spots = [];
       for (const l of gameLights) {
         if (!l.visible || !l.intensity || !(l.isPointLight || l.isSpotLight)) continue;
         const d = l.getWorldPosition(_sp).distanceTo(cam.position);
-        if (d < l.distance + 4) scored.push([l.intensity / (1 + 0.15 * d * d), l]);
+        (l.isSpotLight ? spots : points).push([l.intensity / (1 + 0.15 * d * d), l]);
       }
-      scored.sort((a, b) => b[0] - a[0]);
-      for (const [, l] of scored.slice(0, SHADOW_LIGHTS)) want.add(l);
+      for (const [list, n] of [[points, SHADOW_POINTS], [spots, SHADOW_SPOTS]])
+        for (const [, l] of list.sort((a, b) => b[0] - a[0]).slice(0, n)) want.add(l);
     }
     if (want.size !== shadows.casters.size || [...want].some(l => !shadows.casters.has(l))) {
       for (const l of shadows.casters) if (!want.has(l)) l.castShadow = false;
@@ -2076,13 +2110,46 @@ function shadowsStep(now) {
       shadows.casters = want; shadows.dirty = true;
     }
   }
-  if (!shadows.casters.size) return;
+  if (!shadows.casters.size) { shadows.dirty = false; return; }
   if (shadows.dirty || shadows.seen !== collidersChanged || dragState || doors.leaves.some(d => d.open > 0 && d.open < 1)) {
     renderer.shadowMap.needsUpdate = true; shadows.dirty = false; shadows.seen = collidersChanged;
   }
 }
+// Shaders in the background: three.js builds every material's shader again whenever the lighting changes shape
+// (how many lamps are on, which cast shadows, reflections, tone mapping). Done while drawing, that froze the page
+// for many seconds after a house loaded or Lighting was switched on (each lamp has its own code in every shader).
+// So when that changes, the shaders are compiled with the browser's parallel compile (compileAsync) and the view
+// keeps its last picture until they are ready; a save that is still loading lamp by lamp is waited out first.
+const warm = {sig: null, pending: null, since: 0, busy: false};
+function lightingShape() {
+  let p = 0, s = 0, ps = 0, ss = 0;
+  for (const l of gameLights) if (l.visible && l.intensity) {
+    if (l.isSpotLight) { s++; ss += l.castShadow; } else if (l.isPointLight) { p++; ps += l.castShadow; }
+  }
+  return `${p} ${s} ${ps} ${ss} ${!!scene.environment} ${renderer.toneMapping} ${lit && useAO}`;
+}
+function shadersReady(now) {
+  if (warm.busy) return false;
+  const shape = lightingShape();
+  if (shape === warm.sig) return true;
+  if (warm.sig === null) { warm.sig = shape; return true; }  // the very first frames: nothing to keep showing yet
+  if (shape !== warm.pending) { warm.pending = shape; warm.since = now; }
+  if (now - warm.since < 250) return false;  // still changing
+  warm.busy = true; const job = busyStart('Preparing the lighting…');
+  const t0 = performance.now();
+  // With ambient occlusion the house is drawn into the composer's buffer, not the screen: three.js builds other
+  // shader variants for that (no tone mapping, linear output), so those are the ones to compile.
+  renderer.setRenderTarget(lit && useAO ? composer.readBuffer : null);
+  const ready = renderer.compileAsync(scene, cam);
+  renderer.setRenderTarget(null);
+  ready.catch(e => console.warn('shaders', e)).finally(() => {
+    warm.busy = false; warm.sig = shape; job();
+    console.info(`Lighting shaders ready in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+  });
+  return false;
+}
 $('shadowsOn').checked = shadowsOn;
-$('shadowsOn').onchange = e => { shadowsOn = e.target.checked; localStorage.setItem('shadows', shadowsOn ? '1' : '0'); shadows.dirty = true; };
+$('shadowsOn').onchange = e => { shadowsOn = e.target.checked; localStorage.setItem('shadows', shadowsOn ? '1' : '0'); };
 // Idle: after a couple of seconds with no input and nothing moving, the view is drawn only a few times a second
 // (models still appear as they load), so a computer with the editor open in the background stays cool. Any input
 // brings the full frame rate back at once.
@@ -2092,6 +2159,7 @@ for (const type of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown
   addEventListener(type, () => { lastInput = performance.now(); }, {capture: true, passive: true});
 const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragState || Object.values(keys).some(Boolean)
   || doors.leaves.some(d => d.open > 0 && d.open < 1);
+composer.render();  // compile the occlusion pass's own shaders now, while the scene is still empty
 (function loop() {
   requestAnimationFrame(loop);
   const now = performance.now();
@@ -2119,6 +2187,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
   doorsStep(dt);
   shadowsStep(now);
+  if (!shadersReady(now)) return;
   if (lit && useAO) composer.render(); else renderer.render(scene, cam);
 })();
 

@@ -353,7 +353,7 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
 ## 10. Known gaps
 
 - Crests: there is no crest to show (see section 7). `bguvscroll.shpk` second layers (scrolling water and the like) aren't animated or blended.
-- Lamp shadows: only the 4 strongest lamps near the camera cast them, and the walk-mode character doesn't cast one. The lights' own shadow flags (bytes around +88 of the light instance) aren't confirmed, so every lamp may cast.
+- Lamp shadows: only the 3 strongest lamps and the strongest window or spot light near the camera cast them (always that many: a change in the count recompiles every shader, a freeze of a second or more), and the walk-mode character doesn't cast one. The lights' own shadow flags (bytes around +88 of the light instance) aren't confirmed, so every lamp may cast.
 - The global `.envb` (time of day) isn't used.
 
 ## 11. After a game patch

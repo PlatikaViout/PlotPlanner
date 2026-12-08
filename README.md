@@ -1,4 +1,4 @@
-# HousingEditor
+# PlotPlanner
 
 A house editor for Final Fantasy XIV that runs in the browser and opens and saves MakePlace designs.
 
@@ -93,6 +93,6 @@ Licensed under the [GNU General Public License v3.0 or later](LICENSE).
 
 ## Disclaimer
 
-HousingEditor is an unofficial fan project and is not affiliated with or endorsed by Square Enix or MakePlace.
+PlotPlanner is an unofficial fan project and is not affiliated with or endorsed by Square Enix or MakePlace.
 FINAL FANTASY is a registered trademark of Square Enix Holdings Co., Ltd. Game data stays on your computer; please
 don't redistribute files built from it.

@@ -10,7 +10,7 @@ import {fileGetter} from './folder.js';
 import {encodeImage} from './encode.js';
 
 const FORMAT = 1;  // bump when the builder's output changes, so old cached files are not used
-const PREFIX = 'housing-editor-game/';
+const PREFIX = 'plot-planner-game/';
 let lib = null, store = null, version = null;
 const inflight = new Map();  // cache key -> Promise, so the same model asked for twice is built once
 

@@ -328,7 +328,7 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
 
 ## 11. After a game patch
 
-The importer builds everything on demand from the installed game, in a web worker. Results are kept in the browser's Cache Storage under `housing-editor-game/<FORMAT>/<game version>`, so a patch automatically means fresh builds, and new items show up as soon as the catalog is rebuilt, which also happens automatically.
+The importer builds everything on demand from the installed game, in a web worker. Results are kept in the browser's Cache Storage under `plot-planner-game/<FORMAT>/<game version>`, so a patch automatically means fresh builds, and new items show up as soon as the catalog is rebuilt, which also happens automatically.
 
 1. If the browser console shows build errors or names look wrong, a sheet's columns probably moved. Fix the column constants in `web/game/library.js` and `shell.js`, and update section 3.
 2. If items go missing, check the SGB heuristic (section 5) and the asset paths (section 4).

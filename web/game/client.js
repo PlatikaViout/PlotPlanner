@@ -39,7 +39,7 @@ export const canKeepFolder = typeof window !== 'undefined' && 'showDirectoryPick
 
 function db() {
   return new Promise((resolve, reject) => {
-    const r = indexedDB.open('housing-editor', 1);
+    const r = indexedDB.open('plot-planner', 1);
     r.onupgradeneeded = () => r.result.createObjectStore('kv');
     r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
   });

@@ -54,7 +54,8 @@ and then cached in the browser for that game version. After a game patch the cac
 - **Lighting** with the game's own lamps and windows, and sliders for room and furniture light.
 - **Walk mode** with collision and gravity, in first person or third person as a Miqo'te built from the game (models, gear and dyes),
   with the game's idle, run, walk and jump animations. Items can still be selected and moved.
-- **Settings** (gear in the toolbar): pick the accent colour from eight themes; the choice is remembered.
+- **Settings** (gear in the toolbar): the accent colour (eight themes), first or third person for walk mode, and a
+  frame rate limit (30, 60, 120 or 144 fps) to keep the computer cooler. The choices are remembered.
 - **Folding sidebars.** Both sidebars fold away to a thin strip with an arrow for more room.
 - **Unsaved work survives a reload.** Leaving the page asks first, and unsaved changes are restored on the next
   start.

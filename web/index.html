@@ -144,7 +144,11 @@ canvas{display:block}
 <h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
 <div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
 <h6 class="mt-3"><i class="fa-solid fa-gauge-high"></i>Frame rate limit</h6>
-<div id="fpsCaps" class="btn-group w-100" title="Fewer frames per second keep the computer cooler and quieter"></div></div>
+<div id="fpsCaps" class="btn-group w-100" title="Fewer frames per second keep the computer cooler and quieter"></div>
+<h6 class="mt-3"><i class="fa-regular fa-image"></i>Textures</h6>
+<div id="texSizes" class="btn-group w-100"></div>
+<div class="form-check form-switch mt-2 small"><input id="texSharp" class="form-check-input" type="checkbox"><label class="form-check-label" for="texSharp" title="Floors and walls seen at a slant stay crisp instead of blurring (anisotropic filtering)">Sharp at an angle</label></div>
+<div id="texStat" class="small text-body-secondary"></div></div>
 <div id="drop">Drop a MakePlace save to open it</div>
 <div id="gameDlg" hidden><div class="box">
 <h5 class="mb-3">Choose your game folder</h5>
@@ -437,7 +441,7 @@ function applyDye(obj, dye) {
 let game = null;
 async function startGame(source, label) {
   const g = new GameClient();
-  try { const {version} = await g.init(source); game = g; $('gameVer').textContent = version; $('gameVer').title = `Folder: ${label}`; }
+  try { const {version} = await g.init(source); await g.textureSize(texSize); game = g; $('gameVer').textContent = version; $('gameVer').title = `Folder: ${label}`; }
   catch (e) { g.close(); throw e; }
 }
 /** Ask for the game folder until one works (or reuse last visit's, where the browser allows). */
@@ -486,7 +490,25 @@ $('gameBtn').onclick = async e => {
 };
 
 const loader = new GLTFLoader();
-const parseGlb = b => b && loader.parseAsync(b, '');
+const parseGlb = b => b && loader.parseAsync(b, '').then(g => { sharpen(g.scene); return g; });
+// Texture settings. Detail: Standard keeps colour textures up to 512 pixels across (the most housing textures have)
+// and normal maps (the surface relief) at 256; Full keeps everything at the game's own size, which mostly means
+// normal maps twice as sharp, for more video memory. Sharp at an angle is anisotropic filtering.
+const TEX_SIZES = [[512, 'Standard', 'Surface relief (normal maps) at 256 pixels: lighter on video memory'],
+                   [4096, 'Full', "Every texture at the game's own size: sharper surface relief, more video memory"]];
+let texSize = +localStorage.getItem('texSize') || 512, texSharp = localStorage.getItem('texSharp') !== '0';
+const anisotropy = () => texSharp ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 1;
+const MAP_SLOTS = ['map', 'normalMap', 'emissiveMap'];
+function sharpen(obj, changed = false) {
+  const a = anisotropy();
+  obj.traverse(m => {
+    if (!m.isMesh) return;
+    for (const mat of [m.material].flat()) for (const k of MAP_SLOTS) {
+      const t = mat[k];
+      if (t && t.anisotropy !== a) { t.anisotropy = a; if (changed) t.needsUpdate = true; }
+    }
+  });
+}
 const protos = new Map();  // model key ("<item>-<material item>") -> Promise<THREE.Object3D|null>, shared by every save
 function proto(key) {
   if (!protos.has(key)) {
@@ -1903,6 +1925,29 @@ for (const c of [0, 30, 60, 120, 144]) {
 }
 const markCap = () => { for (const b of $('fpsCaps').children) b.classList.toggle('on', +b.dataset.cap === fps.cap); };
 markCap();
+for (const [size, label, tip] of TEX_SIZES) {
+  const b = Object.assign(document.createElement('button'), {className: 'btn btn-tool btn-sm', textContent: label, title: tip});
+  b.dataset.size = size;
+  b.onclick = () => setTexSize(size);
+  $('texSizes').append(b);
+}
+const markTex = () => { for (const b of $('texSizes').children) b.classList.toggle('on', +b.dataset.size === texSize); };
+markTex();
+/** New texture detail: the house and every item are built again (from the cache if they were built so before). */
+async function setTexSize(size) {
+  if (size === texSize || !game) return;
+  texSize = size; localStorage.setItem('texSize', size); markTex();
+  await game.textureSize(size);
+  protos.clear();
+  $('texStat').textContent = 'Building the textures again…';
+  await Promise.all([reloadShell(), ...objs.map(o => rebuildItem(o))]);
+  if (texSize === size) $('texStat').textContent = '';
+}
+$('texSharp').checked = texSharp;
+$('texSharp').onchange = e => {
+  texSharp = e.target.checked; localStorage.setItem('texSharp', texSharp ? '1' : '0');
+  sharpen(scene, true);
+};
 (function loop() {
   requestAnimationFrame(loop);
   const now = performance.now();

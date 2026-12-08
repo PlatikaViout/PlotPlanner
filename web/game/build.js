@@ -39,8 +39,9 @@ export const opaque = img => { const d = img.data.slice(); for (let i = 3; i < d
 export class GlbBuilder {
   /** `images`: a Map shared between builders (key -> Promise of encoded image or null), so a texture used by many
    *  models is decoded and encoded once. */
-  constructor(repo, {swaps = {}, encodeImage, images = new Map()} = {}) {
-    this.repo = repo; this.swaps = swaps; this.encodeImage = encodeImage; this.imageCache = images;
+  /** `textureSize`: the largest colour texture kept (pixels across); normal maps get half, at least 256. */
+  constructor(repo, {swaps = {}, encodeImage, images = new Map(), textureSize = 512} = {}) {
+    this.repo = repo; this.swaps = swaps; this.encodeImage = encodeImage; this.imageCache = images; this.textureSize = textureSize;
     this.chunks = []; this.binLength = 0;
     this.views = []; this.accs = []; this.meshes = []; this.nodes = []; this.mats = []; this.meshCache = new Map();
     this.images = []; this.textures = []; this.texIndex = new Map(); this.warnings = [];
@@ -127,9 +128,10 @@ export class GlbBuilder {
 
   /** mode: 'rgb' (jpeg), 'rgba' (png, keeps alpha) or 'normal' (rebuilt normal map, jpeg). */
   image(path, mode) {
-    return this._texture(`${path}|${mode}`, async () => {
-      const img = decodeTex(await this.repo.read(path));
-      return mode === 'normal' ? normalMap(img) : mode === 'rgb' ? opaque(img) : img;
+    const size = this.textureSize;
+    return this._texture(`${path}|${mode}|${size}`, async () => {
+      const img = decodeTex(await this.repo.read(path), size);
+      return mode === 'normal' ? normalMap(img, Math.max(NORMAL_MAP_SIZE, size / 2)) : mode === 'rgb' ? opaque(img) : img;
     }, mode === 'rgba' ? 'png' : 'jpg');
   }
 

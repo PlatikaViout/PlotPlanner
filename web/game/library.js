@@ -20,6 +20,7 @@ export class GameLibrary {
   constructor(repo, {encodeImage, log = () => {}} = {}) {
     this.repo = repo; this.encodeImage = encodeImage; this.log = log;
     this.images = new Map();  // encoded textures, shared by every model built here
+    this.textureSize = 512;  // largest colour texture, see GlbBuilder
     this._keys = null;
   }
 
@@ -95,7 +96,7 @@ export class GameLibrary {
     const keys = await this.keys();
     if (!keys.has(itemId)) return null;
     const [key, outdoor] = keys.get(itemId);
-    const b = new GlbBuilder(this.repo, {swaps: await this.swaps(materialItem), encodeImage: this.encodeImage, images: this.images});
+    const b = new GlbBuilder(this.repo, {swaps: await this.swaps(materialItem), encodeImage: this.encodeImage, images: this.images, textureSize: this.textureSize});
     const glb = b.write(await b.nodeFor(furnitureSgb(key, outdoor)));
     for (const w of b.warnings) this.log(`  ${itemId}: ${w}`);
     return glb;
@@ -112,7 +113,7 @@ export class GameLibrary {
   async shell(save) {
     const spec = {houseSize: save.houseSize, interiorFixture: save.interiorFixture ?? [],
                   exteriorFixture: (save.exteriorFixture ?? []).filter(f => f.type === 'Window' || f.type === 'Door')};
-    const {glb, warnings, log} = await buildShell(this.repo, spec, {encodeImage: this.encodeImage, images: this.images});
+    const {glb, warnings, log} = await buildShell(this.repo, spec, {encodeImage: this.encodeImage, images: this.images, textureSize: this.textureSize});
     this.log(log); for (const w of warnings) this.log('  ' + w);
     return glb;
   }

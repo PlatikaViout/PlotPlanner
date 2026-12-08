@@ -19,11 +19,12 @@ canvas{display:block}
   --bs-btn-active-color:var(--accent-ink);--bs-btn-active-bg:var(--accent);--bs-btn-active-border-color:var(--accent)}
 .btn-tool i{width:1.1em;text-align:center} .btn-tool .lbl{margin-left:.35rem}
 @media (max-width:1250px){#top .btn-tool .lbl{display:none}}
-.btn.on{color:var(--bs-btn-active-color);background-color:var(--bs-btn-active-bg);border-color:var(--bs-btn-active-border-color)}
+.btn.on,.btn.on:hover,.btn.on:focus-visible{color:var(--bs-btn-active-color);background-color:var(--bs-btn-active-bg);border-color:var(--bs-btn-active-border-color)}
 .dock{position:fixed;top:var(--top);bottom:var(--foot);width:var(--dock);background:var(--chrome);display:flex;flex-direction:column;z-index:4}
 #side{left:0;border-right:1px solid var(--line);overflow-y:auto}
 #side section{padding:.6rem .7rem .7rem;border-bottom:1px solid var(--line)}
-.dock h6{font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--bs-secondary-color);margin:0 0 .5rem}
+.dock h6{font-size:.85rem;font-weight:600;color:var(--bs-body-color);margin:0 0 .55rem}
+.dock h6 i{color:var(--accent);width:1.2em;margin-right:.3rem;text-align:center}
 .hgrid{display:grid;grid-template-columns:auto 1fr;gap:.3rem .5rem;align-items:center} .hgrid label{color:var(--bs-secondary-color)}
 .form-select,.form-control{background-color:var(--chrome-2);border-color:var(--line)}
 .form-select:focus,.form-control:focus{border-color:var(--accent);box-shadow:none}
@@ -84,7 +85,7 @@ canvas{display:block}
   <button id="helpBtn" class="btn btn-tool ms-auto" title="Show the controls"><i class="fa-regular fa-circle-question"></i><span class="lbl">Controls</span></button>
 </header>
 <aside id="side" class="dock"><button id="sideHide" class="fold" title="Hide the panel"><i class="fa-solid fa-chevron-left"></i></button>
-<section id="housePanel"><h6>House</h6>
+<section id="housePanel"><h6><i class="fa-solid fa-house"></i>House</h6>
 <div class="hgrid"><label for="hDistrict">Style</label><select id="hDistrict" class="form-select form-select-sm"></select>
 <label for="hSize">Size</label><select id="hSize" class="form-select form-select-sm"></select>
 <label for="hDoor">Door</label><select id="hDoor" class="form-select form-select-sm"></select>
@@ -94,11 +95,11 @@ canvas{display:block}
 <label for="hFloor">Floor</label><select id="hFloor" class="form-select form-select-sm"></select>
 <label for="hLight">Lights</label><select id="hLight" class="form-select form-select-sm" title="Ceiling lights on this floor"></select></div>
 <div id="houseStat" class="small text-body-secondary mt-1"></div></section>
-<section id="expoRow" hidden><h6>Lighting</h6><label title="House lights and ambient light, like the in-game light level">Room <input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
+<section id="expoRow" hidden><h6><i class="fa-regular fa-lightbulb"></i>Lighting</h6><label title="House lights and ambient light, like the in-game light level">Room <input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
 <label title="Lamps and glowing parts of furniture">Furniture <input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label></section>
-<section id="dyeRow" hidden><h6>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
+<section id="dyeRow" hidden><h6><i class="fa-solid fa-palette"></i>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
 <div id="dyes" hidden></div></section>
-<section id="keysBox" hidden><h6>Controls</h6><p id="keys"></p></section>
+<section id="keysBox" hidden><h6><i class="fa-regular fa-keyboard"></i>Controls</h6><p id="keys"></p></section>
 </aside>
 <aside id="list" class="dock"><div id="listHead"><button id="tabPlaced" class="tab on" title="Items in this house">Placed <span id="count"></span></button><button id="tabCat" class="tab" title="All housing items. Click one to place it.">Catalog</button></div><button id="listHide" class="fold" title="Hide the list"><i class="fa-solid fa-chevron-right"></i></button>
 <input id="filter" class="form-control form-control-sm" placeholder="Search" spellcheck="false"><div id="cats" hidden></div><div id="items"></div></aside>

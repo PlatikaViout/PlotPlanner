@@ -1,14 +1,14 @@
 // A player character as one .glb: the race's skeleton (body, face and hair parts), skinned body, face, hair and tail
 // meshes, and the basic movement animations (idle, walk, run, sprint, jump), all read from the game.
 //
-// Body and underwear: the game has them for a few races only (c0101 male, c0201 female); the others wear those,
-// reshaped. Here they are bound to the Hyur skeleton and moved by the character's own, which reshapes them to the
-// race's proportions (the game does this more precisely with chara/xls/boneDeformer/human.pbd).
+// Body and underwear: the game has them for some races only (c0101 male, c0201 female, …); the others wear those,
+// reshaped by the race deformer (chara/xls/boneDeformer/human.pbd).
 
 import {GlbBuilder, normalMap, opaque} from './build.js';
 import {parseMdl, lodMeshes, meshArrays, meshSkin} from './mdl.js';
 import {parseMtrl, decodeTex, resize} from './textures.js';
 import {readSkeleton, readPap, splineAnimation} from './havok.js';
+import {specFromCustomize, paletteColors} from './appearance.js';
 
 const utf8 = new TextDecoder();
 
@@ -141,22 +141,29 @@ class CharaBuilder extends GlbBuilder {
       try { mat.normalTexture = {index: await this.image(norm, 'normal')}; } catch (e) { this.warnings.push(`normal ${norm}: ${e.message}`); }
     }
     if (m.shader === 'skin.shpk') {
-      // The base texture is already skin coloured; the skin colour setting only nudges it.
+      // The base texture is already skin coloured. A chosen skin colour (from the palette) replaces its average
+      // colour, keeping its detail; face and body then match whatever their textures' own tints.
       if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgb')};
-      mat.pbrMetallicRoughness.baseColorFactor = lin(this.colors.skin);
+      let f = lin(this.colors.skin);
+      if (base && this.colors.skinPalette) {
+        const d = decodeTex(await this.repo.read(base), 64).data, avg = [0, 0, 0];
+        for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) avg[c] += srgb(d[i + c] / 255) * 4 / d.length;
+        f = [...f.slice(0, 3).map((x, c) => Math.min(2, x / Math.max(avg[c], 1e-3))), 1];
+      }
+      mat.pbrMetallicRoughness.baseColorFactor = f;
       mat.pbrMetallicRoughness.roughnessFactor = 0.55;
     } else if (m.shader === 'hair.shpk') {
-      // Hair, tail, brows and lashes: the hair colour, shaded strand by strand by the mask's alpha and cut out by
-      // the normal map's alpha.
-      mat.pbrMetallicRoughness.baseColorFactor = lin(this.colors.hair);
+      // Hair, tail, brows and lashes: the hair colour, with highlights where the normal map's blue says (when the
+      // character has them), shaded strand by strand by the mask's alpha and cut out by the normal map's alpha.
       mat.pbrMetallicRoughness.roughnessFactor = 0.45;
+      const hair = this.colors.hair, hl = this.colors.highlights ?? hair;
       if (norm) {
-        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${norm}|${mask}|hair`, async () => {
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${norm}|${mask}|hair|${hair}|${hl}`, async () => {
           const img = decodeTex(await this.repo.read(norm), CHARA_TEX_SIZE), d = img.data;
           const shade = mask ? resize(decodeTex(await this.repo.read(mask), CHARA_TEX_SIZE), img.width, img.height).data : null;
           for (let i = 0; i < d.length; i += 4) {
-            const v = shade ? Math.round(255 * (0.45 + 0.55 * shade[i + 3] / 255)) : 255;
-            d[i] = d[i + 1] = d[i + 2] = v;
+            const v = shade ? 0.45 + 0.55 * shade[i + 3] / 255 : 1, t = d[i + 2] / 255;
+            for (let c = 0; c < 3; c++) d[i + c] = Math.round(255 * v * (hair[c] + (hl[c] - hair[c]) * t));
           }
           return img;
         }, 'png')};
@@ -179,11 +186,13 @@ class CharaBuilder extends GlbBuilder {
   }
 
   /** A skinned mesh node for a .mdl; `skin` is the glTF skin index, `joint(name)` its joint index for a bone name. */
-  async skinnedMesh(path, matDir, skin, joint, deform = null) {
+  async skinnedMesh(path, skin, joint, deform = null) {
     const data = await this.repo.read(path), info = parseMdl(data), lod = info.lods[0];
     const matIndex = [];
     for (const name of info.materials) {
-      this.mats.push(await this.material(matDir(name)));
+      const mp = materialPath(name);
+      if (!mp) this.warnings.push(`material ${name}: unknown path`);
+      this.mats.push(await this.material(mp ?? name));
       matIndex.push(this.mats.length - 1);
     }
     const prims = [];
@@ -247,10 +256,30 @@ function deformVertex(deform, inf, pos, nrm, v) {
   if (nx) { const l = Math.hypot(...q) || 1; nrm.set(q.map(c => c / l), v * 3); }
 }
 
-/** The .glb of a character: {race (e.g. 801), face, hair, tail, colors, features (facial feature letters, 'a'–'g')}. */
+/** Where a character material lives, from its name: `/mt_c0201h0195_hir_a.mtrl` is in
+ *  chara/human/c0201/obj/hair/h0195/material/v0001/ (a hairstyle may use another race's materials), face materials
+ *  have no version folder, and gear's are under chara/equipment. */
+function materialPath(name) {
+  let m = /^\/mt_c(\d{4})([bfht])(\d{4})_/.exec(name);
+  if (m) {
+    const kind = {b: 'body', f: 'face', h: 'hair', t: 'tail'}[m[2]];
+    return `chara/human/c${m[1]}/obj/${kind}/${m[2]}${m[3]}/material${m[2] === 'f' ? '' : '/v0001'}${name}`;
+  }
+  m = /^\/mt_c\d{4}e(\d{4})_/.exec(name);
+  return m ? `chara/equipment/e${m[1]}/material/v0001${name}` : null;
+}
+
+/** The .glb of a character: {race (e.g. 801), face, hair, tail, colors, features (facial feature letters, 'a'–'g')},
+ *  or {customize: the game's 26 appearance bytes (appearance.js)}, which the other fields then override. */
 export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
+  if (spec.customize) {
+    const {customize, ...over} = spec, from = specFromCustomize(customize);
+    spec = {...from, ...over, colors: {...await paletteColors(repo, from.palette), ...over.colors}};
+  }
   const race = spec.race ?? 801, r = pad4(race), face = spec.face ?? 1, hair = spec.hair ?? 1, tail = spec.tail ?? 1;
-  const female = Math.floor(race / 100) % 2 === 0, gear = female ? 201 : 101, g = pad4(gear);
+  const female = Math.floor(race / 100) % 2 === 0;
+  // Races with their own body models wear them; the others wear the Hyur ones, reshaped.
+  const gear = await repo.exists(`chara/equipment/e0000/model/c${r}e0000_top.mdl`) ? race : female ? 201 : 101, g = pad4(gear);
   const colors = {skin: [1, 1, 1], hair: [0.32, 0.2, 0.14], eyes: [0.45, 0.7, 0.35], cloth: [0.85, 0.85, 0.85], ...spec.colors};
   const b = new CharaBuilder(repo, {encodeImage, images}, colors, spec.features ?? ['a']);  // a: the brows
   const sk = await skeleton(repo, race, face, hair);
@@ -283,12 +312,11 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   const human = (kind, letter, id) => `chara/human/c${r}/obj/${kind}/${letter}${pad4(id)}`;
   for (const slot of ['top', 'dwn', 'glv', 'sho'])
     add(await b.skinnedMesh(`chara/equipment/e0000/model/c${g}e0000_${slot}.mdl`,
-      n => n.includes('b0001') ? `chara/human/c${g}/obj/body/b0001/material/v0001${n}` : `chara/equipment/e0000/material/v0001${n}`,
       deform ? 0 : 1, jointOf, deform));
-  add(await b.skinnedMesh(`${human('face', 'f', face)}/model/c${r}f${pad4(face)}_fac.mdl`, n => `${human('face', 'f', face)}/material${n}`, 0, jointOf));
-  add(await b.skinnedMesh(`${human('hair', 'h', hair)}/model/c${r}h${pad4(hair)}_hir.mdl`, n => `${human('hair', 'h', hair)}/material/v0001${n}`, 0, jointOf));
+  add(await b.skinnedMesh(`${human('face', 'f', face)}/model/c${r}f${pad4(face)}_fac.mdl`, 0, jointOf));
+  add(await b.skinnedMesh(`${human('hair', 'h', hair)}/model/c${r}h${pad4(hair)}_hir.mdl`, 0, jointOf));
   if (await repo.exists(`${human('tail', 't', tail)}/model/c${r}t${pad4(tail)}_til.mdl`))
-    add(await b.skinnedMesh(`${human('tail', 't', tail)}/model/c${r}t${pad4(tail)}_til.mdl`, n => `${human('tail', 't', tail)}/material/v0001${n}`, 0, jointOf));
+    add(await b.skinnedMesh(`${human('tail', 't', tail)}/model/c${r}t${pad4(tail)}_til.mdl`, 0, jointOf));
 
   // Animations: every track sampled per frame.
   b.animations = [];

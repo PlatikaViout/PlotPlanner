@@ -64,9 +64,10 @@ const xyz = n => n && {x: curve(n.one('X')), y: curve(n.one('Y')), z: curve(n.on
 function connected(n) {
   const c = xyz(n);
   if (!c) return c;
-  const act = n.int('ACT');
-  if (act === 1 || act === 2) c.y = c.x;
-  if (act === 2 || act === 3) c.z = c.x;
+  // AxisConnect3 (VFXEditor's names): 1 X→YZ, 2 X→Y, 3 X→Z, 4 Y→XZ, 5 Y→X, 6 Y→Z, 7 Z→XY, 8 Z→X, 9 Z→Y.
+  const links = {1: ['x', 'yz'], 2: ['x', 'y'], 3: ['x', 'z'], 4: ['y', 'xz'], 5: ['y', 'x'], 6: ['y', 'z'], 7: ['z', 'xy'], 8: ['z', 'x'], 9: ['z', 'y']};
+  const l = links[n.int('ACT')];
+  if (l) for (const a of l[1]) c[a] = c[l[0]];
   return c;
 }
 
@@ -121,12 +122,14 @@ export function parseAvfx(data) {
   const particles = root.all('Ptcl').map(p => {
     const col = p.one('Col'), data = p.one('Data');
     return {
-      type: p.int('PrVT'), mode: p.int('RMT'),
+      type: p.int('PrVT'), mode: p.int('RMT'),  // DrawMode: 0 blend, 1 multiply, 2 add, 3 subtract, 4 screen, 5 reverse, 6 min, 7 max, 8 opacity, 9-12 like 1-4
       life: p.one('Life')?.float('Val', -1) ?? -1,  // frames; -1: lives as long as the effect
       color: {rgb: curve(col?.one('RGB')), a: curve(col?.one('A'))},
       pos: connected(p.one('Pos')), rot: connected(p.one('Rot')), scl: {...connected(p.one('Scl')), all: curve(p.one('Scl')?.one('XYZ'))},
-      cull: p.int('CulT'),  // 0: only the front (clockwise, as in Direct3D) is drawn: a ring of flame shows its near half; 3: both sides (as read)
-      facing: p.int('RBDT'),  // how it turns, as read: 0 to 2 keep the effect's own turn; other quads face the camera, models with 5 or 8 turn about their upright
+      // Field meanings as VFXEditor names them (github.com/0ceal0t/Dalamud-VFXEditor, Formats/AvfxFormat).
+      cull: p.int('CulT'),  // CullingType: 0 none, 1 front, 2 back, 3 double
+      facing: p.int('RBDT'),  // RotationDirectionBase: 0-2 X/Y/Z, 3 move direction, 4 billboard about Y, 5 screen billboard, 6 camera billboard, 7 move-direction billboard, 8 camera billboard about Y, 9 tree billboard, 10 none
+      depthTest: p.int('DsDt', 1) !== 0, depthWrite: p.int('DsDw') !== 0, soft: p.int('DsSp') !== 0,  // soft particle: fades where it meets what's behind it
       // Model particles: colour by how squarely the surface faces the camera, from ColB (side on) to ColE (face on)
       // by the facing to the FrC power: soft edges on steam and flames.
       fresnel: data && data.int('FrsT') ? {power: curve(data.one('FrC')), b: {rgb: curve(data.one('ColB')?.one('RGB')), a: curve(data.one('ColB')?.one('A'))},

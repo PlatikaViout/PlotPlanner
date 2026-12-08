@@ -773,6 +773,27 @@ const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
 // flame's flicker). Times are the game's frames, 30 a second. Drawn unlit, without shadows, collision or occlusion.
 let fxOn = localStorage.getItem('fx') !== '0';
 const vfxMats = new Set();
+const SOFT_RANGE = 0.3;  // metres over which a soft particle fades into what's behind it (a guess: the game's isn't known)
+// The house's depth for soft particles: drawn without effects into a half-size target when the view changes.
+const softTarget = new THREE.WebGLRenderTarget(1, 1, {depthTexture: new THREE.DepthTexture(1, 1)});
+const SOFT = {sceneDepth: {value: softTarget.depthTexture}, viewSize: {value: new THREE.Vector2(1, 1)}, camNear: {value: cam.near}, camFar: {value: cam.far}};
+const softState = {key: '', age: 0, depthOnly: new THREE.MeshBasicMaterial({colorWrite: false}), cam: new THREE.PerspectiveCamera()};
+const VFX_LAYER = 1;  // effects draw on their own layer, so the depth pass leaves them out
+cam.layers.enable(VFX_LAYER);
+function softPass() {
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  SOFT.viewSize.value.copy(size); SOFT.camNear.value = cam.near; SOFT.camFar.value = cam.far;
+  const w = Math.max(1, size.x >> 1), h = Math.max(1, size.y >> 1);
+  const key = cam.matrixWorld.elements.join() + cam.projectionMatrix.elements.join() + w + h;
+  if (key === softState.key && ++softState.age < 15) return;  // moved items show within a quarter second
+  softState.key = key; softState.age = 0;
+  if (softTarget.width !== w || softTarget.height !== h) softTarget.setSize(w, h);
+  const c = softState.cam; c.copy(cam); c.layers.set(0);
+  const auto = renderer.shadowMap.autoUpdate, bg = scene.background, target = renderer.getRenderTarget();
+  renderer.shadowMap.autoUpdate = false; scene.overrideMaterial = softState.depthOnly; scene.background = null;
+  renderer.setRenderTarget(softTarget); renderer.clear(); renderer.render(scene, c);
+  renderer.setRenderTarget(target); scene.overrideMaterial = null; scene.background = bg; renderer.shadowMap.autoUpdate = auto;
+}
 const VFX_VS = `attribute vec2 fxUv0, fxUv1, fxUv2, fxUv3; attribute vec4 fxColor;
 uniform vec4 cSet, dSet, m1Set, m2Set; uniform int cCh, dCh, m1Ch, m2Ch, face; uniform mat3 spin;
 varying vec2 vC, vD, vM1, vM2; varying vec4 vCol; varying vec3 vN, vV;
@@ -795,7 +816,9 @@ void main() {
 }`;
 // A mask layer combines with the colour so far: its colour by mode (0 multiply, 1 add, 2 subtract, 3 max, 4 min,
 // others keep), its alpha by mode (0 multiply, 1 max, 2 min, others keep).
-const VFX_FS = `uniform sampler2D map, dist, mask1, mask2; uniform vec4 color; uniform float dPow; uniform bool useDist;
+const VFX_FS = `#include <packing>
+uniform sampler2D map, dist, mask1, mask2, sceneDepth; uniform vec4 color; uniform float dPow; uniform bool useDist, soft; uniform int blendMode;
+uniform vec2 viewSize; uniform float camNear, camFar;
 uniform ivec2 m1Mode, m2Mode, cBorder, m1Border, m2Border; uniform bvec3 c2a; uniform int masks, face; uniform bool useFres; uniform vec4 fresB, fresE; uniform float fresP;
 varying vec2 vC, vD, vM1, vM2; varying vec4 vCol; varying vec3 vN, vV;
 // A slot's border, U and V: 0 repeat (the texture's own wrap), 1 clamp, 2 mirror.
@@ -823,9 +846,28 @@ void main() {
   gl_FragColor = clamp(c, 0.0, 1.0) * color * vCol;
   // Fresnel: side on (ColB) to face on (ColE), soft edges on a column of steam or a flame.
   if (useFres) gl_FragColor *= mix(fresB, fresE, face > 0 ? 1.0 : pow(abs(dot(normalize(vN), normalize(vV))), fresP));
+  // Soft particle: fades out over the last stretch before what's behind it (the hearth around a fire).
+  if (soft) {
+    float behind = -perspectiveDepthToViewZ(texture2D(sceneDepth, gl_FragCoord.xy / viewSize).x, camNear, camFar);
+    float here = -perspectiveDepthToViewZ(gl_FragCoord.z, camNear, camFar);
+    gl_FragColor.a *= clamp((behind - here) / ${SOFT_RANGE.toFixed(2)}, 0.0, 1.0);
+  }
+  // Multiply darkens what's behind by the colour (none where transparent); screen brightens by it.
+  if (blendMode == 1) gl_FragColor.rgb = mix(vec3(1.0), gl_FragColor.rgb, gl_FragColor.a);
+  else if (blendMode == 4) gl_FragColor.rgb *= gl_FragColor.a;
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
+// Draw mode (DrawMode): 0 blend, 1 multiply, 2 add, 3 subtract, 4 screen; 9 to 12 act as 1 to 4; others blend.
+const blendKind = mode => mode >= 9 && mode <= 12 ? mode - 8 : mode <= 4 ? mode : 0;
+function vfxBlend(mode) {
+  const k = blendKind(mode), b = {blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor};
+  if (k === 2) b.blendDst = THREE.OneFactor;
+  else if (k === 3) { b.blendEquation = THREE.ReverseSubtractEquation; b.blendDst = THREE.OneFactor; }
+  else if (k === 1) { b.blendSrc = THREE.ZeroFactor; b.blendDst = THREE.SrcColorFactor; }
+  else if (k === 4) { b.blendSrc = THREE.OneFactor; b.blendDst = THREE.OneMinusSrcColorFactor; }
+  return b;
+}
 function vfxMeshes(root) {
   root.traverse(m => {
     // An effect the item's in-game switch controls (steam on a meal, a lamp's glow): off, as when switched off.
@@ -844,13 +886,15 @@ function vfxMeshes(root) {
         mask1: {value: own.emissiveMap ?? own.map}, mask2: {value: own.metalnessMap ?? own.map},
         face: {value: fx.face ?? 0}, cBorder: {value: new THREE.Vector2(...(fx.colorBorder ?? [0, 0]))},
         c2a: {value: [!!fx.colorC2a, !!fx.masks?.[0]?.c2a, !!fx.masks?.[1]?.c2a]}, spin: {value: new THREE.Matrix3()}, useFres: {value: !!fx.fresnel},
-        fresB: {value: new THREE.Vector4(1, 1, 1, 1)}, fresE: {value: new THREE.Vector4(1, 1, 1, 1)}, fresP: {value: 1}},
-      vertexShader: VFX_VS, fragmentShader: VFX_FS, transparent: true, depthWrite: false, side: fx.oneSided && !fx.face ? THREE.BackSide : THREE.DoubleSide,  // the game's front faces wind clockwise: three.js's back (turned-to-camera ones show either side)
+        fresB: {value: new THREE.Vector4(1, 1, 1, 1)}, fresE: {value: new THREE.Vector4(1, 1, 1, 1)}, fresP: {value: 1},
+        soft: {value: !!fx.soft}, blendMode: {value: blendKind(fx.mode)}, ...SOFT},
+      vertexShader: VFX_VS, fragmentShader: VFX_FS, transparent: true, depthTest: fx.depthTest ?? true, depthWrite: !!fx.depthWrite,
+      // Culling (CullingType): 1 hides the front faces, 2 the back ones, 0 and 3 neither. The game's front faces are
+      // three.js's (its one-sided house models draw right as they are). Turned-to-camera ones show either side.
+      side: fx.face ? THREE.DoubleSide : fx.cull === 1 ? THREE.BackSide : fx.cull === 2 ? THREE.FrontSide : THREE.DoubleSide,
       // The target's alpha says how much ambient occlusion a pixel gets (see the character mask): an effect takes
       // its share away, so a flame isn't darkened by the corner it burns in (and additive alpha can't pass 1).
-      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor,
-      blendDst: fx.mode === 2 ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor,  // 2 adds (glows, flames), 0 and 1 blend
-      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor});
+      ...vfxBlend(fx.mode), blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor});
     (fx.masks ?? []).forEach((k, i) => {
       const n = `m${i + 1}`;
       mat.uniforms[`${n}Mode`] = {value: new THREE.Vector2(k.color, k.alpha)};
@@ -865,7 +909,7 @@ function vfxMeshes(root) {
       mat.uniforms[`${n}Ch`] ??= {value: 0};
     }
     mat.userData.vfx = fx;
-    m.material = mat; m.userData.vfx = true; m.renderOrder = 10; m.visible = fxOn;
+    m.material = mat; m.userData.vfx = true; m.renderOrder = 10; m.visible = fxOn; m.layers.set(VFX_LAYER);
     own.dispose();
     vfxMats.add(mat);
   });
@@ -878,7 +922,9 @@ function waterMeshes(root) {
     const w = m.isMesh && m.material.userData.water;
     if (!w) return;
     const mat = m.material;
-    mat.transparent = true; mat.depthWrite = false; mat.envMapIntensity = 1;
+    // Softly glossy, not a mirror: near-mirror water showed the railings and lamps above as hard white streaks.
+    mat.transparent = true; mat.depthWrite = false; mat.envMapIntensity = 0.6; mat.roughness = 0.25;
+    mat.normalScale?.set(0.5, 0.5);
     m.renderOrder = 5; m.castShadow = false;
     const n = mat.normalMap;
     if (n) { n.wrapS = n.wrapT = THREE.RepeatWrapping; n.repeat.set(...w.tile); n.needsUpdate = true; waterMaps.set(n, w.speed); }
@@ -2680,6 +2726,7 @@ composer.render();  // compile the occlusion pass's own shaders now, while the s
   lampsStep(); shadowsStep(now);
   if (!shadersReady(now)) return;
   compileAdded();
+  if (fxOn && vfxMats.size) softPass();
   if (lit && useAO) { CHARA_MASK.value = 0; composer.render(); CHARA_MASK.value = 1; } else renderer.render(scene, cam);
 })();
 

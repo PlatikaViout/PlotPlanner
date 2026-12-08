@@ -35,7 +35,11 @@ canvas{display:block}
 #dyeRow .btn-tool{border-color:var(--line)}
 #dyes{display:grid;grid-template-columns:repeat(12,1fr);gap:2px;margin-top:.5rem}
 #dyes span{aspect-ratio:1;cursor:pointer;box-shadow:0 0 0 1px #0009} #dyes span:hover,#dyes span.on{box-shadow:0 0 0 2px var(--accent)}
-#keys{font-size:.78rem;color:var(--bs-secondary-color);white-space:pre-line;margin:0}
+#keys{font-size:.78rem;width:100%;border-collapse:collapse}
+#keys td{padding:.2rem 0;vertical-align:top;border-top:1px solid var(--chrome-2)} #keys tr:first-child td{border-top:0}
+#keys td:first-child{white-space:nowrap;padding-right:.6rem;width:1%} #keys td:last-child{color:var(--bs-secondary-color)}
+#keys kbd{display:inline-block;background:var(--chrome-2);color:var(--bs-body-color);border:1px solid var(--line);border-bottom-width:2px;
+  border-radius:3px;padding:0 .3rem;font:inherit;font-size:.72rem;line-height:1.35;margin:0 .1rem .1rem 0}
 #list{right:0;border-left:1px solid var(--line)}
 /* Both docks fold to a thin strip holding only their arrow. */
 .fold{position:absolute;top:.4rem;width:22px;height:22px;border:0;padding:0;background:none;color:var(--bs-secondary-color);z-index:1}
@@ -101,7 +105,7 @@ canvas{display:block}
 <div id="dyes" hidden></div></section>
 <section id="matRow" hidden><h6><i class="fa-solid fa-paint-roller"></i><span id="matTitle">Wallpaper</span></h6><select id="matSel" class="form-select form-select-sm"></select>
 <div id="matStat" class="small text-body-secondary mt-1"></div></section>
-<section id="keysBox" hidden><h6><i class="fa-regular fa-keyboard"></i>Controls</h6><p id="keys"></p></section>
+<section id="keysBox" hidden><h6><i class="fa-regular fa-keyboard"></i>Controls</h6><table id="keys"></table></section>
 </aside>
 <aside id="list" class="dock"><div id="listHead"><button id="tabPlaced" class="tab on" title="Items in this house">Placed <span id="count"></span></button><button id="tabCat" class="tab" title="All housing items. Click one to place it.">Catalog</button></div><button id="listHide" class="fold" title="Hide the list"><i class="fa-solid fa-chevron-right"></i></button>
 <input id="filter" class="form-control form-control-sm" placeholder="Search" spellcheck="false"><div id="cats" hidden></div><div id="items"></div></aside>
@@ -144,13 +148,16 @@ vec3 ACESFilmicToneMapping( vec3 color ) {
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 
 const $ = id => document.getElementById(id);
-const FLY_HELP = `Fly: WASD to move, E or Space up, Q or C down, hold Shift to go faster.
-Look around: hold the right or middle mouse button. Mouse wheel moves forward and back.
-Click an item to select it, then drag the arrows.
-G move, R rotate, X snap, H settle
-Del delete, Ctrl+D duplicate, Ctrl+Z undo, Ctrl+Y redo
-Ctrl+S save, Esc deselect, F walk, L lighting`;
-$('keys').textContent = FLY_HELP;
+// The Controls table: [keys, what they do]. Keys separated by spaces become key caps; "+" joins a combination.
+const FLY_HELP = [
+  ['W A S D', 'Fly'], ['E Space', 'Up'], ['Q C', 'Down'], ['Shift', 'Faster'],
+  ['Right-drag', 'Look around (middle button too)'], ['Wheel', 'Forward and back'],
+  ['Click', 'Select an item'],
+  ['G', 'Move'], ['R', 'Rotate'], ['X', 'Snap on or off'], ['H', 'Settle on or off'],
+  ['Del', 'Delete'], ['Ctrl+D', 'Duplicate'], ['Ctrl+Z', 'Undo'], ['Ctrl+Y', 'Redo'],
+  ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save as'], ['Esc', 'Deselect'],
+  ['F', 'Walk mode'], ['L', 'Game lighting']];
+showKeys(FLY_HELP);
 $('keysBox').hidden = localStorage.getItem('help') !== '1'; $('helpBtn').classList.toggle('on', !$('keysBox').hidden);
 $('helpBtn').onclick = e => { e.currentTarget.blur(); const k = $('keysBox'); k.hidden = !k.hidden; localStorage.setItem('help', k.hidden ? '0' : '1'); e.currentTarget.classList.toggle('on', !k.hidden); };
 
@@ -776,10 +783,20 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 $('walk').onclick = e => { e.currentTarget.blur(); toggleWalk(); };
-const WALK_HELP = `Walk: WASD to move, Shift to run, Space to jump.
-Look around: hold the right or middle mouse button.
-Items can be selected and moved as usual.
-F to stop walking`;
+const WALK_HELP = [
+  ['W A S D', 'Walk'], ['Shift', 'Run'], ['Space', 'Jump'],
+  ['Right-drag', 'Look around (middle button too)'],
+  ['Click', 'Select an item'],
+  ['G', 'Move'], ['R', 'Rotate'], ['Del', 'Delete'], ['Ctrl+Z', 'Undo'],
+  ['F', 'Back to flying']];
+function showKeys(rows) {
+  const t = $('keys'); t.textContent = '';
+  for (const [keys, what] of rows) {
+    const tr = t.insertRow(), k = tr.insertCell();
+    for (const key of keys.split(' ')) { const kb = document.createElement('kbd'); kb.textContent = key.replace(/\+/g, ' + ').replace('-drag', ' drag'); k.append(kb); }
+    tr.insertCell().textContent = what;
+  }
+}
 
 function toggleWalk() {
   walking = !walking;
@@ -791,10 +808,10 @@ function toggleWalk() {
     player.feet.copy(cam.position).setY(under ? under.point.y : cam.position.y - EYE);
     player.vy = 0; player.grounded = false; player.start = cam.position.clone();
     cam.position.setY(player.feet.y + EYE);
-    $('keys').textContent = WALK_HELP;
+    showKeys(WALK_HELP);
   } else {
     fly.sync();  // keep the view: fly on from exactly where you were standing
-    $('keys').textContent = FLY_HELP;
+    showKeys(FLY_HELP);
   }
 }
 

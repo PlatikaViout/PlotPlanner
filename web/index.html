@@ -1479,7 +1479,12 @@ renderer.domElement.addEventListener('click', e => {
   if (gizmoUsed) { gizmoUsed = false; return; }  // the end of a gizmo drag, not a click
   if (chordUsed) return;  // the left button of a walk with both buttons, not a click
   mouse.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); ray.setFromCamera(mouse, cam);
-  const hit = ray.intersectObjects(objs.filter(o => o.visible), true)[0];
+  let hit = ray.intersectObjects(objs.filter(o => o.visible), true)[0];
+  // The house's floors and walls are in the way (no picking basement items through the floor): only surfaces you
+  // can see count, so the cut-away walls (seen from behind, drawn front side only, which the ray skips too) and
+  // glass don't block.
+  const wall = shell && hit && ray.intersectObject(shell, true).find(h => h.object.visible && !h.object.material.transparent);
+  if (wall && wall.distance < hit.distance - 0.05) hit = null;  // 5 cm: rugs lie almost on the floor
   let o = hit?.object; while (o && !o.userData.isItem) o = o.parent;
   select(o || null);
 });

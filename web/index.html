@@ -99,6 +99,8 @@ canvas{display:block}
 <label title="Lamps and glowing parts of furniture">Furniture <input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label></section>
 <section id="dyeRow" hidden><h6><i class="fa-solid fa-palette"></i>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
 <div id="dyes" hidden></div></section>
+<section id="matRow" hidden><h6><i class="fa-solid fa-paint-roller"></i><span id="matTitle">Wallpaper</span></h6><select id="matSel" class="form-select form-select-sm"></select>
+<div id="matStat" class="small text-body-secondary mt-1"></div></section>
 <section id="keysBox" hidden><h6><i class="fa-regular fa-keyboard"></i>Controls</h6><p id="keys"></p></section>
 </aside>
 <aside id="list" class="dock"><div id="listHead"><button id="tabPlaced" class="tab on" title="Items in this house">Placed <span id="count"></span></button><button id="tabCat" class="tab" title="All housing items. Click one to place it.">Catalog</button></div><button id="listHide" class="fold" title="Hide the list"><i class="fa-solid fa-chevron-right"></i></button>
@@ -918,7 +920,7 @@ function select(o) {
   if (o) { tc.attach(o); $('pick').textContent = describe(o); }
   else { tc.detach(); $('pick').textContent = 'Click an item to select it.'; }
   tc.getHelper().visible = !!o;
-  showSettle(); markListSelection(); showDye();
+  showSettle(); markListSelection(); showDye(); showMaterial();
 }
 function describe(o) {
   const m = meta.get(o), n = m?.attached.length;
@@ -1411,6 +1413,63 @@ function showDye() {
   $('dyeName').textContent = st ? st.name : c ? '#' + c : 'Undyed';
   $('dyeReset').disabled = !c;
   for (const sw of $('dyes').children) sw.classList.toggle('on', sw.dataset.color === c);
+}
+// ---------- Wallpaper / flooring on items that take one (partitions etc.): MakePlace's properties.material ----------
+// Such items use the game's placeholder wall or floor material (dyna/mat/wl or fl); the builder swaps it for the
+// chosen interior wall or flooring item's material.
+function materialSlot(o) {
+  let slot = null;
+  o.traverse(m => { if (m.isMesh) for (const x of [].concat(m.material)) { const k = /^rom_(wl|fl)_2\d{4}/.exec(x.name)?.[1]; if (k) slot ??= k; } });
+  return slot === 'wl' ? 'Wall' : slot === 'fl' ? 'Floor' : null;
+}
+async function showMaterial() {
+  const slot = sel && materialSlot(sel);
+  $('matRow').hidden = !slot;
+  if (!slot) return;
+  const fx = await loadFixtures(), o = sel;
+  if (sel !== o) return;
+  $('matTitle').textContent = slot === 'Wall' ? 'Wallpaper' : 'Flooring';
+  fillSelect($('matSel'), fx.options[slot], meta.get(o)?.entry.properties?.material?.itemId || '', 'None');
+}
+$('matSel').onchange = e => {
+  e.target.blur();
+  const o = sel, slot = o && materialSlot(o);
+  if (!slot) return;
+  const opt = fixtures.options[slot].find(x => x.item === +e.target.value);
+  setMaterial(o, opt ? {name: opt.name, itemId: opt.item} : null);
+};
+/** Put a wallpaper/flooring ({name, itemId}, or null for none) on an item: its save entry and a rebuilt model. One undo step. */
+function setMaterial(o, mat) {
+  const entry = meta.get(o)?.entry; if (!entry) return;
+  const before = entry.properties?.material ? {...entry.properties.material} : null;
+  if ((before?.itemId || 0) === (mat?.itemId || 0)) return;
+  const apply = async v => {
+    entry.properties ??= {};
+    if (v) entry.properties.material = {...v}; else delete entry.properties.material;
+    await rebuildItem(o);
+    markEdited();
+  };
+  apply(mat);
+  record({undo: () => apply(before), redo: () => apply(mat)});
+}
+/** Swap an item's model for the one its save entry now asks for, keeping the same object (selection, list row,
+ *  what stands on it, undo history all refer to it), its place and its dye. */
+async function rebuildItem(o) {
+  const seq = (o.userData.rebuild = (o.userData.rebuild || 0) + 1), entry = meta.get(o).entry;
+  if (sel === o) $('matStat').textContent = 'Building…';
+  const p = await proto(modelKey(entry));
+  if (o.userData.rebuild !== seq) return;
+  if (sel === o) $('matStat').textContent = p ? '' : "Couldn't build it.";
+  if (!p) return;
+  const wasTinted = tintedObj === o;
+  if (wasTinted) untint();
+  o.traverse(l => { if (l.isLight) { const i = gameLights.indexOf(l); if (i >= 0) gameLights.splice(i, 1); } if (l.isMesh) glowMats.delete(l.material); });
+  removeColliders(o);
+  const n = makeItem(p, entry);  // registers its own lights and glow
+  o.clear();
+  while (n.children.length) o.add(n.children[0]);
+  addColliders(o); refreshColliders(o); applyLighting();
+  if (sel === o) { showSettle(); showDye(); showMaterial(); }
 }
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); if (sel) dyeItem(sel, null); };

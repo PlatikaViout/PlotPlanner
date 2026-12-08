@@ -43,6 +43,7 @@ and then cached in the browser for that game version. After a game patch the cac
   to a wall (or a partition) turn to face out of it and sit flat against it. Items recessed into a wall stay there.
   The selected item shows red when letting go would move it, green when it stays where it is.
 - **Dyes** from the game's palette.
+- **Wallpaper and flooring on items** that take one, such as partitions: pick any interior wall or flooring from the game.
 - **Lighting** with the game's own lamps and windows, and sliders for room and furniture light.
 - **Walk mode** with collision and gravity. Items can still be selected and moved.
 - **Folding sidebars.** Both sidebars fold away to a thin strip with an arrow for more room.

@@ -975,7 +975,7 @@ function toggleWalk() {
     // below the camera is stood on at once instead of fallen through.
     const under = castFirst(cam.position, DOWN, EYE);
     player.feet.copy(cam.position).setY(under ? under.point.y : cam.position.y - EYE);
-    player.vy = 0; player.grounded = false; player.start = cam.position.clone(); player.startFeet = player.feet.clone();
+    player.vy = 0; player.grounded = false; player.start = cam.position.clone(); player.startFeet = player.feet.clone(); player.viewY = player.feet.y;
     cam.position.setY(player.feet.y + EYE);
     showKeys(WALK_HELP);
     fly.sync(); chara.yaw = fly.yaw + Math.PI;  // facing where the camera looks
@@ -1040,8 +1040,14 @@ function walkStep(dt) {
   if (box && !box.containsPoint(player.feet)) {
     player.feet.copy(insideSpot(box)); player.vy = 0; player.grounded = false; player.jumped = false;
     chara.last.copy(player.feet); chara.airTime = 0;
+    player.viewY = player.feet.y;
   } else if (!box && player.feet.y < -200) { cam.position.copy(player.start); toggleWalk(); return; }  // fell into the void: back to the start
-  cam.position.set(player.feet.x, player.feet.y + EYE, player.feet.z);
+  // The view's height follows the feet smoothly, so stairs (many small steps up or down) don't shake the camera.
+  // A jump is followed closely, and the view never trails the feet by more than half a metre.
+  const lag = player.feet.y - player.viewY;
+  player.viewY += lag * (1 - Math.exp(-dt * (player.jumped ? 30 : 10)));
+  player.viewY = THREE.MathUtils.clamp(player.viewY, player.feet.y - 0.5, player.feet.y + 0.5);
+  cam.position.set(player.feet.x, player.viewY + EYE, player.feet.z);
 }
 
 // ---------- Third person: the player's character, built from the game (game/chara.js) ----------
@@ -1055,7 +1061,7 @@ function setView(v) {
   view = v; localStorage.setItem('walkView', v);
   $('view1').classList.toggle('on', v === 'first'); $('view3').classList.toggle('on', v === 'third');
   if (walking && v === 'third') loadCharacter();
-  if (walking && v === 'first') cam.position.set(player.feet.x, player.feet.y + EYE, player.feet.z);
+  if (walking && v === 'first') cam.position.set(player.feet.x, player.viewY + EYE, player.feet.z);
   showCharacter();
 }
 function showCharacter() { if (chara.root) chara.root.visible = walking && view === 'third'; }
@@ -1130,7 +1136,7 @@ function thirdPerson(dt) {
   chara.mixer.update(dt);
   chara.root.position.copy(player.feet); chara.root.rotation.y = chara.yaw;
   // Camera behind the head, pulled in where a wall is in the way.
-  _head.copy(player.feet); _head.y += 1.45;
+  _head.copy(player.feet); _head.y = player.viewY + 1.45;  // smoothed on stairs, like the first-person view
   cam.getWorldDirection(_back).negate();
   let d = chara.dist;
   const hit = castFirst(_head, _back, d + 0.2, 0.05);

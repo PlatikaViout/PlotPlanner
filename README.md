@@ -38,11 +38,13 @@ and then cached in the browser for that game version. After a game patch the cac
 - **Open and save MakePlace files.** Use Open or drop a save onto the page. Save suggests `<name> (edited).json`
   so the original stays untouched. Only the items you changed are rewritten; everything else in the file is kept
   as it was. In Chrome and Edge, later saves update the same file; Firefox downloads a new copy each time.
+  A house opens with the view just inside its front door, as when you walk in.
 - **New house.** Starts an empty medium house, ready to set up in the House panel.
 - **House panel** (left sidebar). Interior style (Mist, Lavender Beds, Goblet, Shirogane, Empyreum, Minimalist, Dark Minimalist),
   size (small, medium or large house, or an apartment / Free Company private chamber: the game's single private room,
   with the building's own door and windows), door and windows, and per floor the walls, flooring and ceiling lights.
-  The choices come from the game.
+  The choices come from the game; style and size combinations the game doesn't have (a Minimalist apartment) can't be
+  picked.
 - **Catalog.** Every indoor housing item, with its game icon, searchable and by category. Click an item to place it
   where you are looking.
 - **Preview** (P): look at items one at a time on a plain stage, turned with the mouse, with their size. The arrows

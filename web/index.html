@@ -900,8 +900,24 @@ async function openSaveNow(save, name, job) {
   if (seq !== openSeq) return;
   installShell(gltf);
   status(); applyLighting(); buildColliders(); renderList(); fillHousePanel();
+  startView();
+}
+/** The view a house opens with: standing a little inside the front door, looking into the room, as when you walk in.
+ *  Without a door (no house built): from above, looking at the furniture. */
+function startView() {
+  // A house's entrance is its _ci_ door (its _p_ door leads to the private room at the back); an apartment has only a _p_ door.
+  let front = null, room = null;
+  shell?.traverse(o => { if (/_ci_dor\d/.test(o.name)) front ??= o; else if (/_p_dor\d/.test(o.name)) room ??= o; });
+  const door = front ?? room;
+  if (door) {
+    const at = door.getWorldPosition(new THREE.Vector3());
+    const into = new THREE.Vector3(0, 0, 1).applyQuaternion(door.getWorldQuaternion(new THREE.Quaternion())).setY(0).normalize();
+    const spot = at.clone().addScaledVector(into, 2.5), fl = findFloor(spot.clone().setY(at.y + 1));
+    cam.position.copy(spot).setY((fl ? fl.y : at.y) + 1.6);
+    fly.lookAt(cam.position.clone().addScaledVector(into, 5).setY(cam.position.y - 0.9));
+    return;
+  }
   const box = new THREE.Box3().setFromObject(root);
-  if (box.isEmpty() && shell) box.setFromObject(shell);  // a new, empty design: look at the house
   const ctr = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
   cam.position.copy(ctr).add(new THREE.Vector3(14, 16, 14)); fly.lookAt(ctr);
 }
@@ -1022,6 +1038,10 @@ async function fillHousePanel() {
   const fx = await loadFixtures(), s = cur.save, size = s.houseSize || 'Medium';
   fillSelect($('hDistrict'), fx.districts, findFixture('District')?.name || 'Mist');
   fillSelect($('hSize'), fx.sizes.map(z => z === 'Apartment' ? {name: 'Apartment / FC room', item: z} : z), size);
+  // Only what the game has: no Minimalist apartment. (A save that has one anyway keeps it; it's built as Mist's.)
+  const district = findFixture('District')?.name || 'Mist', has = (d, z) => !fx.sizesOf || (fx.sizesOf[d] ?? fx.sizesOf.Mist).includes(z);
+  for (const o of $('hDistrict').options) { o.disabled = o.value !== district && !has(o.value, size); o.title = o.disabled ? `No ${size === 'Apartment' ? 'apartment' : size.toLowerCase() + ' house'} in this style` : ''; }
+  for (const o of $('hSize').options) { o.disabled = o.value !== size && !has(district, o.value); o.title = o.disabled ? 'Not in this style' : ''; }
   fillSelect($('hWindow'), fx.options.Window, findFixture('Window')?.itemId || '', 'Default');
   fillSelect($('hDoor'), fx.options.Door, findFixture('Door')?.itemId || '', 'Default');
   // An apartment (or company room) has the building's own door and windows; the save keeps its choices anyway.

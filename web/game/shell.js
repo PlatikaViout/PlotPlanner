@@ -80,7 +80,13 @@ export async function fixtureOptions(repo) {
   }
   // Sorted by code point, so the order doesn't depend on the browser's locale.
   for (const v of Object.values(opts)) v.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  return {districts: DISTRICT_CHOICES, sizes: Object.keys(SIZE_LEVELS), levels: SIZE_LEVELS, options: opts};
+  // Which sizes each style has in the game (the Minimalist styles have no apartment), so the rest can't be picked.
+  const sizesOf = {};
+  for (const d of DISTRICT_CHOICES) {
+    sizesOf[d] = [];
+    for (const [z, n] of Object.entries(SIZES)) if (await repo.exists(`bg/${DISTRICTS[d]}${n}/level/bg.lgb`)) sizesOf[d].push(z);
+  }
+  return {districts: DISTRICT_CHOICES, sizes: Object.keys(SIZE_LEVELS), levels: SIZE_LEVELS, sizesOf, options: opts};
 }
 
 async function swapExterior(repo, path, ext) {

@@ -68,7 +68,7 @@ const OPS = {
     return {version};
   },
   catalog: () => cachedJson('catalog.json', () => lib.catalog()),
-  fixtures: () => cachedJson('fixtures-2.json', () => lib.fixtures()),  // -2: bump when the house options change (2: apartments)
+  fixtures: () => cachedJson('fixtures-3.json', () => lib.fixtures()),  // -3: bump when the house options change (2: apartments, 3: sizes per style)
   async icon(iconId) {
     const b = await cached(`icon/${iconId}.png`, 'image/png', async () => (await lib.icon(iconId))?.bytes);
     return b && new Blob([b], {type: 'image/png'});

@@ -9,7 +9,7 @@ import {GameLibrary} from './library.js';
 import {fileGetter} from './folder.js';
 import {encodeImage} from './encode.js';
 
-const FORMAT = 1;  // bump when the builder's output changes, so old cached files are not used
+const FORMAT = 2;  // bump when the builder's output changes, so old cached files are not used
 const PREFIX = 'plot-planner-game/';
 const CHARA_FORMAT = 6;  // bump when chara.js output changes (characters only, the furniture cache stays)
 let lib = null, store = null, version = null;

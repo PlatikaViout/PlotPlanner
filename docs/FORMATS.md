@@ -192,6 +192,14 @@ These are layer files listing instanced objects. We don't parse the full layer s
 - Verified on all 1,736 indoor furniture files: 598 have a default stain.
 - This is how the game gets e.g. the Short Pillar Bookshelf's Russet Brown, while its material says white.
 
+**Doors (partition doors, the Swinging-door Counter, the Factory Automatic Door):**
+- Their sgb names an open and a close sound (`…_open.scd`, `…_close.scd`). That is how the builder tells a door.
+- The frame is the item's main model (`fun_b0_m{k}.mdl`). The leaves are the extra models with a letter after the key (`fun_b0_m0405a.mdl`), placed unturned. Some doors keep theirs in a nested sgb (`fun_b0_m0974a.sgb`).
+- A leaf placed off the middle (e.g. x = −0.741) has its origin at the hinge and swings. One placed in the middle slides aside.
+- Small extra models (indicator lamps on the Factory door) are not leaves: the viewer only moves parts at least 1 m tall and 0.3 m wide.
+- The game's own open trigger and motion are in the file too (a type-57/58 box of about 1 × 1.5 × 1.2 m, an action block with 1000, 150, 0.5, …), not decoded. The viewer opens a door 90° (or by its width) over 0.5 s when the player is within about 1.8 m across and 1.6 m in front or behind, away from the player.
+- The house shell's own doors (e.g. `sgho_w1i0_0a_door1.sgb`, the entrance `…_ci_dor….sgb`) are single static models with no sounds: they don't open in game either.
+
 ## 6. MDL (model), after rebuilding
 
 - At 0x44: vertex declarations, `declCount × 136 bytes`. Each holds up to 17 elements of 8 bytes: `stream, offset, type, usage, usageIndex, pad[3]`. Stream 0xFF ends the list.

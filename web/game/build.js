@@ -6,6 +6,7 @@
 import {parseMdl, lodMeshes, meshArrays} from './mdl.js';
 import {parts, lights, eulerToQuat} from './sgb.js';
 import {parseMtrl, decodeTex, emissiveMaskChannel, resize, shrink} from './textures.js';
+const latin1 = new TextDecoder('latin1');
 
 const SKIP_SHADERS = new Set(['lightshaft.shpk']);
 // Shader key that makes bg materials multiply the diffuse by vertex colour (e.g. tinted flowers).
@@ -215,7 +216,7 @@ export class GlbBuilder {
     return this.nodes.length - 1;
   }
 
-  async nodeFor(path, t = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], depth = 0) {
+  async nodeFor(path, t = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], depth = 0, inDoor = false) {
     const node = {name: path.slice(path.lastIndexOf('/') + 1), translation: [...t], rotation: eulerToQuat(...r), scale: [...s]};
     this.nodes.push(node); const idx = this.nodes.length - 1;
     if (path.endsWith('.mdl')) {
@@ -223,9 +224,17 @@ export class GlbBuilder {
       if (mi !== null) node.mesh = mi;
     } else if (depth < 4) {
       const data = await this.repo.read(path), kids = [];
+      // Doors (partition doors and the like) play an open sound; their leaves are the extra models with a letter
+      // after the key (fun_b0_m0405a.mdl), unturned. A leaf off the middle is placed at its hinge and swings; one
+      // in the middle slides (some doors keep their leaves in a group of their own). Marked in the node's extras for
+      // the viewer to animate.
+      const door = inDoor || latin1.decode(data).includes('_open.scd');
       for (const p of parts(data)) {
         if (p.path.includes('lightshaft')) continue;
-        kids.push(await this.nodeFor(p.path, p.t, p.r, p.s, depth + 1));
+        const kid = await this.nodeFor(p.path, p.t, p.r, p.s, depth + 1, door);
+        if (door && /m\d{4}[a-z]\.mdl$/.test(p.path) && p.r.every(x => Math.abs(x) < 1e-3))
+          this.nodes[kid].extras = {door: Math.hypot(p.t[0], p.t[2]) > 0.2 ? 'swing' : 'slide'};
+        kids.push(kid);
       }
       for (const L of lights(data)) kids.push(this.lightNode(L));
       if (kids.length) node.children = kids;

@@ -9,6 +9,6 @@
 - [x] Option to cap the FPS (Settings: Off, 30, 60, 120, 144)
 - [x] Manual coordinate entry for the selected item (Position panel)
 - [x] Preview mode: look at one item at a time (Preview button, P)
-- [ ] Doors: the open animation
+- [x] Doors: the open animation (partition doors and the like open as you walk up, in walk mode)
 - [ ] More texture options
 - [ ] Performance optimizations

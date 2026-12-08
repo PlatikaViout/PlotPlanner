@@ -779,15 +779,15 @@ function buildColliders() {
   for (const g of [shell, root]) if (g) addColliders(g);
 }
 function addColliders(g) {
-  g.updateMatrixWorld(true);
+  g.updateMatrixWorld(true); collidersChanged++;
   g.traverse(m => {
-    if (!m.isMesh) return;
+    if (!m.isMesh || inDoorLeaf(m)) return;  // door leaves open as you come, so they never block
     if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();  // geometry is shared between clones
     const wb = new THREE.Box3().setFromObject(m);
     colliders.push({m, wb, inv: m.matrixWorld.clone().invert(), nm: new THREE.Matrix3().getNormalMatrix(m.matrixWorld)});
   });
 }
-function removeColliders(g) { const gone = new Set(); g.traverse(m => gone.add(m)); colliders = colliders.filter(c => !gone.has(c.m)); }
+function removeColliders(g) { collidersChanged++; const gone = new Set(); g.traverse(m => gone.add(m)); colliders = colliders.filter(c => !gone.has(c.m)); }
 /** After an item moved: update its cached world bounds and matrices. */
 function refreshColliders(g) {
   g.updateMatrixWorld(true);
@@ -829,6 +829,51 @@ function insideSpot(box) {
   if (player.startFeet && box.containsPoint(player.startFeet)) return player.startFeet;
   const c = box.getCenter(new THREE.Vector3());
   return findFloor(c.setY(EYE)) ?? c.setY(0);
+}
+
+// ---------- Doors ----------
+// Partition doors and the like open as the walk-mode player comes near and close behind them, as in the game. The
+// builder marks their leaves (userData.door): 'swing' leaves sit at their hinge and turn 90° away from the player,
+// 'slide' leaves move aside by their width. Leaves are left out of collision.
+let collidersChanged = 0;
+const doors = {seen: -1, leaves: []};  // leaves: [{leaf, item, kind, dir, width, q, p, open, side}]
+const DOOR_TIME = 0.5;  // seconds to open or close
+function inDoorLeaf(m) { for (let x = m; x; x = x.parent) { if (x.userData.door) return true; if (x.userData.isItem) return false; } return false; }
+function findDoors() {
+  doors.seen = collidersChanged;
+  const old = new Map(doors.leaves.map(d => [d.leaf, d]));
+  doors.leaves = [];
+  for (const item of objs) item.traverse(leaf => {
+    const kind = leaf.userData.door;
+    if (kind !== 'swing' && kind !== 'slide') return;
+    if (old.has(leaf)) return doors.leaves.push(old.get(leaf));
+    // Where the leaf reaches, in its own frame: which way from the hinge (swing) or which way it slides.
+    const box = new THREE.Box3(), inv = leaf.matrixWorld.clone().invert();
+    leaf.traverse(m => { if (m.isMesh) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(m.matrixWorld))); } });
+    if (box.isEmpty() || box.max.y - box.min.y < 1 || box.max.x - box.min.x < 0.3) return;  // a lamp or knob, not a leaf
+    const mid = (box.min.x + box.max.x) / 2;
+    doors.leaves.push({leaf, item, kind, dir: mid < 0 ? -1 : 1, width: box.max.x - box.min.x,
+                       q: leaf.quaternion.clone(), p: leaf.position.clone(), open: 0, side: 1});
+  });
+}
+const _dl = new THREE.Vector3(), _dq = new THREE.Quaternion();
+function doorsStep(dt) {
+  if (doors.seen !== collidersChanged) findDoors();
+  for (const d of doors.leaves) {
+    let near = false;
+    if (walking) {
+      d.item.updateMatrixWorld();
+      const at = d.item.worldToLocal(_dl.copy(player.feet));
+      near = Math.abs(at.x) < 1.8 && Math.abs(at.z) < 1.6 && at.y > -1 && at.y < 3;
+      if (near && d.open === 0) d.side = at.z >= 0 ? 1 : -1;  // swing away from where the player comes from
+    }
+    const open = THREE.MathUtils.clamp(d.open + (near ? dt : -dt) / DOOR_TIME, 0, 1);
+    if (open === d.open) continue;
+    d.open = open;
+    const e = open * open * (3 - 2 * open);  // ease in and out
+    if (d.kind === 'swing') d.leaf.quaternion.copy(_dq.setFromAxisAngle(UP, e * Math.PI / 2 * d.dir * d.side)).multiply(d.q);
+    else d.leaf.position.copy(d.p).setX(d.p.x + e * d.width * 0.95 * d.dir);
+  }
 }
 
 /** Highest floor at or below `from` with room to stand (skips lamps, shelves, tables under a ceiling). */
@@ -1842,7 +1887,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); if (sel) dyeItem(sel, null); };
 
-window.__v = {wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys,
+window.__v = {wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, doorsStep, refreshColliders, get walking() { return walking; },
   toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};
 applyLighting();
 const clock = new THREE.Clock();
@@ -1878,6 +1923,7 @@ markCap();
     pv.controls.update(); renderer.render(pv.scene, pv.cam); return;
   }
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
+  doorsStep(dt);
   if (lit && useAO) composer.render(); else renderer.render(scene, cam);
 })();
 

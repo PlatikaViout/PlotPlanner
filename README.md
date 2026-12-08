@@ -57,7 +57,8 @@ and then cached in the browser for that game version. After a game patch the cac
 - **Wallpaper and flooring on items** that take one, such as partitions: pick any interior wall or flooring from the game.
 - **Lighting** with the game's own lamps and windows, and sliders for room and furniture light.
 - **Walk mode** with collision and gravity, in first person or third person as a Miqo'te built from the game (models, gear and dyes),
-  with the game's idle, run, walk and jump animations. Items can still be selected and moved.
+  with the game's idle, run, walk and jump animations. Partition doors and the like open as you come near and close
+  behind you. Walking out of the house puts you back inside. Items can still be selected and moved.
 - **Settings** (gear in the toolbar): the accent colour (eight themes), first or third person for walk mode, and a
   frame rate limit (30, 60, 120 or 144 fps) to keep the computer cooler. The choices are remembered.
 - **Folding sidebars.** Both sidebars fold away to a thin strip with an arrow for more room.

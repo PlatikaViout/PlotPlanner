@@ -272,7 +272,8 @@ renderer.domElement.addEventListener('mousedown', e => {
   if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock?.()?.catch?.(() => {});
 });
 renderer.domElement.addEventListener('pointerdown', e => {  // keeps the moves coming outside the canvas if the lock fails
-  if (e.button === 1 || e.button === 2) renderer.domElement.setPointerCapture(e.pointerId);
+  // Not while locked: the browser refuses capture then (and throws), and the lock keeps the moves coming anyway.
+  if ((e.button === 1 || e.button === 2) && !document.pointerLockElement) try { renderer.domElement.setPointerCapture(e.pointerId); } catch {}
 });
 document.addEventListener('mouseup', e => {
   if ((e.button !== 1 && e.button !== 2) || (e.buttons & 6)) return;  // still turning with the other one
@@ -791,6 +792,20 @@ function castFirst(origin, dir, far, near = 0, skip = null, only = null) {
   return best;
 }
 
+/** Where walk mode keeps you: the house shell's box with 2 m to spare (null without a shell). */
+let houseBox = null;
+function walkBounds() {
+  if (!shell) return null;
+  if (houseBox?.shell !== shell) houseBox = {shell, box: new THREE.Box3().setFromObject(shell).expandByScalar(2)};
+  return houseBox.box;
+}
+/** Somewhere to stand inside the house: where the walk began if that is inside, else the ground floor's middle. */
+function insideSpot(box) {
+  if (player.startFeet && box.containsPoint(player.startFeet)) return player.startFeet;
+  const c = box.getCenter(new THREE.Vector3());
+  return findFloor(c.setY(EYE)) ?? c.setY(0);
+}
+
 /** Highest floor at or below `from` with room to stand (skips lamps, shelves, tables under a ceiling). */
 function findFloor(from) {
   const p = from.clone();
@@ -860,7 +875,7 @@ function toggleWalk() {
     // below the camera is stood on at once instead of fallen through.
     const under = castFirst(cam.position, DOWN, EYE);
     player.feet.copy(cam.position).setY(under ? under.point.y : cam.position.y - EYE);
-    player.vy = 0; player.grounded = false; player.start = cam.position.clone();
+    player.vy = 0; player.grounded = false; player.start = cam.position.clone(); player.startFeet = player.feet.clone();
     cam.position.setY(player.feet.y + EYE);
     showKeys(WALK_HELP);
     fly.sync(); chara.yaw = fly.yaw + Math.PI;  // facing where the camera looks
@@ -919,8 +934,13 @@ function walkStep(dt) {
     player.feet.y = ground.point.y; player.vy = 0; player.grounded = true; player.jumped = false;
   } else {
     player.feet.y += dy; player.grounded = false;
-    if (player.feet.y < -50) { cam.position.copy(player.start); toggleWalk(); return; }  // fell out of the house: back to where the walk began
   }
+  // Walked, jumped or fell out of the house (or started outside it): back in.
+  const box = walkBounds();
+  if (box && !box.containsPoint(player.feet)) {
+    player.feet.copy(insideSpot(box)); player.vy = 0; player.grounded = false; player.jumped = false;
+    chara.last.copy(player.feet); chara.airTime = 0;
+  } else if (!box && player.feet.y < -50) { cam.position.copy(player.start); toggleWalk(); return; }
   cam.position.set(player.feet.x, player.feet.y + EYE, player.feet.z);
 }
 

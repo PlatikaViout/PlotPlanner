@@ -2,8 +2,9 @@
 
 A house editor for Final Fantasy XIV that runs in the browser and opens and saves MakePlace designs.
 
-It reads furniture, houses and item data straight from your own game installation. Nothing from the game is
-included in this repository, and nothing you load is uploaded anywhere: the files are read on your computer.
+It gets the furniture and house models, textures and item data straight from your own game installation. The game
+files are only read, never changed. Nothing from the game is included in this repository, and nothing is uploaded
+anywhere: everything happens on your computer.
 
 ## Getting started
 

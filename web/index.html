@@ -289,49 +289,51 @@ function aoNormalFor(m) {
   }
   return n;
 }
-// The walk-mode character takes no part in the occlusion: on thin, moving legs and a tail it came out as blotchy grain,
-// with a jagged dark rim around them on the floor. Its pixels are marked in the stencil (where it's in front) and set
-// to the far distance, which the occlusion treats as empty background: no occlusion on it, none from it.
-const aoMaskMats = new Map();
-function aoMaskFor(m) {
-  let k = aoMaskMats.get(m);
-  if (!k) {
-    k = new THREE.MeshBasicMaterial({map: m.alphaTest > 0 ? m.map : null, alphaTest: m.alphaTest, side: m.side,
-      colorWrite: false, depthWrite: false, stencilWrite: true, stencilRef: 1,
-      stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp});
-    aoMaskMats.set(m, k);
-  }
-  return k;
+// The walk-mode character casts occlusion (its contact shadow on the floor) but gets none itself: on thin, moving legs
+// and a tail the occlusion, computed at a lower resolution, came out as blotchy grain with jagged edges. Its opaque
+// materials write alpha 0 (the picture's alpha is otherwise unused: the canvas has none), a mask at full resolution
+// with multisampled edges, and the blend below applies the occlusion by that alpha.
+gtao.blendMaterial = new THREE.ShaderMaterial({
+  uniforms: {tDiffuse: {value: null}, tScene: {value: null}, intensity: {value: 1}},
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse, tScene; uniform float intensity; varying vec2 vUv;
+void main() {
+  vec4 c = texture2D(tScene, vUv);
+  gl_FragColor = vec4(c.rgb * mix(1.0, texture2D(tDiffuse, vUv).r, intensity * c.a), 1.0);
+}`,
+  blending: THREE.NoBlending, depthTest: false, depthWrite: false});
+{ const render = gtao.render.bind(gtao); gtao.render = (r, w, rb, ...a) => { gtao.blendMaterial.uniforms.tScene.value = rb.texture; render(r, w, rb, ...a); }; }
+/** The character's mask (see above): its opaque materials write alpha 0. */
+function maskCharacter(root) {
+  root.traverse(m => {
+    if (!m.isMesh) return;
+    for (const mat of [m.material].flat()) {
+      if (mat.transparent) continue;
+      const before = mat.onBeforeCompile, key = mat.customProgramCacheKey;
+      mat.onBeforeCompile = (sh, r) => {
+        before.call(mat, sh, r);
+        sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = 0.0;');
+      };
+      mat.customProgramCacheKey = () => 'charaMask' + key.call(mat);
+      mat.needsUpdate = true;
+    }
+  });
 }
-const aoFar = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-  vertexShader: 'void main() { gl_Position = vec4(position.xy, 1.0, 1.0); }',  // at the far plane: depth 1
-  fragmentShader: 'void main() { gl_FragColor = vec4(0.4667, 0.4667, 1.0, 1.0); }',  // GTAOPass's clear colour
-  depthFunc: THREE.AlwaysDepth, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.EqualStencilFunc}));
-aoFar.frustumCulled = false;
 const gtaoRenderOverride = gtao.renderOverride.bind(gtao);
 gtao.renderOverride = (r, override, target, clearColor, clearAlpha) => {
   if (override !== gtao.normalMaterial) return gtaoRenderOverride(r, override, target, clearColor, clearAlpha);
   // The gizmo is left out entirely: swapping its handle materials breaks its own per-frame update
   // (it reads material.color), and it shouldn't cast occlusion anyway.
   const gizmo = tc.getHelper(); scene.remove(gizmo);
-  const swapped = []; let who = null;
+  const swapped = [];
   const autoClear = r.autoClear, cc = r.getClearColor(new THREE.Color()), ca = r.getClearAlpha();
   try {
-    who = chara.root?.visible && chara.root.parent ? chara.root : null;
-    if (who) who.visible = false;
     scene.traverse(o => { if (o.isMesh && !Array.isArray(o.material)) { swapped.push([o, o.material]); o.material = aoNormalFor(o.material); } });
     r.setRenderTarget(target); r.autoClear = false;
     r.setClearColor(clearColor); r.setClearAlpha(clearAlpha); r.clear();
     r.render(scene, cam);
-    if (who) {
-      who.visible = true;
-      const own = new Map(swapped);
-      who.traverse(o => { if (own.has(o)) o.material = aoMaskFor(own.get(o)); });
-      r.render(who, cam); r.render(aoFar, cam);
-    }
   } finally {  // never leave the scene with swapped materials, even if rendering throws
     for (const [o, m] of swapped) o.material = m;
-    if (who) who.visible = true;
     r.autoClear = autoClear; r.setClearColor(cc); r.setClearAlpha(ca);
     scene.add(gizmo);
   }
@@ -1362,6 +1364,7 @@ function loadCharacter() {
     const gltf = await parseGlb(buf);
     if (key !== JSON.stringify(charaSpec())) return;  // changed while loading
     gltf.scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });  // skinned: the rest-pose bounds don't follow the animation; shadows are redrawn only when furniture moves
+    maskCharacter(gltf.scene);
     chara.root = gltf.scene; chara.mixer = new THREE.AnimationMixer(gltf.scene); chara.actions = {}; chara.cur = null;
     for (const clip of gltf.animations) chara.actions[clip.name] = chara.mixer.clipAction(clip);
     for (const name of ['jumpAir', 'jumpLand', 'blink']) {  // played once; a long fall holds the last frame

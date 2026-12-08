@@ -51,6 +51,12 @@ async function kv(mode, fn) {
     t.oncomplete = () => { d.close(); resolve(r.result); }; t.onerror = () => { d.close(); reject(t.error); };
   });
 }
+/** Small values kept between visits (IndexedDB: unlike localStorage it takes file handles). */
+export const store = {
+  get: k => kv('readonly', s => s.get(k)).catch(() => undefined),
+  put: (k, v) => kv('readwrite', s => s.put(v, k)).catch(e => console.warn('could not store', k, e)),
+  del: k => kv('readwrite', s => s.delete(k)).catch(() => {}),
+};
 /** The game folder handle from the last visit, or null. */
 export const savedFolder = () => kv('readonly', s => s.get('gameFolder')).catch(() => null).then(h => h ?? null);
 export const saveFolder = h => kv('readwrite', s => s.put(h, 'gameFolder')).catch(e => console.warn('could not remember the game folder', e));

@@ -75,7 +75,7 @@ browser's cache, so later visits are quick.</div>
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {GameClient, canKeepFolder, savedFolder, saveFolder} from './game/client.js';
+import {GameClient, canKeepFolder, savedFolder, saveFolder, store} from './game/client.js';
 import {gameDirFromHandle, sourceFromFileList} from './game/folder.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
@@ -346,9 +346,9 @@ async function connectGame() {
     });
   });
 }
-$('gameBtn').onclick = e => {
+$('gameBtn').onclick = async e => {
   e.currentTarget.blur();
-  if (edited && !confirm('Changing the game folder reloads the page. Discard unsaved changes?')) return;
+  await writeDraft();  // unsaved work comes back after the reload
   edited = false; sessionStorage.setItem('askGame', '1'); location.reload();
 };
 
@@ -436,6 +436,7 @@ const meta = new WeakMap();  // item object -> {entry (its JSON in the save), li
 
 async function openSave(save, name) {
   if (edited && !confirm('Discard unsaved changes?')) return;
+  if (!restoring) clearDraft();  // the unsaved work (if any) was given up
   const seq = ++openSeq;
   select(null); undoStack.length = 0; redoStack.length = 0; dirty.clear(); edited = false;
   if (walking) toggleWalk();
@@ -966,9 +967,38 @@ function undo() { const a = undoStack.pop(); if (!a) return; a.undo(); redoStack
 function redo() { const a = redoStack.pop(); if (!a) return; a.redo(); undoStack.push(a); afterHistory(); }
 function afterHistory() { markEdited(); if (sel && !sel.parent) select(null); else if (sel) select(sel); }
 let edited = false;
-function markEdited() { edited = true; updateTitle(); }
+function markEdited() { edited = true; updateTitle(); keepDraft(); }
 function updateTitle() { $('title').textContent = (edited ? '• ' : '') + (cur.name || 'HousingEditor'); }
-addEventListener('beforeunload', e => { if (edited) e.preventDefault(); });
+// Leaving or reloading with unsaved changes asks first (browsers show their own wording).
+addEventListener('beforeunload', e => { if (edited) { e.preventDefault(); e.returnValue = ''; } });
+
+// Unsaved work is also kept in the browser, a moment after each change, so a reload, crash or closed tab doesn't
+// lose it: the next start reopens it as it was (still unsaved). Saving, or opening something else, drops it.
+let draftTimer = 0, restoring = false;
+function keepDraft() { clearTimeout(draftTimer); draftTimer = setTimeout(writeDraft, 400); }
+function writeDraft() {
+  clearTimeout(draftTimer); draftTimer = 0;
+  if (!edited || !cur.save) return;
+  for (const o of dirty) if (meta.has(o)) writeTransform(o);  // the moves so far, into the save's JSON
+  return store.put('draft', {save: JSON.stringify(cur.save), name: cur.name, own: cur.own, isNew: !!cur.isNew, named: !!cur.named,
+                             handle: cur.handle ?? null, time: Date.now()});
+}
+addEventListener('pagehide', () => { if (draftTimer) writeDraft(); });
+function clearDraft() { clearTimeout(draftTimer); draftTimer = 0; store.del('draft'); }
+/** Reopen the work left unsaved last time, if any. True if it did. */
+async function restoreDraft() {
+  const d = await store.get('draft');
+  if (!d) return false;
+  restoring = true;
+  try { await openSave(JSON.parse(d.save), d.name); }
+  catch (e) { console.warn('could not restore the unsaved work', e); return false; }
+  finally { restoring = false; }
+  Object.assign(cur, {own: d.own, isNew: d.isNew, named: d.named, handle: d.handle});
+  edited = true; updateTitle();
+  const ago = Math.round((Date.now() - d.time) / 60000);
+  $('stat').textContent = `Restored unsaved changes to ${d.name} (${ago < 1 ? 'just now' : ago < 120 ? ago + ' min ago' : new Date(d.time).toLocaleString()}).`;
+  return true;
+}
 
 // Removing / re-adding an item with everything on it, in the scene and in the save JSON.
 function detach(o) {
@@ -1059,11 +1089,14 @@ async function saveEdits(saveAs = false) {
   if (saveAs) cur.handle = null;  // ask where and under what name, even if this design was saved before
   const done = (written, how) => {
     cur.own = true; cur.isNew = false; cur.name = written;
-    edited = false; updateTitle(); $('stat').textContent = `${how} ${written}`;
+    edited = false; updateTitle(); clearDraft(); $('stat').textContent = `${how} ${written}`;
   };
   if (window.showSaveFilePicker) {
     try {
       cur.handle ??= await showSaveFilePicker({suggestedName: name, types: [{description: 'MakePlace save', accept: {'application/json': ['.json']}}]});
+      // A file chosen before a reload (see restoreDraft) has to be allowed again.
+      if (await cur.handle.queryPermission?.({mode: 'readwrite'}) === 'prompt' && await cur.handle.requestPermission({mode: 'readwrite'}) !== 'granted')
+        throw new Error('not allowed to write it');
       const w = await cur.handle.createWritable(); await w.write(text); await w.close();
       return done(cur.handle.name, 'Saved');
     } catch (e) {
@@ -1278,7 +1311,7 @@ const clock = new THREE.Clock();
 
 // Start with an empty house; the user opens their own save (Open… or drag & drop) or starts designing.
 await connectGame();
-await newDesign(true);
-if (cur.isNew && !objs.length) $('stat').textContent = 'Open a MakePlace save (Open… or drag one in), or start designing here.';
+if (!await restoreDraft()) await newDesign(true);
+if (cur.isNew && !objs.length && !edited) $('stat').textContent = 'Open a MakePlace save (Open… or drag one in), or start designing here.';
 window.__ready = true;
 </script></body></html>

@@ -31,8 +31,8 @@ and then cached in the browser for that game version. After a game patch the cac
 - **Open and save MakePlace files.** Use Open or drop a save onto the page. Save suggests `<name> (edited).json`
   so the original stays untouched. Only the items you changed are rewritten; everything else in the file is kept
   as it was. In Chrome and Edge, later saves update the same file; Firefox downloads a new copy each time.
-- **New house.** Starts an empty medium house and opens the House panel.
-- **House panel.** Interior style (Mist, Lavender Beds, Goblet, Shirogane, Empyreum, Minimalist, Dark Minimalist),
+- **New house.** Starts an empty medium house, ready to set up in the House panel.
+- **House panel** (left sidebar). Interior style (Mist, Lavender Beds, Goblet, Shirogane, Empyreum, Minimalist, Dark Minimalist),
   size, door and windows, and per floor the walls, flooring and ceiling lights. The choices come from the game.
 - **Catalog.** Every indoor housing item, with its game icon, searchable and by category. Click an item to place it
   where you are looking.
@@ -45,6 +45,7 @@ and then cached in the browser for that game version. After a game patch the cac
 - **Dyes** from the game's palette.
 - **Lighting** with the game's own lamps and windows, and sliders for room and furniture light.
 - **Walk mode** with collision and gravity. Items can still be selected and moved.
+- **Folding sidebars.** Both sidebars fold away to a thin strip with an arrow for more room.
 - **Unsaved work survives a reload.** Leaving the page asks first, and unsaved changes are restored on the next
   start.
 

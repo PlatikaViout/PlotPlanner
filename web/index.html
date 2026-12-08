@@ -22,7 +22,6 @@ canvas{display:block}
 .btn.on{color:var(--bs-btn-active-color);background-color:var(--bs-btn-active-bg);border-color:var(--bs-btn-active-border-color)}
 .dock{position:fixed;top:var(--top);bottom:var(--foot);width:var(--dock);background:var(--chrome);display:flex;flex-direction:column;z-index:4}
 #side{left:0;border-right:1px solid var(--line);overflow-y:auto}
-#side:not(:has(> section:not([hidden]))){display:none}
 #side section{padding:.6rem .7rem .7rem;border-bottom:1px solid var(--line)}
 .dock h6{font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--bs-secondary-color);margin:0 0 .5rem}
 .hgrid{display:grid;grid-template-columns:auto 1fr;gap:.3rem .5rem;align-items:center} .hgrid label{color:var(--bs-secondary-color)}
@@ -37,12 +36,13 @@ canvas{display:block}
 #dyes span{aspect-ratio:1;cursor:pointer;box-shadow:0 0 0 1px #0009} #dyes span:hover,#dyes span.on{box-shadow:0 0 0 2px var(--accent)}
 #keys{font-size:.78rem;color:var(--bs-secondary-color);white-space:pre-line;margin:0}
 #list{right:0;border-left:1px solid var(--line)}
-#list.closed{bottom:auto}
-#list.closed #items,#list.closed #filter,#list.closed #cats{display:none!important}
-#listHead{display:flex;align-items:stretch;border-bottom:1px solid var(--line)}
+/* Both docks fold to a thin strip holding only their arrow. */
+.fold{position:absolute;top:.4rem;width:22px;height:22px;border:0;padding:0;background:none;color:var(--bs-secondary-color);z-index:1}
+.fold:hover{color:#fff} #sideHide{right:.4rem} #listHide{right:.4rem;top:.45rem}
+.dock.closed{width:30px;overflow:hidden} .dock.closed > :not(.fold){display:none!important} .dock.closed .fold{left:4px;right:auto}
+#listHead{display:flex;align-items:stretch;border-bottom:1px solid var(--line);padding-right:30px}
 #listHead .tab{flex:1;border:0;background:none;color:var(--bs-secondary-color);padding:.45rem 0;font-size:.82rem;border-bottom:2px solid transparent}
 #listHead .tab.on{color:var(--bs-body-color);border-bottom-color:var(--accent)}
-#listHead #listHide{border:0;background:none;color:var(--bs-secondary-color);padding:0 .7rem}
 #filter{margin:.5rem .6rem .4rem;width:auto}
 #cats{display:flex;flex-wrap:wrap;gap:.25rem;padding:0 .6rem .45rem} #cats .btn{border-color:var(--line)}
 #items{overflow-y:auto;flex:1;min-height:0}
@@ -79,17 +79,12 @@ canvas{display:block}
   <button id="snap" class="btn btn-tool" title="Snap to the house grid: 10 cm and 15° steps (X)"><i class="fa-solid fa-border-all"></i><span class="lbl">Snap</span></button>
   <button id="float" class="btn btn-tool" title="Floor items drop onto the floor and wall items onto the wall when let go close to it, as in MakePlace (H)"><i class="fa-solid fa-arrows-down-to-line"></i><span class="lbl">Settle</span></button></span>
   <span class="tsep"></span>
-  <button id="houseBtn" class="btn btn-tool" title="Style, size, walls, floors, lights, door and windows"><i class="fa-solid fa-house"></i><span class="lbl">House</span></button>
   <button id="walk" class="btn btn-tool" title="Walk around (F)"><i class="fa-solid fa-person-walking"></i><span class="lbl">Walk</span></button>
   <button id="lit" class="btn btn-tool" title="In-game lighting (L)"><i class="fa-regular fa-lightbulb"></i><span class="lbl">Lighting</span></button>
   <button id="helpBtn" class="btn btn-tool ms-auto" title="Show the controls"><i class="fa-regular fa-circle-question"></i><span class="lbl">Controls</span></button>
 </header>
-<aside id="side" class="dock">
-<section id="dyeRow" hidden><h6>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
-<div id="dyes" hidden></div></section>
-<section id="expoRow" hidden><h6>Lighting</h6><label title="House lights and ambient light, like the in-game light level">Room <input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
-<label title="Lamps and glowing parts of furniture">Furniture <input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label></section>
-<section id="housePanel" hidden><h6>House</h6>
+<aside id="side" class="dock"><button id="sideHide" class="fold" title="Hide the panel"><i class="fa-solid fa-chevron-left"></i></button>
+<section id="housePanel"><h6>House</h6>
 <div class="hgrid"><label for="hDistrict">Style</label><select id="hDistrict" class="form-select form-select-sm"></select>
 <label for="hSize">Size</label><select id="hSize" class="form-select form-select-sm"></select>
 <label for="hDoor">Door</label><select id="hDoor" class="form-select form-select-sm"></select>
@@ -99,9 +94,13 @@ canvas{display:block}
 <label for="hFloor">Floor</label><select id="hFloor" class="form-select form-select-sm"></select>
 <label for="hLight">Lights</label><select id="hLight" class="form-select form-select-sm" title="Ceiling lights on this floor"></select></div>
 <div id="houseStat" class="small text-body-secondary mt-1"></div></section>
+<section id="expoRow" hidden><h6>Lighting</h6><label title="House lights and ambient light, like the in-game light level">Room <input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
+<label title="Lamps and glowing parts of furniture">Furniture <input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label></section>
+<section id="dyeRow" hidden><h6>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
+<div id="dyes" hidden></div></section>
 <section id="keysBox" hidden><h6>Controls</h6><p id="keys"></p></section>
 </aside>
-<aside id="list" class="dock"><div id="listHead"><button id="tabPlaced" class="tab on" title="Items in this house">Placed <span id="count"></span></button><button id="tabCat" class="tab" title="All housing items. Click one to place it.">Catalog</button><button id="listHide" title="Hide or show the list"><i class="fa-solid fa-chevron-up"></i></button></div>
+<aside id="list" class="dock"><div id="listHead"><button id="tabPlaced" class="tab on" title="Items in this house">Placed <span id="count"></span></button><button id="tabCat" class="tab" title="All housing items. Click one to place it.">Catalog</button></div><button id="listHide" class="fold" title="Hide the list"><i class="fa-solid fa-chevron-right"></i></button>
 <input id="filter" class="form-control form-control-sm" placeholder="Search" spellcheck="false"><div id="cats" hidden></div><div id="items"></div></aside>
 <footer id="foot"><span id="stat">Loading…</span><span id="pick">Click an item to select it.</span><span>Game version <span id="gameVer">–</span> · <button id="gameBtn" title="Use a different game folder">change folder</button></span></footer>
 <div id="drop">Drop a MakePlace save to open it</div>
@@ -556,7 +555,7 @@ async function newDesign(atStart = false) {
   cur.isNew = true; cur.named = !!n;
   if (atStart) return;
   edited = true; updateTitle();  // unsaved until it has a name
-  if ($('housePanel').hidden) $('houseBtn').click();  // pick size, style, floors first
+  showSide(true);  // pick size, style, floors first
 }
 $('newBtn').onclick = e => { e.currentTarget.blur(); newDesign(); };
 
@@ -642,7 +641,7 @@ function fillSelect(sel, items, value, none) {
   if (sel.value !== String(value ?? '') && value) sel.add(new Option(`(item ${value})`, value, true, true));  // not in the game list
 }
 async function fillHousePanel() {
-  if (!cur.save || $('housePanel').hidden) return;
+  if (!cur.save) return;
   const fx = await loadFixtures(), s = cur.save, size = s.houseSize || 'Medium';
   fillSelect($('hDistrict'), fx.districts, findFixture('District')?.name || 'Mist');
   fillSelect($('hSize'), fx.sizes, size);
@@ -667,10 +666,6 @@ for (const [id, type] of [['hWindow', 'Window'], ['hDoor', 'Door']])
   $(id).onchange = e => houseEdit(() => setFixture(type, '', pickOpt(type, e.target.value)));
 for (const [id, type] of [['hWall', 'Wall'], ['hFloor', 'Floor'], ['hLight', 'Light']])
   $(id).onchange = e => houseEdit(() => setFixture(type, houseLevel, pickOpt(type, e.target.value)));
-$('houseBtn').onclick = e => {
-  e.currentTarget.blur(); $('housePanel').hidden = !$('housePanel').hidden;
-  e.currentTarget.classList.toggle('on', !$('housePanel').hidden); fillHousePanel();
-};
 
 // ---------- Opening a save: the user's own file, by file picker or drag & drop ----------
 /** Show an error with where it happened (first stack frame), and log it in full. */
@@ -1350,9 +1345,21 @@ async function placeNew(f) {
 
 $('filter').oninput = renderList;
 $('filter').onkeydown = e => { if (e.key === 'Escape') { e.target.value = ''; renderList(); e.target.blur(); } };
-function showList(open) { $('list').classList.toggle('closed', !open); $('listHide').firstChild.className = `fa-solid fa-chevron-${open ? 'up' : 'down'}`; localStorage.setItem('listClosed', open ? '0' : '1'); }
-$('listHide').onclick = e => { e.currentTarget.blur(); showList($('list').classList.contains('closed')); };
-showList(localStorage.getItem('listClosed') !== '1');
+// The side panels fold to a strip with an arrow, for more room; remembered between visits.
+function foldDock(dock, btn, key, toward, name) {
+  const show = open => {
+    $(dock).classList.toggle('closed', !open);
+    $(btn).firstChild.className = `fa-solid fa-chevron-${open === (toward === 'left') ? 'left' : 'right'}`;
+    $(btn).title = `${open ? 'Hide' : 'Show'} the ${name}`;
+    localStorage.setItem(key, open ? '0' : '1');
+  };
+  $(btn).onclick = e => { e.currentTarget.blur(); show($(dock).classList.contains('closed')); };
+  show(localStorage.getItem(key) !== '1');
+  return show;
+}
+const showList = foldDock('list', 'listHide', 'listClosed', 'right', 'list');
+function showSide(open) { sideFold(open); }
+const sideFold = foldDock('side', 'sideHide', 'sideClosed', 'left', 'panel');
 
 // ---------- Dyes: the game's stains, stored in the save as properties.color = "RRGGBB" + alpha ----------
 const isDyeable = o => { let d = false; o.traverse(m => { if (m.isMesh) for (const x of [].concat(m.material)) if (x.userData.dyeColor) d = true; }); return d; };

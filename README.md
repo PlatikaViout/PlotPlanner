@@ -3,8 +3,10 @@
 A house editor for Final Fantasy XIV that runs in the browser and opens and saves MakePlace designs.
 
 It gets the furniture and house models, textures and item data straight from your own game installation. The game
-files are only read, never changed. Nothing from the game is included in this repository, and nothing is uploaded
+files are only read, never changed. No game files are included in this repository, and nothing is uploaded
 anywhere: everything happens on your computer.
+
+![PlotPlanner with a house open and a table selected: the toolbar, the House, Lighting and Dye panels, and the list of placed items](docs/screenshot.png)
 
 ## Getting started
 

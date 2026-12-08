@@ -55,8 +55,8 @@ and then cached in the browser for that game version. After a game patch the cac
   The selected item shows red when letting go would move it, green when it stays where it is.
 - **Dyes** from the game's palette.
 - **Wallpaper and flooring on items** that take one, such as partitions: pick any interior wall or flooring from the game.
-- **Lighting** with the game's own lamps and windows, and sliders for room and furniture light. The strongest lamps near
-  you cast soft shadows (a Settings switch turns them off). Materials use the game's roughness and metalness maps and
+- **Lighting** with the game's own lamps and windows, and sliders for room and furniture light. Windows glow softly into the
+  room, and the house's ceiling lamps near you cast soft shadows (a Settings switch turns them off). Materials use the game's roughness and metalness maps and
   reflect the room's own reflection map, so gold, brass and polished floors look like it; two-layer materials (the
   Valentione cake's icing, Queen's Rest) blend their layers as in the game.
 - **Walk mode** with collision and gravity, in first person or third person as a Miqo'te built from the game (models, gear and dyes),

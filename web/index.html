@@ -181,6 +181,7 @@ import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {RectAreaLightUniformsLib} from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import {computeBoundsTree} from 'three-mesh-bvh';
 // ACES clips the darkest values to black (its "toe": anything under ~0.4% comes out 0), which turns near-black
 // game textures such as the Dark Minimalist walls pitch black; the game keeps them visible. Below the point where
@@ -416,7 +417,7 @@ async function setEnvMap(path) {
 }
 // Game light units -> three.js. The game's lamps fall off more gently than real (inverse-square) light,
 // so decay is 1 (inverse-distance). Tuned by eye; see docs/FORMATS.md.
-const LIGHT_SCALE = {point: 4, spot: 7, plane: 1, line: 2};
+const LIGHT_SCALE = {point: 4, spot: 7, plane: 4, line: 2};  // plane: see planeLights
 const RANGE_SCALE = 9;  // metres of reach per game "range" unit; limits light leaking through floors
 const LIGHT_DECAY = 1, AMBIENT_SCALE = 4.8, ENV_SCALE = 0.35;
 // The house fixtures' lights (windows, ceiling lamps) read too directional at full strength next to the game,
@@ -589,8 +590,22 @@ function layerMaterial(mesh, L) {
   mat.customProgramCacheKey = () => `layers${+useN}${+useR}`;
   mat.needsUpdate = true;
 }
+// Window light: the game's "plane" lights are rectangles of light the size of the window (the light's scale is its
+// width and height), shining into the room. As a narrow spotlight that made a bright cone on the floor; as a
+// three.js area light the window glows softly over the whole room, as in game. (Area lights cast no shadows.)
+RectAreaLightUniformsLib.init();
+function planeLights(root) {
+  const swap = [];
+  root.traverse(l => { if (l.isSpotLight && l.userData.game?.type === 'plane') swap.push(l); });
+  for (const l of swap) {
+    const [w, h] = l.userData.game.size ?? [0.7, 1];
+    const r = new THREE.RectAreaLight(l.color, l.intensity, w, h);
+    r.name = l.name; r.userData = l.userData; r.position.copy(l.position); r.quaternion.copy(l.quaternion);
+    l.parent.add(r); l.removeFromParent();
+  }
+}
 const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
-  sharpen(g.scene);
+  sharpen(g.scene); planeLights(g.scene);
   g.scene.traverse(m => { if (m.isMesh) m.castShadow = m.receiveShadow = true; });
   return g;
 });
@@ -2075,12 +2090,12 @@ $('texSharp').onchange = e => {
   texSharp = e.target.checked; localStorage.setItem('texSharp', texSharp ? '1' : '0');
   sharpen(scene, true);
 };
-// Lamp shadows (Lit mode): the game lets most of its lamps cast shadows, but a house has dozens and every point
-// light's shadow means six more renders of the house. So only the few strongest lamps near the camera cast them
-// (picked again once the camera has moved a metre or so), and the shadows are drawn again only when something
-// moves, not every frame. The number of shadow lamps stays the same (always the strongest 3 lamps and 1 window
-// or spot light, near or not): three.js
-// compiles every material's shader again whenever that number changes, which froze the view for a second or more.
+// Lamp shadows (Lit mode): only the house's own lamps (the ceiling lamps) cast them; placed furniture lamps don't.
+// Every point light's shadow means six more renders of the house, so only the few strongest of those lamps near the
+// camera cast them (picked again once the camera has moved a metre or so), and the shadows are drawn again only
+// when something moves, not every frame. The number of shadow lamps stays the same (the strongest 3 lamps and
+// 1 spot light, near or not): three.js compiles every material's shader again whenever that number changes, which
+// froze the view for a second or more.
 // The shadow camera starts 0.4 m from the light, so a lamp's own shade doesn't put the lamp itself in the dark.
 const SHADOW_POINTS = 3, SHADOW_SPOTS = 1, SHADOW_NEAR = 0.4;  // point and spot shadows are counted apart
 let shadowsOn = localStorage.getItem('shadows') !== '0';
@@ -2095,7 +2110,7 @@ function shadowsStep(now) {
     if (shadowsOn && lit) {
       const points = [], spots = [];
       for (const l of gameLights) {
-        if (!l.visible || !l.intensity || !(l.isPointLight || l.isSpotLight)) continue;
+        if (!l.userData.room || !l.visible || !l.intensity || !(l.isPointLight || l.isSpotLight)) continue;
         const d = l.getWorldPosition(_sp).distanceTo(cam.position);
         (l.isSpotLight ? spots : points).push([l.intensity / (1 + 0.15 * d * d), l]);
       }
@@ -2125,11 +2140,11 @@ function shadowsStep(now) {
 // keeps its last picture until they are ready; a save that is still loading lamp by lamp is waited out first.
 const warm = {sig: null, pending: null, since: 0, busy: false};
 function lightingShape() {
-  let p = 0, s = 0, ps = 0, ss = 0;
+  let p = 0, s = 0, ps = 0, ss = 0, a = 0;
   for (const l of gameLights) if (l.visible && l.intensity) {
-    if (l.isSpotLight) { s++; ss += l.castShadow; } else if (l.isPointLight) { p++; ps += l.castShadow; }
+    if (l.isSpotLight) { s++; ss += l.castShadow; } else if (l.isPointLight) { p++; ps += l.castShadow; } else if (l.isRectAreaLight) a++;
   }
-  return `${p} ${s} ${ps} ${ss} ${!!scene.environment} ${renderer.toneMapping} ${lit && useAO}`;
+  return `${p} ${s} ${ps} ${ss} ${a} ${!!scene.environment} ${renderer.toneMapping} ${lit && useAO}`;
 }
 function shadersReady(now) {
   if (warm.busy) return false;

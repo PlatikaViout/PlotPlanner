@@ -168,10 +168,14 @@ These are layer files listing instanced objects. We don't parse the full layer s
   | +72 | u32 texture path offset |
   | +76 | u8[4] colour (sRGB RGBA) |
   | +80 | f32 intensity |
+| +84 | u8 follows the directional light (1 on window lights: they take the daylight) |
+| +87, +88, +89 | u8 specular, background shadows, character shadows (probably; most lamps have background shadows on) |
+| +92 | f32 shadow clip range |
 
 - Spot and plane lights shine along the light's local **+Z**. They're mostly stored rotated +90° about X, i.e. pointing down.
 - We read them by scanning for type-3 objects with a plausible transform and parameters (`sgb.lights`).
-- Typical values: ceiling lamp = point, intensity 4, range 1. Window = plane, 10, cone 50°.
+- Typical values: ceiling lamp = point, intensity 4, range 1. Window = plane, 10, cone 50°, following the daylight.
+- A plane light's scale is the rectangle's size: a house window's is 0.7 × 1.0 m, in front of the glass. The editor draws them as three.js area lights (`RectAreaLight`), a soft glow from the whole window; area lights cast no shadows.
 - The interior level `bg.lgb` itself only has one helper light under the house. The room light comes from the fixtures and furniture.
 - Exported as glTF `KHR_lights_punctual` inside each model, with the raw game values in `extras.game`. The editor maps them to three.js units (`LIGHT_SCALE`, `RANGE_SCALE` in `web/index.html`, tuned by eye).
 - The editor uses linear falloff (`decay = 1`) rather than physical inverse-square. The game's lights are soft and wide, and inverse-square left dark gaps between lamps.
@@ -354,7 +358,7 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
 ## 10. Known gaps
 
 - Crests: there is no crest to show (see section 7). `bguvscroll.shpk` second layers (scrolling water and the like) aren't animated or blended.
-- Lamp shadows: only the 3 strongest lamps and the strongest window or spot light near the camera cast them (always that many: a change in the count recompiles every shader, a freeze of a second or more), and the walk-mode character doesn't cast one. The lights' own shadow flags (bytes around +88 of the light instance) aren't confirmed, so every lamp may cast.
+- Lamp shadows: only the house's own lamps cast them, the 3 strongest near the camera (always that many: a change in the count recompiles every shader, a freeze of a second or more). Placed furniture lamps and windows don't, and the walk-mode character doesn't cast one. The lights' own shadow flags (around +88) aren't used.
 - The global `.envb` (time of day) isn't used.
 
 ## 11. After a game patch

@@ -124,9 +124,9 @@ canvas{display:block}
 <div id="settings" hidden><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div>
 <h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
 <div class="btn-group w-100 mb-2"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
-<select id="charaRace" class="form-select form-select-sm mb-2" title="Who you walk around as in third person"><option value="look" hidden>From the appearance file</option><option value="801">Miqo'te, female</option><option value="701">Miqo'te, male</option></select>
+<select id="charaRace" class="form-select form-select-sm mb-2" title="Who you walk around as in third person"><option value="default">Moon (Miqo'te)</option><option value="look" hidden>From the appearance file</option></select>
 <div class="d-flex gap-2"><button id="charaLook" class="btn btn-tool btn-sm flex-grow-1" title="A character creator appearance file, FFXIV_CHARA_01.dat … (in Documents\My Games\FINAL FANTASY XIV - A Realm Reborn)"><i class="fa-solid fa-user-pen"></i>Load appearance…</button>
-<input id="charaHair" type="number" min="1" max="999" class="form-control form-control-sm" style="width:6.5em" placeholder="Hairstyle" title="Hairstyle number (empty: the appearance's own)"></div>
+<input id="charaHair" type="number" min="1" max="999" class="form-control form-control-sm" style="width:6.5em" placeholder="Hairstyle" title="Hairstyle number (empty: the character's own)"></div>
 <input id="charaLookFile" type="file" accept=".dat" hidden></div>
 <div id="drop">Drop a MakePlace save to open it</div>
 <div id="gameDlg" hidden><div class="box">
@@ -908,7 +908,7 @@ function walkStep(dt) {
 // closer rather than going through walls.
 let view = localStorage.getItem('walkView') ?? 'third';
 const chara = {root: null, mixer: null, actions: {}, cur: null, loading: null, spec: null,
-               who: localStorage.getItem('charaRace') ?? '801', look: JSON.parse(localStorage.getItem('charaLook') ?? 'null'),
+               who: localStorage.getItem('charaRace') === 'look' ? 'look' : 'default', look: JSON.parse(localStorage.getItem('charaLook') ?? 'null'),
                yaw: 0, dist: 3, airTime: 0, landing: 0, last: new THREE.Vector3()};
 function setView(v) {
   view = v; localStorage.setItem('walkView', v);
@@ -939,11 +939,17 @@ function loadCharacter() {
   })().catch(e => { chara.loading = null; $('stat').textContent = `Couldn't load the character: ${e.message}`; console.error(e); });
   return chara.loading;
 }
-/** What to build: the loaded appearance file (game/appearance.js) or a plain race, with the hairstyle field's
- *  number if set. */
+// The default character: Moon, a Miqo'te (Keeper of the Moon) from the character creator's appearance bytes, in
+// hairstyle 195 and her glamour ([item, first dye, second dye]: Far Eastern Schoolgirl's Hair Ribbon, Chocobo Pajama
+// Shirt, Isle Vacationer's Wrist Torques, Scion Healer's Halftights, Calfskin Rider's Shoes; dyes 101 Pure White,
+// 2 Ash Grey, 1 Snow White).
+const DEFAULT_CHARA = {customize: [4, 1, 1, 0, 8, 4, 102, 128, 3, 129, 68, 0, 8, 174, 3, 129, 3, 0, 1, 130, 171, 0, 3, 0, 0, 0],
+                       hair: 195, gear: [[24602, 101, 2], [40413, 101, 2], [39254, 2, 1], [15943], [32802, 2, 1]]};
+/** What to build: the loaded appearance file (game/appearance.js, in smallclothes) or the default, with the
+ *  hairstyle field's number if set. */
 function charaSpec() {
   const hair = Math.round(+$('charaHair').value) || 0;
-  const spec = chara.who === 'look' && chara.look ? {customize: chara.look.customize} : {race: +chara.who || 801};
+  const spec = chara.who === 'look' && chara.look ? {customize: chara.look.customize} : DEFAULT_CHARA;
   return hair > 0 ? {...spec, hair} : spec;
 }
 function setRace(who) {
@@ -995,7 +1001,7 @@ $('view3').onclick = e => { e.currentTarget.blur(); setView('third'); };
 function showLook() {
   const o = $('charaRace').options[0];
   o.hidden = !chara.look; o.textContent = chara.look ? `Appearance: ${chara.look.description || chara.look.name}` : '';
-  if (chara.who === 'look' && !chara.look) chara.who = '801';
+  if (chara.who === 'look' && !chara.look) chara.who = 'default';
   $('charaRace').value = chara.who;
 }
 showLook();

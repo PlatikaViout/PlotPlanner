@@ -9,6 +9,8 @@ import {parseMdl, lodMeshes, meshArrays, meshSkin} from './mdl.js';
 import {parseMtrl, decodeTex, resize} from './textures.js';
 import {readSkeleton, readPap, splineAnimation} from './havok.js';
 import {specFromCustomize, paletteColors} from './appearance.js';
+import {colorTable, stainDiffuse} from './dye.js';
+import {sheet} from './excel.js';
 
 const utf8 = new TextDecoder();
 
@@ -112,9 +114,15 @@ async function raceDeformer(repo, from, to, sk) {
 const CHARA_TEX_SIZE = 2048;
 
 /** Whether a submesh with these attributes shows. Facial features (atr_fv_a … atr_fv_g: scars, markings and the
- *  like, chosen in character creation) show only when `features` lists their letter; everything else shows (no gear
- *  hides any part here). */
-const shown = (attributes, features) => attributes.every(a => !a.startsWith('atr_fv_') || features.includes(a.slice(7)));
+ *  like, chosen in character creation) show only when `features` lists their letter. A gear piece's own optional
+ *  parts (atr_top_a …, atr_xxx_j) show when its variant's .imc entry sets their bit. Everything else shows (no gear
+ *  hides another's parts here). */
+const shown = (attributes, features, imcMask = 0x3FF) => attributes.every(a => {
+  if (a.startsWith('atr_fv_')) return features.includes(a.slice(7));
+  const m = /^atr_[a-z]{3}_([a-j])$/.exec(a);
+  return !m || !!(imcMask >> (m[1].charCodeAt(0) - 97) & 1);
+});
+const toSrgb = c => Math.round(255 * Math.min(1, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
 
 class CharaBuilder extends GlbBuilder {
   constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; }
@@ -129,10 +137,11 @@ class CharaBuilder extends GlbBuilder {
 
   /** Character shaders take their colours from the character's settings; these are approximations. All of them
    *  get their normal map (red/green; most of the detail is there). */
-  async material(path) {
+  async material(path, dyes = []) {
     const mat = {name: path.slice(path.lastIndexOf('/') + 1), pbrMetallicRoughness: {baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 0.6}};
     let m;
-    try { m = parseMtrl(await this.repo.read(path)); } catch (e) { this.warnings.push(`material ${path}: ${e.message}`); return mat; }
+    let raw, table;
+    try { raw = await this.repo.read(path); m = parseMtrl(raw); } catch (e) { this.warnings.push(`material ${path}: ${e.message}`); return mat; }
     const find = (...ends) => m.textures.find(t => ends.some(e => t.endsWith(e)));
     const norm = find('_norm.tex', '_n.tex'), base = find('_base.tex', '_d.tex'), mask = find('_mask.tex');
     mat.extras = {shader: m.shader};
@@ -173,9 +182,46 @@ class CharaBuilder extends GlbBuilder {
         else { mat.alphaMode = 'MASK'; mat.alphaCutoff = 0.5; }
       }
     } else if (m.shader === 'iris.shpk') {
-      if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgb')};
-      mat.pbrMetallicRoughness.baseColorFactor = lin(this.colors.eyes);
+      // The eye texture is colourless; the eye colour goes where the mask's blue marks the iris, scaled by the
+      // texture's brightness (the iris ring is light, the pupil dark). The white of the eye keeps the texture.
+      const eye = this.colors.eyes;
+      if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${mask}|iris|${eye}`, async () => {
+        const img = opaque(decodeTex(await this.repo.read(base), CHARA_TEX_SIZE)), d = img.data;
+        const iris = mask ? resize(decodeTex(await this.repo.read(mask), CHARA_TEX_SIZE), img.width, img.height).data : null;
+        for (let i = 0; i < d.length; i += 4) {
+          const t = iris ? iris[i + 2] / 255 : 1, lum = Math.min(1, 1.5 * (d[i] + d[i + 1] + d[i + 2]) / 765);
+          for (let c = 0; c < 3; c++) d[i + c] = Math.round(d[i + c] * (1 - t) + 255 * lum * eye[c] * t);
+        }
+        return img;
+      }, 'jpg')};
       mat.pbrMetallicRoughness.roughnessFactor = 0.2;
+    } else if (m.shader.startsWith('character') && (table = colorTable(raw)) && (find('_id.tex') || norm)) {
+      // Gear: each pixel's colour from the colour table (rows picked by the id texture: red / 17 the pair, green
+      // from its second row (0) to its first (255); older materials without one by the normal map's alpha), dyed rows taking the dye's colour, times the diffuse texture if there is one.
+      const id = find('_id.tex'), cut = m.alpha > 0;
+      const rows = await Promise.all(table.rows.map(async (row, r) => {
+        const dy = table.dyes[r], stain = dy && dyes[dy.channel];
+        return (dy?.diffuse && !dy.legacy && stain && await stainDiffuse(this.repo, dy.template, stain)) || row;
+      }));
+      mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${path}|${dyes}|gear`, async () => {
+        const src = decodeTex(await this.repo.read(id ?? norm), CHARA_TEX_SIZE), s = src.data, w = src.width, h = src.height;
+        const dif = base ? resize(decodeTex(await this.repo.read(base), CHARA_TEX_SIZE), w, h).data : null;
+        const alpha = cut ? (dif ?? (id && norm ? resize(decodeTex(await this.repo.read(norm), CHARA_TEX_SIZE), w, h).data : s)) : null;
+        const out = new Uint8Array(s.length), last = rows.length - 1;
+        for (let i = 0; i < s.length; i += 4) {
+          let a, b, t;
+          if (id) { const p = Math.min(last >> 1, Math.round(s[i] / 17)); a = rows[2 * p + 1]; b = rows[2 * p]; t = s[i + 1] / 255; }
+          else { const x = s[i + 3] / 255 * last, k = Math.floor(x); a = rows[k]; b = rows[Math.min(last, k + 1)]; t = x - k; }
+          for (let c = 0; c < 3; c++) {
+            const col = a[c] + (b[c] - a[c]) * t;
+            out[i + c] = toSrgb(Math.max(0, col) * (dif ? srgb(dif[i + c] / 255) : 1));
+          }
+          out[i + 3] = alpha ? alpha[i + 3] : 255;
+        }
+        return {width: w, height: h, data: out};
+      }, cut ? 'png' : 'jpg')};
+      if (cut) { mat.alphaMode = 'MASK'; mat.alphaCutoff = Math.min(0.9, m.alpha); }
+      mat.pbrMetallicRoughness.roughnessFactor = 0.7;
     } else if (base) {
       mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgba')};
     } else {
@@ -185,14 +231,15 @@ class CharaBuilder extends GlbBuilder {
     return mat;
   }
 
-  /** A skinned mesh node for a .mdl; `skin` is the glTF skin index, `joint(name)` its joint index for a bone name. */
-  async skinnedMesh(path, skin, joint, deform = null) {
+  /** A skinned mesh node for a .mdl; `skin` is the glTF skin index, `joint(name)` its joint index for a bone name.
+   *  Gear: `variant` (material folder), `imcMask` (its optional parts) and `dyes` ([first, second] stain ids). */
+  async skinnedMesh(path, skin, joint, deform = null, {variant = 1, imcMask = 0x3FF, dyes = []} = {}) {
     const data = await this.repo.read(path), info = parseMdl(data), lod = info.lods[0];
     const matIndex = [];
     for (const name of info.materials) {
-      const mp = materialPath(name);
+      const mp = materialPath(name, variant);
       if (!mp) this.warnings.push(`material ${name}: unknown path`);
-      this.mats.push(await this.material(mp ?? name));
+      this.mats.push(await this.material(mp ?? name, name.includes('b0001') ? [] : dyes));
       matIndex.push(this.mats.length - 1);
     }
     const prims = [];
@@ -201,8 +248,8 @@ class CharaBuilder extends GlbBuilder {
       if (SKIP.has(this.mats[matIndex[m.mat]]?.extras?.shader)) continue;  // shadow and face-paint overlays
       const arrays = meshArrays(data, m, lod), {pos, nrm, uv} = arrays;
       let idx = arrays.idx;
-      if (m.submeshes.some(s => !shown(s.attributes, this.features))) {
-        const runs = m.submeshes.filter(s => shown(s.attributes, this.features)).map(s => idx.subarray(s.start - m.start, s.start - m.start + s.count));
+      if (m.submeshes.some(s => !shown(s.attributes, this.features, imcMask))) {
+        const runs = m.submeshes.filter(s => shown(s.attributes, this.features, imcMask)).map(s => idx.subarray(s.start - m.start, s.start - m.start + s.count));
         idx = new Uint16Array(runs.reduce((n, r) => n + r.length, 0));
         runs.reduce((at, r) => (idx.set(r, at), at + r.length), 0);
       }
@@ -240,6 +287,35 @@ class CharaBuilder extends GlbBuilder {
   }
 }
 
+const SLOT_OF_CATEGORY = {3: 'met', 4: 'top', 5: 'glv', 7: 'dwn', 8: 'sho'};  // EquipSlotCategory -> model slot
+const ITEM_NAME = 9, ITEM_SLOT = 17, ITEM_MODEL = 47;                       // Item columns
+
+/** Gear pieces by slot from [item id, dye, dye] lists: {set, variant, dyes}, via the Item sheet (ModelMain: set in
+ *  bits 0–15, variant in 16–31). */
+async function gearPieces(repo, list, warnings) {
+  const out = new Map();
+  if (!list.length) return out;
+  const item = await sheet(repo, 'Item');
+  for (const [id, ...dyes] of list) {
+    if (!item.has(id)) { warnings.push(`no item ${id}`); continue; }
+    const v = item.row(id), slot = SLOT_OF_CATEGORY[v[ITEM_SLOT]], model = BigInt(v[ITEM_MODEL]);
+    if (!slot) { warnings.push(`${v[ITEM_NAME]}: slot ${v[ITEM_SLOT]} not supported`); continue; }
+    out.set(slot, {set: Number(model & 0xFFFFn), variant: Number((model >> 16n) & 0xFFFFn), dyes, name: v[ITEM_NAME]});
+  }
+  return out;
+}
+
+/** A gear variant's .imc entry (chara/equipment/eNNNN/eNNNN.imc: u16 count, u16 part mask, then 5 slots × 6 bytes
+ *  for the default and each variant: u8 material folder, u8 decal, u16 attribute mask (10 bits) …). */
+async function imcEntry(repo, e, slot, variant) {
+  try {
+    const d = await repo.read(`chara/equipment/${e}/${e}.imc`), v = new DataView(d.buffer, d.byteOffset, d.byteLength);
+    const at = 4 + variant * 30 + ['met', 'top', 'glv', 'dwn', 'sho'].indexOf(slot) * 6;
+    if (at + 6 > d.length) return null;
+    return {material: d[at] || 1, attributes: v.getUint16(at + 2, true) & 0x3FF};
+  } catch { return null; }
+}
+
 /** Moves vertex `v` (and turns its normal) by the deformer matrices of its bones, blended by weight. */
 function deformVertex(deform, inf, pos, nrm, v) {
   const total = inf.reduce((s, x) => s + x[1], 0);
@@ -259,14 +335,14 @@ function deformVertex(deform, inf, pos, nrm, v) {
 /** Where a character material lives, from its name: `/mt_c0201h0195_hir_a.mtrl` is in
  *  chara/human/c0201/obj/hair/h0195/material/v0001/ (a hairstyle may use another race's materials), face materials
  *  have no version folder, and gear's are under chara/equipment. */
-function materialPath(name) {
+function materialPath(name, variant = 1) {
   let m = /^\/mt_c(\d{4})([bfht])(\d{4})_/.exec(name);
   if (m) {
     const kind = {b: 'body', f: 'face', h: 'hair', t: 'tail'}[m[2]];
     return `chara/human/c${m[1]}/obj/${kind}/${m[2]}${m[3]}/material${m[2] === 'f' ? '' : '/v0001'}${name}`;
   }
   m = /^\/mt_c\d{4}e(\d{4})_/.exec(name);
-  return m ? `chara/equipment/e${m[1]}/material/v0001${name}` : null;
+  return m ? `chara/equipment/e${m[1]}/material/v${pad4(variant)}${name}` : null;
 }
 
 /** The .glb of a character: {race (e.g. 801), face, hair, tail, colors, features (facial feature letters, 'a'–'g')},
@@ -310,9 +386,24 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   const meshNodes = [];
   const add = n => { if (n !== null) meshNodes.push(n); };
   const human = (kind, letter, id) => `chara/human/c${r}/obj/${kind}/${letter}${pad4(id)}`;
-  for (const slot of ['top', 'dwn', 'glv', 'sho'])
-    add(await b.skinnedMesh(`chara/equipment/e0000/model/c${g}e0000_${slot}.mdl`,
-      deform ? 0 : 1, jointOf, deform));
+  // Gear (spec.gear: [item id, first dye, second dye] per piece) replaces the smallclothes of its slot. A piece's
+  // model is the race's own if the game has one, else the Hyur one (female, then male), reshaped by the deformer.
+  const worn = await gearPieces(repo, spec.gear ?? [], b.warnings);
+  const deformers = new Map([[gear, deform]]);
+  for (const slot of ['met', 'top', 'dwn', 'glv', 'sho']) {
+    const piece = worn.get(slot);
+    if (!piece && slot === 'met') continue;
+    const e = piece ? `e${pad4(piece.set)}` : 'e0000';
+    let from = null;
+    for (const c of [race, gear, female ? 201 : 101, 101])
+      if (await repo.exists(`chara/equipment/${e}/model/c${pad4(c)}${e}_${slot}.mdl`)) { from = c; break; }
+    if (from === null) { b.warnings.push(`no model for ${e} ${slot}`); continue; }
+    if (!deformers.has(from)) deformers.set(from, from === race ? null : await raceDeformer(repo, from, race, sk));
+    const df = deformers.get(from), imc = piece ? await imcEntry(repo, e, slot, piece.variant) : null;
+    add(await b.skinnedMesh(`chara/equipment/${e}/model/c${pad4(from)}${e}_${slot}.mdl`,
+      df || from === race ? 0 : 1, jointOf, df,
+      {variant: imc?.material ?? 1, imcMask: imc?.attributes ?? 0x3FF, dyes: piece?.dyes ?? []}));
+  }
   add(await b.skinnedMesh(`${human('face', 'f', face)}/model/c${r}f${pad4(face)}_fac.mdl`, 0, jointOf));
   add(await b.skinnedMesh(`${human('hair', 'h', hair)}/model/c${r}h${pad4(hair)}_hir.mdl`, 0, jointOf));
   if (await repo.exists(`${human('tail', 't', tail)}/model/c${r}t${pad4(tail)}_til.mdl`))

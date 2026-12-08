@@ -63,6 +63,8 @@ and then cached in the browser for that game version. After a game patch the cac
   frame rate limit (30, 60, 120 or 144 fps) to keep the computer cooler, texture detail (Standard, or Full: the
   game's own sizes, so sharper surface relief for more video memory) and sharp textures at an angle (anisotropic
   filtering, on by default). The choices are remembered.
+- **Easy on the computer.** With nothing happening for two seconds the view is drawn only a few times a second
+  (the bottom bar says "idle"); any input brings the full frame rate back. High-DPI screens render at most at 2×.
 - **Folding sidebars.** Both sidebars fold away to a thin strip with an arrow for more room.
 - **Unsaved work survives a reload.** Leaving the page asks first, and unsaved changes are restored on the next
   start.

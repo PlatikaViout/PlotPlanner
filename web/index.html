@@ -139,7 +139,7 @@ canvas{display:block}
   <button id="pvNext" class="btn btn-tool btn-sm" title="Next item in the list (→)"><i class="fa-solid fa-chevron-right"></i></button>
   <button id="pvPlace" class="btn btn-tool btn-sm" title="Place it in the house (Enter)"><i class="fa-solid fa-plus"></i> Place</button>
   <button id="pvClose" class="btn btn-tool btn-sm" title="Back to the house (Esc)"><i class="fa-solid fa-xmark"></i></button></div></div>
-<footer id="foot"><span id="stat">Loading…</span><span id="pick">Click an item to select it.</span><span id="fps" title="Frames per second">– fps</span><span>Game version <span id="gameVer">–</span> · <button id="gameBtn" title="Use a different game folder">change folder</button></span></footer>
+<footer id="foot"><span id="stat">Loading…</span><span id="pick">Click an item to select it.</span><span id="fps" title="Frames per second. &quot;Idle&quot;: nothing is happening, so the view is only drawn a few times a second">– fps</span><span>Game version <span id="gameVer">–</span> · <button id="gameBtn" title="Use a different game folder">change folder</button></span></footer>
 <div id="settings" hidden><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div>
 <h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
 <div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
@@ -204,7 +204,7 @@ $('helpBtn').classList.toggle('on', !$('keysBox').hidden);
 $('helpBtn').onclick = e => { e.currentTarget.blur(); const k = $('keysBox'); k.hidden = !k.hidden; localStorage.setItem('help', k.hidden ? '0' : '1'); e.currentTarget.classList.toggle('on', !k.hidden); };
 
 const renderer = new THREE.WebGLRenderer({antialias:true});
-renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);  // sharper than 2× costs a lot and shows little
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1d1e21);
 const cam = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.05, 500);
@@ -1948,17 +1948,31 @@ $('texSharp').onchange = e => {
   texSharp = e.target.checked; localStorage.setItem('texSharp', texSharp ? '1' : '0');
   sharpen(scene, true);
 };
+// Idle: after a couple of seconds with no input and nothing moving, the view is drawn only a few times a second
+// (models still appear as they load), so a computer with the editor open in the background stays cool. Any input
+// brings the full frame rate back at once.
+const IDLE_AFTER = 2000, IDLE_STEP = 250;
+let lastInput = performance.now(), lastIdleFrame = 0;
+for (const type of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'resize', 'focus'])
+  addEventListener(type, () => { lastInput = performance.now(); }, {capture: true, passive: true});
+const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragState || Object.values(keys).some(Boolean)
+  || doors.leaves.some(d => d.open > 0 && d.open < 1);
 (function loop() {
   requestAnimationFrame(loop);
   const now = performance.now();
-  if (fps.cap) {
+  const idle = !busy(now);
+  if (idle) {
+    if (now - lastIdleFrame < IDLE_STEP) return;
+    lastIdleFrame = now;
+  }
+  if (fps.cap && !idle) {
     const step = 1000 / fps.cap, since = now - fps.last;
     if (since < step - 1) return;  // 1 ms early is close enough: refreshes don't come exactly on time
     fps.last = since > step * 3 ? now : now - (since >= step ? since % step : 0);
   }
   fps.frames++;
   if (now - fps.since >= 1000) {
-    $('fps').textContent = `${Math.round(fps.frames * 1000 / (now - fps.since))} fps`;
+    $('fps').textContent = idle ? 'idle' : `${Math.round(fps.frames * 1000 / (now - fps.since))} fps`;
     fps.frames = 0; fps.since = now;
   }
   const dt = Math.min(clock.getDelta(), 0.05);

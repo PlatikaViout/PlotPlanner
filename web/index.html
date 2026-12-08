@@ -762,7 +762,7 @@ function fillSlots(root) {
   });
 }
 const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
-  vfxMeshes(g.scene); sharpen(g.scene); planeLights(g.scene); fillSlots(g.scene);
+  vfxMeshes(g.scene); waterMeshes(g.scene); sharpen(g.scene); planeLights(g.scene); fillSlots(g.scene);
   g.scene.traverse(m => { if (m.isMesh) for (const mat of [m.material].flat()) for (const v of Object.values(mat)) if (v?.isTexture) texQueue.add(v); });
   g.scene.traverse(m => { if (m.isMesh) m.castShadow = m.receiveShadow = !m.userData.vfx; });
   return g;
@@ -867,6 +867,23 @@ function vfxMeshes(root) {
     own.dispose();
     vfxMats.add(mat);
   });
+}
+// Water (pools, fountains, bathtubs: the game's water.shpk): see-through and glossy, reflecting the room, its wave
+// normal map tiled as the material says and drifting (with the effects switch on).
+const waterMaps = new Map();  // wave normal map -> scroll speed (UV per second)
+function waterMeshes(root) {
+  root.traverse(m => {
+    const w = m.isMesh && m.material.userData.water;
+    if (!w) return;
+    const mat = m.material;
+    mat.transparent = true; mat.depthWrite = false; mat.envMapIntensity = 1;
+    m.renderOrder = 5; m.castShadow = false;
+    const n = mat.normalMap;
+    if (n) { n.wrapS = n.wrapT = THREE.RepeatWrapping; n.repeat.set(...w.tile); n.needsUpdate = true; waterMaps.set(n, w.speed); }
+  });
+}
+function waterStep(now) {
+  for (const [n, [sx, sy]] of waterMaps) n.offset.set(now * 0.001 * sx * 0.3, now * 0.001 * sy * 0.3);
 }
 /** Show or hide every effect (the Settings switch). */
 function showEffects() { for (const g of [root, shell]) g?.traverse(m => { if (m.userData.vfx) m.visible = fxOn; }); }
@@ -2657,7 +2674,7 @@ composer.render();  // compile the occlusion pass's own shaders now, while the s
   }
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
   doorsStep(dt);
-  if (fxOn) vfxStep(now);
+  if (fxOn) { vfxStep(now); waterStep(now); }
   lampsStep(); shadowsStep(now);
   if (!shadersReady(now)) return;
   compileAdded();

@@ -223,8 +223,8 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - `terrainShadowSubmeshCount` is the u16 at header+38.
 - **After the header, in order:**
   - element ids (×32)
-  - 3 LODs (×60): `u16 meshIndex, meshCount; f32, f32; 8×u16; 8×u32`, where u32[0..3] = vbSize, ibSize, vertexOffset, indexOffset
-  - extra LODs (3×40) if `flags2 & 0x10`: 20×u16 = (index, count) pairs for **light shaft, glass, material change, crest change**, then 6 unknown pairs. Visible meshes = the main LOD range + glass + material change + crest change. Material-change meshes are the swappable wallpaper/flooring surfaces, e.g. on partitions and the shell's `*_wl_0000` / `*_fl_0000` parts. Light-shaft meshes are effects; skip them.
+  - 3 LODs (×60): `u16 meshIndex, meshCount; f32, f32; 8×u16; 8×u32`, where the 8×u16 are (index, count) pairs for **water**, shadow, terrain shadow and vertical fog meshes, and u32[0..3] = vbSize, ibSize, vertexOffset, indexOffset. Water meshes (the surface of a pool, fountain or bathtub) are drawn; the others aren't.
+  - extra LODs (3×40) if `flags2 & 0x10`: 20×u16 = (index, count) pairs for **light shaft, glass, material change, crest change**, then 6 unknown pairs. Visible meshes = the main LOD range + water + glass + material change + crest change. Material-change meshes are the swappable wallpaper/flooring surfaces, e.g. on partitions and the shell's `*_wl_0000` / `*_fl_0000` parts. Light-shaft meshes are effects; skip them.
   - meshes (×36): `u16 vertexCount, pad; u32 indexCount; u16 material, submeshIndex, submeshCount, boneTable; u32 startIndex; u32 vbOffset[3]; u8 stride[3]; u8 streamCount`
   - attribute name offsets (×4)
   - terrain shadow meshes (×20)
@@ -295,6 +295,8 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - `bgcolorchange.shpk`: dyeable. **Texture alpha is the dye mask**: `rgb × mix(1, dyeColor, alpha)`. dyeColor is the item's dye, else its default stain (section 5), else `g_DiffuseColor`.
   - `lightshaft.shpk`: light-beam geometry. Don't render it.
   - `bg.shpk` and the rest: texture × `g_DiffuseColor`.
+
+**`water.shpk`** (pool, fountain and bathtub water): no colour texture. Two wave normal maps (the second, e.g. `bgcommon/nature/water/texture/_n_wave_200a.tex`, is a true normal map), and constants read as: `0xBA163700` the water's colour (linear RGB), `0xD315E728` a darker, deep colour, `0x4AD899B7` the wave map's tiling (3.333 × 3.333), `0x0FF95B0C` its scroll speed (0.1, 0.1). The editor draws it see-through and glossy in that colour, reflecting the room, with the waves drifting; the game's refraction and foam aren't drawn.
 
 ## 8. TEX (texture)
 

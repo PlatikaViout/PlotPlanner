@@ -29,11 +29,13 @@ export function parseMdl(data) {
   const nterrsub = v.getUint16(hdr + 38, true);
   p += 0x38 + nelem * 32;
   const lods = [];
-  // LOD: mesh index u16, mesh count u16, 2 floats, 8 u16 ranges, then u32s: …, vb size (+44), ib size, vertex offset, index offset
+  // LOD: mesh index u16, mesh count u16, 2 floats, 4 u16 ranges (water, shadow, terrain shadow, vertical fog: index and
+  // count each), then u32s: …, vb size (+44), ib size, vertex offset, index offset
   for (let i = 0; i < 3; i++, p += 60)
     lods.push({meshIndex: v.getUint16(p, true), meshCount: v.getUint16(p + 2, true),
                vbSize: v.getUint32(p + 44, true), ibSize: v.getUint32(p + 48, true),
-               vtxOff: v.getUint32(p + 52, true), idxOff: v.getUint32(p + 56, true), extra: {}});
+               vtxOff: v.getUint32(p + 52, true), idxOff: v.getUint32(p + 56, true),
+               extra: {water: [v.getUint16(p + 12, true), v.getUint16(p + 14, true)]}});  // water: pools, fountains, bathtubs
   // Extra mesh ranges per LOD (flags2 & 0x10): (index, count) pairs for light shaft, glass, material change
   // (swappable wallpaper/flooring surfaces), crest change, and 6 unknown.
   if (f2 & 0x10) for (let i = 0; i < 3; i++, p += 40)
@@ -70,7 +72,7 @@ export function parseMdl(data) {
   return {lods, meshes, materials, radius, bones, boneTables, attributes};
 }
 
-const VISIBLE_EXTRA = ['glass', 'materialChange', 'crestChange'];
+const VISIBLE_EXTRA = ['water', 'glass', 'materialChange', 'crestChange'];
 /** Indices of the visible meshes of a LOD: the main range plus glass/material-change/crest meshes. */
 export function lodMeshes(info, lodIndex = 0) {
   const lod = info.lods[lodIndex], idx = [];

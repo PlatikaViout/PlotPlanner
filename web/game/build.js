@@ -10,6 +10,9 @@ import {parseMtrl, decodeTex, emissiveMaskChannel, resize, shrink, K_LAYERS, V_L
 const latin1 = new TextDecoder('latin1');
 
 const SKIP_SHADERS = new Set(['lightshaft.shpk']);
+// water.shpk constants (as read from pools and fountains): the water's colour, its deep colour, the wave map's tiling
+// and its scroll speed.
+const W_COLOR = 0xBA163700, W_DEEP = 0xD315E728, W_TILE = 0x4AD899B7, W_SPEED = 0x0FF95B0C;
 // Shader key that makes bg materials multiply the diffuse by vertex colour (e.g. tinted flowers).
 const K_VERTEX_TINT = 0x4F4F0636, V_VERTEX_TINT = 0xBD94649A;
 const NORMAL_MAP_SIZE = 256, EMISSIVE_MAP_SIZE = 256;
@@ -195,6 +198,7 @@ export class GlbBuilder {
     // two back-to-back sheets (posters, the Occult Crescent Map) fight over the same pixels: flicker, or the
     // paper back showing over the front.
     mat.doubleSided = !(m.flags & 1);
+    if (m.shader === 'water.shpk') return this.waterMaterial(mat, m);
     const dyeable = m.shader === 'bgcolorchange.shpk';
     mat.extras = {dyeable, shader: m.shader, vertexTint: m.keys.some(([k, v]) => k === K_VERTEX_TINT && v === V_VERTEX_TINT)};
     if (m.diffuse) {
@@ -245,6 +249,25 @@ export class GlbBuilder {
         }
       } catch (e) { this.warnings.push(`emissive ${m.specular}: ${e.message}`); }
     }
+    return mat;
+  }
+
+  /** Water (water.shpk: pools, fountains, bathtubs): see-through and glossy in the water's colour, its wave normal
+   *  map tiled and scrolled by the viewer (extras.water). The game's own water also refracts and foams; not drawn. */
+  async waterMaterial(mat, m) {
+    const c = id => m.constants.get(id), lin = v => v.slice(0, 3).map(x => r4(Math.min(Math.max(x, 0), 1)));
+    const color = c(W_COLOR) ?? c(W_DEEP) ?? [0.2, 0.3, 0.35];
+    mat.alphaMode = 'BLEND';
+    mat.pbrMetallicRoughness = {baseColorFactor: [...lin(color), 0.5], metallicFactor: 0, roughnessFactor: 0.05};
+    // Of the two wave maps, the second (_n_wave_200a and the like) is a true normal map in every water seen.
+    const waves = m.samplers.map(([, t]) => t).filter(t => /_n_wave|_n\.tex$/.test(t));
+    const wave = waves[waves.length - 1];
+    if (wave) {
+      try { mat.normalTexture = {index: await this.image(wave, 'normal'), scale: 1}; }
+      catch (e) { this.warnings.push(`water waves ${wave}: ${e.message}`); }
+    }
+    mat.extras = {shader: m.shader};
+    mat.extras.water = {tile: (c(W_TILE) ?? [3.333, 3.333]).map(r4), speed: (c(W_SPEED) ?? [0.1, 0.1]).map(r4)};
     return mat;
   }
 

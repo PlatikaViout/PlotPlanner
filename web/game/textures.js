@@ -51,6 +51,8 @@ export function parseMtrl(d) {
     else if (cid === C_DIFFUSE_COLOR && size >= 12) out.color = f(off, 3);
     else if (cid === C_EMISSIVE_COLOR && size >= 12) out.emissive = f(off, 3);
   }
+  out.constants = new Map(cons.map(([cid, off, size]) => [cid, f(off, size >> 2)]));  // every constant, by id
+  out.samplers = samp.filter(([, ti]) => ti < textures.length).map(([sid, ti]) => [sid, textures[ti]]);
   return out;
 }
 

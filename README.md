@@ -6,7 +6,7 @@ It gets the furniture and house models, textures and item data straight from you
 files are only read, never changed. No game files are included in this repository, and nothing is uploaded
 anywhere: everything happens on your computer.
 
-![PlotPlanner with a house open and a table selected: the toolbar, the House, Lighting and Dye panels, and the list of placed items](docs/screenshot.png)
+![Walk mode: the Miqo'te runs up to a floor cushion that lies out of place, and it is slid back in line and turned to match the others](docs/walk.gif)
 
 ## Getting started
 
@@ -40,33 +40,69 @@ and then cached in the browser for that game version. After a game patch the cac
 - **Everything comes from your game.** Every indoor housing item, with its icon, searchable and by category. The
   house interiors for every district and size, including apartments and Free Company private chambers, with their
   walls, floors, ceiling lights, doors and windows. Nothing is downloaded, so it's current the day a patch lands.
-- **Looks like the game.** The game's materials, its lamps and windows lighting the room, soft shadows, dyes, and
-  wallpaper and flooring on partitions. Fireplaces and candles burn and waterfalls run (a Settings switch turns the
-  effects off).
+- **Looks like the game.** The game's materials, for furniture and the character alike, its lamps and windows
+  lighting the room, soft shadows, dyes, and wallpaper and flooring on partitions. Fireplaces and candles burn and
+  waterfalls run (a Settings switch turns the effects off). A warmth slider matches the light to how it looks on
+  your screen in game.
 - **Placing like in game.** Move and rotate with arrows, snap to the house's grid, and settle items onto the floor
   or flat against a wall as MakePlace does. Items on a table move with it. Exact positions can be typed in.
   Undo, redo, duplicate.
 - **Walk through it.** Walk mode, first or third person as a Miqo'te built from the game, with collision, gravity
-  and doors that open as you come near.
-- **Preview** items one at a time on a plain stage, with their size, before placing them.
+  and doors that open as you come near. She looks at the item you select.
+- **Preview** catalog items one at a time on a plain stage, with their size, and try dyes on them before placing.
 - **Runs in the browser, on modest PCs too.** No install. Work you haven't saved survives a reload.
 
+| | |
+|---|---|
+| ![The editor: a living room with the House, Lighting and placed-item panels](docs/editor.png) | ![Preview: the Everkeep Platform Bed alone on a plain stage, dyed Ruby Red, with its name and size](docs/preview.png) |
+| The editor, with the game's lighting | Preview, with Ruby Red tried on |
+
 ## Controls
+
+The **Controls** button shows these in the editor too, for the mode you are in.
+
+**Editing** (flying and walking alike)
+
+| | |
+|---|---|
+| Click | Select an item, then drag the arrows |
+| Double-click | A row in the list: look at it |
+| G / R | Move mode / rotate mode |
+| X / H | Snap / settle on or off |
+| Del, Ctrl+D | Delete, duplicate |
+| Ctrl+Z, Ctrl+Y | Undo, redo (Ctrl+Shift+Z too) |
+| Ctrl+S, Ctrl+Shift+S | Save, save as |
+| Esc | Deselect |
+| L | Game lighting |
+| P | Preview catalog items |
+
+**Flying**
 
 | | |
 |---|---|
 | WASD, E / Space, Q / C | Fly; up; down. Hold Shift to go faster |
 | Right mouse button | Look around |
-| Left click | Select an item, then drag the arrows |
-| G / R | Move mode / rotate mode |
-| X / H | Snap / settle on or off |
-| Del, Ctrl+D | Delete, duplicate |
-| Ctrl+Z, Ctrl+Y | Undo, redo |
-| Ctrl+S, Ctrl+Shift+S | Save, save as |
-| F / L | Walk mode / game lighting |
-| V | First or third person (walk mode); Shift walks instead of running |
-| Left + right mouse button | Walk forward the way the camera faces; turning steers (walk mode) |
-| Esc | Deselect |
+| Wheel | Forward and back |
+| F | Walk mode |
+
+**Walking**
+
+| | |
+|---|---|
+| WASD, Space | Run, jump. Hold Shift to walk |
+| Right mouse button | Look around |
+| Left + right mouse button | Walk forward the way the camera faces; turning steers |
+| V, wheel | First or third person; camera closer or further |
+| F | Back to flying |
+
+**Preview**
+
+| | |
+|---|---|
+| Left / right mouse button, wheel | Turn around the item, move the view, closer or further |
+| Arrow keys, click a catalog row | Previous or next item, or that one |
+| Enter | Place it, with the dye tried on |
+| Esc, P | Back to the house |
 
 ## How it works
 
@@ -76,6 +112,8 @@ furniture and houses into glTF models, in a web worker. The editor itself (`web/
 
 - `client.js`, `worker.js`, `folder.js`: talking to the worker, caching, and the game folder as the browser hands it over.
 - `library.js`, `build.js`, `shell.js`, `encode.js`: what the editor asks for, the glTF builder, the house interior, image encoding.
+- `chara.js`, `appearance.js`, `havok.js`, `dye.js`: the character (body, face, hair, gear, skeleton and animations),
+  appearance settings, and dye colours.
 - `sqpack.js`, `excel.js`, `mdl.js`, `sgb.js`, `avfx.js`, `textures.js`: game file formats.
 
 `docs/FORMATS.md` documents every file format, sheet column and path used, and what to check after a game patch.

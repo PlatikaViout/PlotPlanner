@@ -137,41 +137,94 @@ class CharaBuilder extends GlbBuilder {
     }, mode === 'rgb' ? 'jpg' : 'png');
   }
 
-  /** Character shaders take their colours from the character's settings; these are approximations. All of them
-   *  get their normal map (red/green; most of the detail is there). */
+  /** Character shaders, as the game's materials describe them: colours from the character's settings and the gear's
+   *  colour table, and from the textures' masks each pixel's shine, roughness, metal and shading (put in glTF's
+   *  occlusion/roughness/metal texture and KHR_materials_specular). Channels, per shader:
+   *  - skin: normal blue the skin tone, normal alpha the lips; mask red shine, green roughness, blue soft (lit through).
+   *  - hair: normal blue the highlights, normal alpha the cut-out; mask red shine, green roughness, alpha strand shade.
+   *  - iris: mask blue the iris.
+   *  - gear: id red the colour-table row pair, green the blend; mask red shine, green roughness (gloss in the legacy
+   *    shader), blue shading. Rows (32 values): 0–2 colour, 4–6 shine colour, 8–10 glow, 16 roughness, 18 metal,
+   *    24 the effect; legacy rows: 3 gloss, 7 shine strength (older 16-value tables the other way round). */
   async material(path, dyes = []) {
     const mat = {name: path.slice(path.lastIndexOf('/') + 1), pbrMetallicRoughness: {baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 0.6}};
     let m;
     let raw, table;
     try { raw = await this.repo.read(path); m = parseMtrl(raw); } catch (e) { this.warnings.push(`material ${path}: ${e.message}`); return mat; }
     const find = (...ends) => m.textures.find(t => ends.some(e => t.endsWith(e)));
-    const norm = find('_norm.tex', '_n.tex'), base = find('_base.tex', '_d.tex'), mask = find('_mask.tex');
+    const norm = find('_norm.tex', '_n.tex'), base = find('_base.tex', '_d.tex'), mask = find('_mask.tex', '_m.tex');
     mat.extras = {shader: m.shader};
     const lin = c => [...c.map(srgb), 1];
+    const tex = (path, size) => this.repo.read(path).then(b => decodeTex(b, size ?? CHARA_TEX_SIZE));
+    const fit = async (path, w, h) => resize(await tex(path), w, h).data;
     if (norm && m.shader !== 'iris.shpk') {
       try { mat.normalTexture = {index: await this.image(norm, 'normal')}; } catch (e) { this.warnings.push(`normal ${norm}: ${e.message}`); }
     }
+    // The masks' maps: `make()` bakes {orm, spec} (each {width, height, data}) once for both textures.
+    const maps = (key, make) => {
+      let baked;
+      const get = () => (baked ??= make());
+      return Promise.all([
+        this._texture(`${key}|orm`, async () => (await get()).orm, 'jpg'),
+        this._texture(`${key}|spec`, async () => (await get()).spec, 'jpg'),
+      ]).then(([orm, spec]) => {
+        if (orm !== null) {
+          mat.pbrMetallicRoughness.metallicRoughnessTexture = {index: orm};
+          Object.assign(mat.pbrMetallicRoughness, {metallicFactor: 1, roughnessFactor: 1});
+          mat.occlusionTexture = {index: orm};
+        }
+        if (spec !== null) this.extend(mat, 'KHR_materials_specular', {specularColorTexture: {index: spec}});
+      });
+    };
+    // Mask-only maps (skin, hair): red shine, green roughness, `ao(px)` the shading.
+    const maskMaps = (ao = () => 255) => mask && maps(`${mask}|${m.shader}`, async () => {
+      const img = await tex(mask, CHARA_TEX_SIZE / 2), d = img.data, n = d.length;
+      const orm = new Uint8Array(n), spec = new Uint8Array(n);
+      for (let i = 0; i < n; i += 4) {
+        orm[i] = ao(d, i); orm[i + 1] = Math.max(10, d[i + 1]); orm[i + 2] = 0; orm[i + 3] = 255;
+        spec[i] = spec[i + 1] = spec[i + 2] = toSrgb(d[i] / 255); spec[i + 3] = 255;
+      }
+      return {orm: {...img, data: orm}, spec: {...img, data: spec}};
+    });
+
     if (m.shader === 'skin.shpk') {
       // The base texture is already skin coloured. A chosen skin colour (from the palette) replaces its average
-      // colour, keeping its detail; face and body then match whatever their textures' own tints.
-      if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgb')};
+      // colour, keeping its detail; face and body then match whatever their textures' own tints. The face's lips
+      // take the lip colour where the normal map's alpha says, as strongly as the colour's own alpha.
       let f = lin(this.colors.skin);
       if (base && this.colors.skinPalette) {
-        const d = decodeTex(await this.repo.read(base), 64).data, avg = [0, 0, 0];
+        const d = (await tex(base, 64)).data, avg = [0, 0, 0];
         for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) avg[c] += srgb(d[i + c] / 255) * 4 / d.length;
         f = [...f.slice(0, 3).map((x, c) => Math.min(2, x / Math.max(avg[c], 1e-3))), 1];
       }
-      mat.pbrMetallicRoughness.baseColorFactor = f;
+      const lips = this.colors.lips;
+      if (base && lips && norm && path.includes('/obj/face/')) {
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|lips|${f}|${lips}`, async () => {
+          const img = opaque(await tex(base)), d = img.data, nm = await fit(norm, img.width, img.height);
+          const lc = lips.slice(0, 3).map(srgb);
+          for (let i = 0; i < d.length; i += 4) {
+            const t = nm[i + 3] / 255 * lips[3];
+            for (let c = 0; c < 3; c++) d[i + c] = toSrgb(srgb(d[i + c] / 255) * f[c] * (1 - t) + lc[c] * t);
+          }
+          return img;
+        }, 'jpg')};
+      } else {
+        if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgb')};
+        mat.pbrMetallicRoughness.baseColorFactor = f;
+      }
       mat.pbrMetallicRoughness.roughnessFactor = 0.55;
+      await maskMaps();
+      mat.extras.soft = true;  // lit through (the mask's blue): the viewer softens the light on it
     } else if (m.shader === 'hair.shpk') {
       // Hair, tail, brows and lashes: the hair colour, with highlights where the normal map's blue says (when the
       // character has them), shaded strand by strand by the mask's alpha and cut out by the normal map's alpha.
+      // Its shine runs along the strands (anisotropic, as hair's highlights do).
       mat.pbrMetallicRoughness.roughnessFactor = 0.45;
       const hair = this.colors.hair, hl = this.colors.highlights ?? hair;
       if (norm) {
         mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${norm}|${mask}|hair|${hair}|${hl}`, async () => {
-          const img = decodeTex(await this.repo.read(norm), CHARA_TEX_SIZE), d = img.data;
-          const shade = mask ? resize(decodeTex(await this.repo.read(mask), CHARA_TEX_SIZE), img.width, img.height).data : null;
+          const img = await tex(norm), d = img.data;
+          const shade = mask ? await fit(mask, img.width, img.height) : null;
           for (let i = 0; i < d.length; i += 4) {
             const v = shade ? 0.45 + 0.55 * shade[i + 3] / 255 : 1, t = d[i + 2] / 255;
             for (let c = 0; c < 3; c++) d[i + c] = Math.round(255 * v * (hair[c] + (hl[c] - hair[c]) * t));
@@ -181,49 +234,86 @@ class CharaBuilder extends GlbBuilder {
         // Brows and lashes are soft strokes, mostly under half opacity: blended. Hair is cut out. One-sided, as in the
         // game: hair is layered shells, and their back faces show through the gaps as dark panels.
         if (path.includes('/obj/face/')) mat.alphaMode = 'BLEND';
-        else { mat.alphaMode = 'MASK'; mat.alphaCutoff = 0.5; }
+        else {
+          mat.alphaMode = 'MASK'; mat.alphaCutoff = 0.5;
+          await maskMaps();  // the strand shade (mask alpha) is already in the colour
+          this.extend(mat, 'KHR_materials_anisotropy', {anisotropyStrength: 0.6, anisotropyRotation: Math.PI / 2});
+        }
       }
     } else if (m.shader === 'iris.shpk') {
       // The eye texture is colourless; the eye colour goes where the mask's blue marks the iris, scaled by the
       // texture's brightness (the iris ring is light, the pupil dark). The white of the eye keeps the texture.
+      // Wet: smooth and shiny, so the room shows in it.
       const eye = this.colors.eyes;
       if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${mask}|iris|${eye}`, async () => {
-        const img = opaque(decodeTex(await this.repo.read(base), CHARA_TEX_SIZE)), d = img.data;
-        const iris = mask ? resize(decodeTex(await this.repo.read(mask), CHARA_TEX_SIZE), img.width, img.height).data : null;
+        const img = opaque(await tex(base)), d = img.data;
+        const iris = mask ? await fit(mask, img.width, img.height) : null;
         for (let i = 0; i < d.length; i += 4) {
           const t = iris ? iris[i + 2] / 255 : 1, lum = Math.min(1, 1.5 * (d[i] + d[i + 1] + d[i + 2]) / 765);
           for (let c = 0; c < 3; c++) d[i + c] = Math.round(d[i + c] * (1 - t) + 255 * lum * eye[c] * t);
         }
         return img;
       }, 'jpg')};
-      mat.pbrMetallicRoughness.roughnessFactor = 0.2;
+      mat.pbrMetallicRoughness.roughnessFactor = 0.08;
+      this.extend(mat, 'KHR_materials_specular', {specularFactor: 1, specularColorFactor: [2, 2, 2]});
     } else if (m.shader.startsWith('character') && (table = colorTable(raw)) && (find('_id.tex') || norm)) {
       // Gear: each pixel's colour from the colour table (rows picked by the id texture: red / 17 the pair, green
-      // from its second row (0) to its first (255); older materials without one by the normal map's alpha), dyed rows taking the dye's colour, times the diffuse texture if there is one.
-      const id = find('_id.tex'), cut = m.alpha > 0;
+      // from its second row (0) to its first (255); older materials without one by the normal map's alpha), dyed
+      // rows taking the dye's colour, times the diffuse texture if there is one. Its shine, roughness, metal and
+      // glow from the same rows, with the mask.
+      const id = find('_id.tex'), cut = m.alpha > 0, legacy = m.shader === 'characterlegacy.shpk' || !table.wide;
       const rows = await Promise.all(table.rows.map(async (row, r) => {
         const dy = table.dyes[r], stain = dy && dyes[dy.channel];
         return (dy?.diffuse && !dy.legacy && stain && await stainDiffuse(this.repo, dy.template, stain)) || row;
       }));
-      mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${path}|${dyes}|gear`, async () => {
-        const src = decodeTex(await this.repo.read(id ?? norm), CHARA_TEX_SIZE), s = src.data, w = src.width, h = src.height;
-        const dif = base ? resize(decodeTex(await this.repo.read(base), CHARA_TEX_SIZE), w, h).data : null;
-        const alpha = cut ? (dif ?? (id && norm ? resize(decodeTex(await this.repo.read(norm), CHARA_TEX_SIZE), w, h).data : s)) : null;
-        const out = new Uint8Array(s.length), last = rows.length - 1;
+      const F = table.full, glow = Math.max(0, ...F.flatMap(r => [r[8], r[9], r[10]]));
+      const key = `${path}|${dyes}|gear`;
+      let baked;
+      const bake = () => (baked ??= (async () => {
+        const src = await tex(id ?? norm), s = src.data, w = src.width, h = src.height;
+        const dif = base ? await fit(base, w, h) : null;
+        const alpha = cut ? (dif ?? (id && norm ? await fit(norm, w, h) : s)) : null;
+        const mk = mask ? await fit(mask, w, h) : null;
+        const out = new Uint8Array(s.length), orm = new Uint8Array(s.length), spec = new Uint8Array(s.length);
+        const emit = glow > 0 ? new Uint8Array(s.length) : null, last = rows.length - 1;
         for (let i = 0; i < s.length; i += 4) {
-          let a, b, t;
-          if (id) { const p = Math.min(last >> 1, Math.round(s[i] / 17)); a = rows[2 * p + 1]; b = rows[2 * p]; t = s[i + 1] / 255; }
-          else { const x = s[i + 3] / 255 * last, k = Math.floor(x); a = rows[k]; b = rows[Math.min(last, k + 1)]; t = x - k; }
-          for (let c = 0; c < 3; c++) {
-            const col = a[c] + (b[c] - a[c]) * t;
-            out[i + c] = toSrgb(Math.max(0, col) * (dif ? srgb(dif[i + c] / 255) : 1));
+          let ia, ib, t;
+          if (id) { const p = Math.min(last >> 1, Math.round(s[i] / 17)); ia = 2 * p + 1; ib = 2 * p; t = s[i + 1] / 255; }
+          else { const x = s[i + 3] / 255 * last, k = Math.floor(x); ia = k; ib = Math.min(last, k + 1); t = x - k; }
+          const a = rows[ia], b = rows[ib], fa = F[ia], fb = F[ib], at = k => fa[k] + (fb[k] - fa[k]) * t;
+          const mr = mk ? mk[i] / 255 : 1, mg = mk ? mk[i + 1] / 255 : 1, mb = mk ? mk[i + 2] / 255 : 1;
+          let rough, metal = 0, shine, ao = 1;
+          if (legacy) {
+            // Gloss is a Phong power; as GGX roughness (alpha² = 2 / (power + 2)).
+            const gloss = table.wide ? at(3) : at(7), strength = table.wide ? at(7) : at(3);
+            rough = (2 / (Math.max(1, gloss * mg) + 2)) ** 0.25; shine = mr * strength; ao = mb;
+          } else {
+            // The row's roughness (0.5 on most) scales the mask's: 0.5 leaves it as the mask says.
+            rough = Math.min(1, 2 * at(16) * mg); metal = Math.min(1, Math.max(0, at(18))); shine = mr;
+            const fx = fa[24];
+            if (fx === 0 || fx === 7 || fx === 10 || fx === 12 || fx >= 17) ao = mb;
           }
-          out[i + 3] = alpha ? alpha[i + 3] : 255;
+          for (let c = 0; c < 3; c++) {
+            out[i + c] = toSrgb(Math.max(0, a[c] + (b[c] - a[c]) * t) * (dif ? srgb(dif[i + c] / 255) : 1));
+            spec[i + c] = toSrgb(Math.max(0, at(4 + c)) * shine);
+            if (emit) emit[i + c] = toSrgb(Math.max(0, at(8 + c)) / glow);
+          }
+          orm[i] = Math.round(255 * ao); orm[i + 1] = Math.round(255 * Math.max(0.04, rough)); orm[i + 2] = Math.round(255 * metal);
+          out[i + 3] = alpha ? alpha[i + 3] : 255; orm[i + 3] = spec[i + 3] = 255;
+          if (emit) emit[i + 3] = 255;
         }
-        return {width: w, height: h, data: out};
-      }, cut ? 'png' : 'jpg')};
+        const half = img => w > CHARA_TEX_SIZE / 2 ? resize(img, w >> 1, h >> 1) : img;
+        return {base: {width: w, height: h, data: out}, orm: half({width: w, height: h, data: orm}),
+                spec: half({width: w, height: h, data: spec}), emit: emit && half({width: w, height: h, data: emit})};
+      })());
+      mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(key, async () => (await bake()).base, cut ? 'png' : 'jpg')};
       if (cut) { mat.alphaMode = 'MASK'; mat.alphaCutoff = Math.min(0.9, m.alpha); }
-      mat.pbrMetallicRoughness.roughnessFactor = 0.7;
+      await maps(key, async () => { const {orm, spec} = await bake(); return {orm, spec}; });
+      if (glow > 0) {
+        mat.emissiveTexture = {index: await this._texture(`${key}|emit`, async () => (await bake()).emit, 'jpg')};
+        mat.emissiveFactor = [1, 1, 1];
+        if (glow > 1) this.extend(mat, 'KHR_materials_emissive_strength', {emissiveStrength: glow});
+      }
     } else if (base) {
       mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgba')};
     } else {
@@ -231,6 +321,12 @@ class CharaBuilder extends GlbBuilder {
       mat.pbrMetallicRoughness.roughnessFactor = 0.75;
     }
     return mat;
+  }
+
+  /** Adds a glTF material extension (and lists it as used). */
+  extend(mat, name, value) {
+    (mat.extensions ??= {})[name] = value;
+    this.ext.add(name);
   }
 
   /** A skinned mesh node for a .mdl; `skin` is the glTF skin index, `joint(name)` its joint index for a bone name.

@@ -37,17 +37,21 @@ export function specFromCustomize(c) {
     // The second tribe of a race has its own faces, numbered from 101 (Hyur Highlanders are a race of their own).
     face: face + (tribe % 2 === 0 && race !== 1 ? 100 : 0),
     hair, tail: c[22] || 1, features,
-    palette: {tribe, female: !!female, skin: c[8], hair: c[10], highlights: c[7] & 0x80 ? c[11] : null, eyes: c[9]},
+    palette: {tribe, female: !!female, skin: c[8], hair: c[10], highlights: c[7] & 0x80 ? c[11] : null, eyes: c[9],
+              lips: c[19] & 0x80 ? c[20] : null},
   };
 }
 
 /** Colours (sRGB, 0–1) for a spec's palette indices, from chara/xls/charamake/human.cmp: 256-colour blocks of RGBA;
- *  blocks 0–17 are shared (0 eyes, 1 highlights, …), then 5 per tribe and gender (from block 18, tribe 1 male
+ *  blocks 0–17 are shared (0 eyes, 1 highlights, 2 dark lips, 4 light lips, …), then 5 per tribe and gender (from block 18, tribe 1 male
  *  first): hair, …, skin (the fourth). */
 export async function paletteColors(repo, p) {
   const d = await repo.read('chara/xls/charamake/human.cmp');
   const at = (block, i) => { const o = (block * 256 + i) * 4; return [d[o] / 255, d[o + 1] / 255, d[o + 2] / 255]; };
   const group = 18 + 5 * ((p.tribe - 1) * 2 + (p.female ? 1 : 0));
+  // Lip colours: dark ones (0–95) in block 2, light ones (128–223) in block 4; their alpha is how strongly they show.
+  const lips = p.lips === null || p.lips === undefined ? null
+    : [...at(p.lips < 128 ? 2 : 4, p.lips & 127), d[((p.lips < 128 ? 2 : 4) * 256 + (p.lips & 127)) * 4 + 3] / 255];
   return {skin: at(group + 3, p.skin), hair: at(group, p.hair), eyes: at(0, p.eyes),
-          highlights: p.highlights === null ? null : at(1, p.highlights), skinPalette: true};
+          highlights: p.highlights === null ? null : at(1, p.highlights), lips, skinPalette: true};
 }

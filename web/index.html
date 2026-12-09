@@ -315,18 +315,26 @@ void main() {
 /** The character's mask (see above): its opaque materials write alpha 0, but only while the occlusion pass draws.
  *  Drawn straight to the screen (Flat mode) they write 1: some browsers show a zero alpha there as a see-through hole. */
 const CHARA_MASK = {value: 1};
+// Skin is lit through (the game's subsurface, its mask's blue): light wraps past the shadow's edge, red the
+// furthest, so faces and limbs shade softly instead of cutting off like plastic.
+const SOFT_SKIN = THREE.ShaderChunk.lights_physical_pars_fragment.replace(
+  'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
+  `vec3 wrapW = vec3( 0.3, 0.16, 0.12 );
+	vec3 softIrradiance = clamp( ( dot( geometryNormal, directLight.direction ) + wrapW ) / ( 1.0 + wrapW ), 0.0, 1.0 ) * directLight.color;
+	reflectedLight.directDiffuse += softIrradiance * BRDF_Lambert( material.diffuseColor );`);
 function maskCharacter(root) {
   root.traverse(m => {
     if (!m.isMesh) return;
     for (const mat of [m.material].flat()) {
       if (mat.transparent) continue;
-      const before = mat.onBeforeCompile, key = mat.customProgramCacheKey;
+      const before = mat.onBeforeCompile, key = mat.customProgramCacheKey, soft = !!mat.userData.soft;
       mat.onBeforeCompile = (sh, r) => {
         before.call(mat, sh, r);
         sh.uniforms.charaMask = CHARA_MASK;
         sh.fragmentShader = 'uniform float charaMask;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;');
+        if (soft) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_physical_pars_fragment>', SOFT_SKIN);
       };
-      mat.customProgramCacheKey = () => 'charaMask' + key.call(mat);
+      mat.customProgramCacheKey = () => 'charaMask' + (soft ? 'Soft' : '') + key.call(mat);
       mat.needsUpdate = true;
     }
   });

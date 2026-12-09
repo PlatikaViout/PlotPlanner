@@ -28,6 +28,9 @@ export function colorTable(d) {
   const wide = dss >= 2048, nrows = wide ? 32 : 16, rowBytes = wide ? 64 : 32;
   if (dss < nrows * rowBytes) return null;
   const rows = Array.from({length: nrows}, (_, r) => [0, 1, 2].map(c => half(u16(at + r * rowBytes + c * 2))));
+  // Every value of each row (Dawntrail: 32 halves: 0-2 diffuse, 4-6 specular, 8-10 emissive, 16 roughness,
+  // 18 metalness, 24 the effect; older tables 16).
+  const full = Array.from({length: nrows}, (_, r) => Float32Array.from({length: rowBytes / 2}, (_, k) => half(u16(at + r * rowBytes + k * 2))));
   const dyeAt = at + nrows * rowBytes, dyes = rows.map(() => null);
   if (wide && dss >= 2048 + 128) {
     for (let r = 0; r < 32; r++) {
@@ -40,7 +43,7 @@ export function colorTable(d) {
       if (template) dyes[r] = {template, channel: 0, diffuse: !!(x & 1), legacy: true};
     }
   }
-  return {rows, dyes, wide};
+  return {rows, full, dyes, wide};
 }
 
 /** Diffuse colour (linear) of `stain` in a Dawntrail staining template, or null. */

@@ -1741,55 +1741,60 @@ function thirdPerson(dt) {
   cam.position.copy(_head).addScaledVector(_back, d);
   chara.root.visible = d > 0.5;  // the camera is inside the head: don't draw it
 }
-// The character turns its head toward the selected item, as it does toward a target in the game, standing or moving,
-// while the item is near and not behind it. The turn is shared by the neck and the head, within what a neck can do.
-const LOOK = {yaw: THREE.MathUtils.degToRad(70), pitch: THREE.MathUtils.degToRad(35), behind: THREE.MathUtils.degToRad(115), far: 10};
+// The character looks at the selected item, as at a target in the game, standing or moving, while the item is near
+// and not behind it: the eyes first and fast, then the head and neck slower and only part of the way, each within
+// what eyes and a neck can turn. (The game's own limits are in its code, not its data: these are by eye.)
+const D2R = THREE.MathUtils.degToRad;
+const LOOK = {headYaw: D2R(40), headPitch: D2R(20), eyeYaw: D2R(20), eyePitch: D2R(12), headShare: 0.7, behind: D2R(100), far: 10};
 const _lookQ = new THREE.Quaternion(), _lookP = new THREE.Quaternion(), _lookR = new THREE.Quaternion(), _lookE = new THREE.Euler(0, 0, 0, 'YXZ');
 const _lookT = new THREE.Vector3(), _lookH = new THREE.Vector3(), _lookBox = new THREE.Box3();
 function lookBones() {
   if (chara.look?.root === chara.root) return chara.look;
-  let head = null, neck = null;
-  chara.root.traverse(o => { if (o.isBone && o.name === 'j_kao') head = o; else if (o.isBone && o.name === 'j_kubi') neck = o; });
-  if (head && !neck && head.parent?.isBone) neck = head.parent;
-  return chara.look = {root: chara.root, head, neck, w: 0, yaw: 0, pitch: 0, saved: null};
+  const by = {};
+  chara.root.traverse(o => { if (o.isBone) by[o.name] ??= o; });
+  const head = by.j_kao || null, neck = by.j_kubi || (head?.parent?.isBone ? head.parent : null);
+  return chara.look = {root: chara.root, head, neck, eyes: [by.j_f_eye_l, by.j_f_eye_r].filter(Boolean), hy: 0, hp: 0, ey: 0, ep: 0, saved: null};
 }
 /** Put back the bones as the animation left them last frame (a bone without a track would keep adding up the turn). */
 function lookRestore() {
   const L = chara.look;
   if (L?.saved && L.root === chara.root) for (const [b, q] of L.saved) b.quaternion.copy(q);
 }
+/** Turn bone b by (pitch, yaw) in the character's own frame (it faces +Z), before its animated rotation. */
+function lookTurn(b, pitch, yaw) {
+  _lookQ.setFromEuler(_lookE.set(pitch, yaw, 0));
+  b.parent.getWorldQuaternion(_lookP);
+  _lookQ.premultiply(_lookR).multiply(_lookR.clone().invert());  // character frame → world
+  _lookQ.premultiply(_lookP.clone().invert()).multiply(_lookP);  // world → parent frame
+  b.quaternion.premultiply(_lookQ);
+  b.updateMatrixWorld(true);
+}
 function lookAtSelected(dt) {
-  const L = lookBones();
+  const L = lookBones(), clamp = THREE.MathUtils.clamp;
   if (!L.head) return;
-  let want = 0;
+  let yaw = 0, pitch = 0;
   if (sel) {
     _lookBox.setFromObject(sel); _lookBox.getCenter(_lookT);
     chara.root.updateMatrixWorld(true);
     L.head.getWorldPosition(_lookH);
     chara.root.worldToLocal(_lookT); chara.root.worldToLocal(_lookH);
-    const d = _lookT.sub(_lookH), flat = Math.hypot(d.x, d.z), yaw = Math.atan2(d.x, d.z);
-    if (Math.abs(yaw) < LOOK.behind && d.length() < LOOK.far) {
-      want = 1;
-      L.yaw = THREE.MathUtils.clamp(yaw, -LOOK.yaw, LOOK.yaw);
-      L.pitch = THREE.MathUtils.clamp(-Math.atan2(d.y, flat), -LOOK.pitch, LOOK.pitch);
-    }
+    const d = _lookT.sub(_lookH), y = Math.atan2(d.x, d.z);
+    if (Math.abs(y) < LOOK.behind && d.length() < LOOK.far) { yaw = y; pitch = -Math.atan2(d.y, Math.hypot(d.x, d.z)); }
   }
-  L.w += (want - L.w) * Math.min(1, dt * 5);  // turns in and out over about half a second
+  const hy = clamp(yaw * LOOK.headShare, -LOOK.headYaw, LOOK.headYaw), hp = clamp(pitch * LOOK.headShare, -LOOK.headPitch, LOOK.headPitch);
+  const ey = clamp(yaw - hy, -LOOK.eyeYaw, LOOK.eyeYaw), ep = clamp(pitch - hp, -LOOK.eyePitch, LOOK.eyePitch);
+  // Ease toward the new angles (from one item to the next too, not only in and out): the head over about a second,
+  // the eyes over about a third of one, each with a top speed so a far switch doesn't whip round.
+  const ease = (cur, to, rate, maxSpeed) => cur + clamp((to - cur) * Math.min(1, dt * rate), -maxSpeed * dt, maxSpeed * dt);
+  L.hy = ease(L.hy, hy, 3, D2R(120)); L.hp = ease(L.hp, hp, 3, D2R(120));
+  L.ey = ease(L.ey, ey, 9, D2R(300)); L.ep = ease(L.ep, ep, 9, D2R(300));
   L.saved = null;
-  if (L.w < 0.01) return;
-  L.saved = [L.neck, L.head].filter(Boolean).map(b => [b, b.quaternion.clone()]);
+  if (Math.max(Math.abs(L.hy), Math.abs(L.hp), Math.abs(L.ey), Math.abs(L.ep)) < 1e-3) return;
+  L.saved = [L.neck, L.head, ...L.eyes].filter(Boolean).map(b => [b, b.quaternion.clone()]);
   chara.root.getWorldQuaternion(_lookR);
-  for (const [b, share] of [[L.neck, 0.4], [L.head, 0.6]]) {
-    if (!b) continue;
-    // The turn in the character's own frame (it faces +Z), brought into the bone's parent frame and put before
-    // the bone's animated rotation.
-    _lookQ.setFromEuler(_lookE.set(L.pitch * share * L.w, L.yaw * share * L.w, 0));
-    b.parent.getWorldQuaternion(_lookP);
-    _lookQ.premultiply(_lookR).multiply(_lookR.clone().invert());  // character frame → world
-    _lookQ.premultiply(_lookP.clone().invert()).multiply(_lookP);  // world → parent frame
-    b.quaternion.premultiply(_lookQ);
-    b.updateMatrixWorld(true);
-  }
+  if (L.neck) lookTurn(L.neck, L.hp * 0.4, L.hy * 0.4);
+  lookTurn(L.head, L.hp * 0.6, L.hy * 0.6);
+  for (const e of L.eyes) lookTurn(e, L.ep, L.ey);
 }
 $('view1').onclick = e => { e.currentTarget.blur(); setView('first'); };
 $('view3').onclick = e => { e.currentTarget.blur(); setView('third'); };

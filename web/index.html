@@ -1783,10 +1783,10 @@ function lookAtSelected(dt) {
   }
   const hy = clamp(yaw * LOOK.headShare, -LOOK.headYaw, LOOK.headYaw), hp = clamp(pitch * LOOK.headShare, -LOOK.headPitch, LOOK.headPitch);
   const ey = clamp(yaw - hy, -LOOK.eyeYaw, LOOK.eyeYaw), ep = clamp(pitch - hp, -LOOK.eyePitch, LOOK.eyePitch);
-  // Ease toward the new angles (from one item to the next too, not only in and out): the head over about a second,
+  // Ease toward the new angles (from one item to the next too, not only in and out): the head over about half a second,
   // the eyes over about a third of one, each with a top speed so a far switch doesn't whip round.
   const ease = (cur, to, rate, maxSpeed) => cur + clamp((to - cur) * Math.min(1, dt * rate), -maxSpeed * dt, maxSpeed * dt);
-  L.hy = ease(L.hy, hy, 3, D2R(120)); L.hp = ease(L.hp, hp, 3, D2R(120));
+  L.hy = ease(L.hy, hy, 5, D2R(180)); L.hp = ease(L.hp, hp, 5, D2R(180));
   L.ey = ease(L.ey, ey, 9, D2R(300)); L.ep = ease(L.ep, ep, 9, D2R(300));
   L.saved = null;
   if (Math.max(Math.abs(L.hy), Math.abs(L.hp), Math.abs(L.ey), Math.abs(L.ep)) < 1e-3) return;

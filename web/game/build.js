@@ -181,7 +181,8 @@ export class GlbBuilder {
   }
 
   /** Roughness and metalness from the specular map, as a glTF metallicRoughness texture: the game's Dawntrail maps
-   *  already pack roughness in green and metalness in blue (red is specular detail, alpha 1 or the glow mask).
+   *  already pack roughness in green and metalness in blue (red is the specular strength: dim in wood grain and
+   *  between floorboards; alpha 1 or the glow mask). Red goes in the texture's red, which the viewer reads as such.
    *  Older maps (alpha well below 1 overall) are left out: their channels mean something else. `noMetal`: the
    *  "alpha multi" layout, where blue is the glow mask instead. null if the map doesn't fit. */
   specularImage(path, noMetal) {
@@ -192,7 +193,7 @@ export class GlbBuilder {
       for (let i = 3; i < d.length; i += 4) alpha += d[i];
       if (alpha / (d.length / 4) < 0.9 * 255) return null;
       const out = new Uint8Array(d.length);
-      for (let i = 0; i < d.length; i += 4) { out[i] = 255; out[i + 1] = d[i + 1]; out[i + 2] = noMetal ? 0 : d[i + 2]; out[i + 3] = 255; }
+      for (let i = 0; i < d.length; i += 4) { out[i] = d[i]; out[i + 1] = d[i + 1]; out[i + 2] = noMetal ? 0 : d[i + 2]; out[i + 3] = 255; }
       return {width: img.width, height: img.height, data: out};
     }, 'jpg');
   }

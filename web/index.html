@@ -469,6 +469,18 @@ function setAmbient(sh) {
 // fill), so the environment's diffuse part is taken out of three.js's shader. Without a room (the preview stage,
 // before a house loads) a neutral studio environment stands in, so metal isn't black.
 THREE.ShaderChunk.lights_fragment_maps = THREE.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '');
+// The game's specular maps carry a strength in red (the builder keeps it in the roughness/metal map's red): wood
+// grain and the gaps between floorboards barely shine. It scales the non-metal reflection, highlights and
+// reflections alike; materials without a map have the plain white one (fillSlots), red 1, unchanged.
+{
+  const sig = 'material.specularColor = mix( vec3( 0.04 ), diffuseColor.rgb, metalnessFactor );';
+  if (!THREE.ShaderChunk.lights_physical_fragment.includes(sig)) console.warn('specular strength: three.js changed, not applied');
+  THREE.ShaderChunk.lights_physical_fragment = THREE.ShaderChunk.lights_physical_fragment.replace(sig, `#ifdef USE_METALNESSMAP
+	material.specularColor = mix( vec3( 0.04 * texture2D( metalnessMap, vMetalnessMapUv ).r ), diffuseColor.rgb, metalnessFactor );
+#else
+	${sig}
+#endif`);
+}
 const pmrem = new THREE.PMREMGenerator(renderer);
 const neutralEnv = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 let roomEnv = null, envSeq = 0;

@@ -795,14 +795,14 @@ function softPass() {
   renderer.setRenderTarget(target); scene.overrideMaterial = null; scene.background = bg; renderer.shadowMap.autoUpdate = auto;
 }
 const VFX_VS = `attribute vec2 fxUv0, fxUv1, fxUv2, fxUv3; attribute vec4 fxColor;
-uniform vec4 cSet, dSet, m1Set, m2Set; uniform int cCh, dCh, m1Ch, m2Ch, face; uniform mat3 spin;
+uniform vec4 cSet, dSet, m1Set, m2Set; uniform int cCh, dCh, m1Ch, m2Ch, face; uniform mat3 spin; uniform vec3 pScale;
 varying vec2 vC, vD, vM1, vM2; varying vec4 vCol; varying vec3 vN, vV;
 vec2 pick(int c) { return c == 1 ? fxUv1 : c == 2 ? fxUv2 : c == 3 ? fxUv3 : fxUv0; }
 void main() {
   // Effect models keep their UVs about 0 (-0.5 to 0.5): a set scales them about the texture's middle, then scrolls.
   vC = pick(cCh) * cSet.xy + 0.5 + cSet.zw; vD = pick(dCh) * dSet.xy + 0.5 + dSet.zw; vCol = fxColor;
   vM1 = pick(m1Ch) * m1Set.xy + 0.5 + m1Set.zw; vM2 = pick(m2Ch) * m2Set.xy + 0.5 + m2Set.zw;
-  vec3 s = vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)), p = spin * position;
+  vec3 s = vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)), p = spin * (position * pScale);
   vec4 mv;
   if (face == 1) {  // a sprite: square to the view
     mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0); mv.xy += p.xy * s.xy;
@@ -885,14 +885,15 @@ function vfxMeshes(root) {
         masks: {value: (own.emissiveMap ? 1 : 0) + (own.emissiveMap && own.metalnessMap ? 1 : 0)},
         mask1: {value: own.emissiveMap ?? own.map}, mask2: {value: own.metalnessMap ?? own.map},
         face: {value: fx.face ?? 0}, cBorder: {value: new THREE.Vector2(...(fx.colorBorder ?? [0, 0]))},
-        c2a: {value: [!!fx.colorC2a, !!fx.masks?.[0]?.c2a, !!fx.masks?.[1]?.c2a]}, spin: {value: new THREE.Matrix3()}, useFres: {value: !!fx.fresnel},
+        c2a: {value: [!!fx.colorC2a, !!fx.masks?.[0]?.c2a, !!fx.masks?.[1]?.c2a]}, spin: {value: new THREE.Matrix3()}, pScale: {value: new THREE.Vector3(...(m.userData.vfxScale ?? [1, 1, 1]))}, useFres: {value: !!fx.fresnel},
         fresB: {value: new THREE.Vector4(1, 1, 1, 1)}, fresE: {value: new THREE.Vector4(1, 1, 1, 1)}, fresP: {value: 1},
         soft: {value: !!fx.soft}, blendMode: {value: blendKind(fx.mode)}, ...SOFT,
         softRange: {value: fx.softRange > 0 ? fx.softRange : 0.1}, tint: {value: new THREE.Vector3(...(fx.tint ?? [1, 1, 1]))}},  // the effect's own fade range (SPFR) and colour
       vertexShader: VFX_VS, fragmentShader: VFX_FS, transparent: true, depthTest: fx.depthTest ?? true, depthWrite: !!fx.depthWrite,
-      // Culling (CullingType): 1 hides the front faces, 2 the back ones, 0 and 3 neither. The game's front faces are
-      // three.js's (its one-sided house models draw right as they are). Turned-to-camera ones show either side.
-      side: fx.face ? THREE.DoubleSide : fx.cull === 1 ? THREE.BackSide : fx.cull === 2 ? THREE.FrontSide : THREE.DoubleSide,
+      // Culling (CullingType, VFXEditor calls 1 "Front" and 2 "Back"): 1 draws the faces its normals turn to you (the
+      // Holodisplay's screens, whose text reads right only from that side), 2 the others, 0 and 3 both. Effect models'
+      // winding agrees with their normals. Turned-to-camera ones show either side.
+      side: fx.face ? THREE.DoubleSide : fx.cull === 1 ? THREE.FrontSide : fx.cull === 2 ? THREE.BackSide : THREE.DoubleSide,
       // The target's alpha says how much ambient occlusion a pixel gets (see the character mask): an effect takes
       // its share away, so a flame isn't darkened by the corner it burns in (and additive alpha can't pass 1).
       ...vfxBlend(fx.mode), blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor});

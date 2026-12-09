@@ -134,7 +134,8 @@ export function parseAvfx(data) {
       // by the facing to the FrC power: soft edges on steam and flames.
       fresnel: data && data.int('FrsT') ? {power: curve(data.one('FrC')), b: {rgb: curve(data.one('ColB')?.one('RGB')), a: curve(data.one('ColB')?.one('A'))},
         e: {rgb: curve(data.one('ColE')?.one('RGB')), a: curve(data.one('ColE')?.one('A'))}} : null,
-      uvSets: p.all('UvSt').map(u => ({channel: u.int('CUvT'), scale: xyz(u.one('Scl')), scroll: xyz(u.one('Scr')), rot: curve(u.one('Rot'))})),
+      uvSets: p.all('UvSt').map(u => ({calc: u.int('CUvT'),  // TextureCalculateUV: 0 by parameter, 1 by pixel position
+         scale: xyz(u.one('Scl')), scroll: xyz(u.one('Scr')), rot: curve(u.one('Rot'))})),
       model: data ? data.int('MdNo', data.int('MNO', -1)) : -1,  // MNO in light models
       color1: slot(p.one('TC1')), color2: slot(p.one('TC2')), color3: slot(p.one('TC3')), distort: slot(p.one('TD'), 'DPow'),
     };

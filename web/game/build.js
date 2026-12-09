@@ -44,7 +44,7 @@ const spins = p => !!p.rot && ['x', 'y', 'z'].some(a => p.rot[a]?.keys.length > 
 // A quad particle's mesh: a 1 m square facing +Z, UVs about 0 like the game's effect models (V down).
 const QUAD = {pos: new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]),
   nrm: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), col: new Uint8Array(16).fill(255),
-  uv: [0, 1, 2, 3].map(() => new Float32Array([-0.5, 0.5, 0.5, 0.5, 0.5, -0.5, -0.5, -0.5])), idx: new Uint16Array([0, 2, 1, 0, 3, 2])};  // clockwise, as the game's front
+  uv: [0, 1, 2, 3].map(() => new Float32Array([-0.5, 0.5, 0.5, 0.5, 0.5, -0.5, -0.5, -0.5])), idx: new Uint16Array([0, 1, 2, 0, 2, 3])};  // turning the way its normal faces, like the effect models' own meshes
 
 export class GlbBuilder {
   /** `images`: a Map shared between builders (key -> Promise of encoded image or null), so a texture used by many
@@ -379,7 +379,9 @@ export class GlbBuilder {
         if (meshOf.get(key) === null) continue;
         const node = {name: `vfx_${particle}`, mesh: meshOf.get(key)};
         place(node, p);
-        if (spins(p)) node.rotation = [0, 0, 0, 1];  // the viewer turns it (the material's extras.vfx.spin)
+        // The viewer turns it (the material's extras.vfx.spin). The part's own scale comes before its turn (the Altar to
+        // Pazuzu's ring is stretched along its axis, then stood up), so the viewer applies that too.
+        if (spins(p)) { node.rotation = [0, 0, 0, 1]; node.extras = {vfxScale: node.scale}; node.scale = [1, 1, 1]; }
         this.nodes.push(node); parts.push(this.nodes.length - 1);
       }
       if (!parts.length) continue;
@@ -414,7 +416,8 @@ export class GlbBuilder {
     // A turn over time (the Hand-poured Coffee's steam spins), as Euler XYZ curves.
     const spin = spins(p) ? {x: p.rot.x, y: p.rot.y, z: p.rot.z} : null;
     const vfx = {mode: p.mode, life: p.life, light: p.type === VFX_LIGHT_MODEL, rgb: p.color.rgb, a: p.color.a, face, fresnel: p.fresnel, spin, cull: p.cull, depthTest: p.depthTest, depthWrite: p.depthWrite, soft: p.soft, softRange: fx.softRange, tint: fx.revised.color.map(r4),
-      sets: p.uvSets.map(u => ({ch: u.channel, sx: u.scale?.x, sy: u.scale?.y, ox: u.scroll?.x, oy: u.scroll?.y})),
+      // UV set n reads the model's UV channel n (CUvT is how the UVs are made, by parameter or by pixel position, not a channel).
+      sets: p.uvSets.map((u, i) => ({ch: Math.min(i, 3), sx: u.scale?.x, sy: u.scale?.y, ox: u.scroll?.x, oy: u.scroll?.y})),
       colorSet: p.color1.set, distortSet: p.distort?.set ?? -1, distortPower: p.distort?.power ?? null,
       colorBorder: p.color1.border, colorC2a: p.color1.c2a, masks: masks.map(({set, color, alpha, border, c2a}) => ({set, color, alpha, border, c2a}))};
     const mat = {name: 'vfx', doubleSided: true, alphaMode: 'BLEND', extras: {vfx},

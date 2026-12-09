@@ -122,7 +122,8 @@ canvas{display:block}
 <label for="hLight">Lights</label><select id="hLight" class="form-select form-select-sm" title="Ceiling lights on this floor"></select></div>
 <div id="houseStat" class="small text-body-secondary mt-1"></div></section>
 <section id="expoRow" hidden><h6><i class="fa-regular fa-lightbulb"></i>Lighting</h6><label title="House lights and ambient light, like the in-game light level"><span>Room</span><input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
-<label title="Lamps and glowing parts of furniture"><span>Furniture</span><input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label></section>
+<label title="Lamps and glowing parts of furniture"><span>Furniture</span><input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
+<label title="Colour of the light: right is warmer (more golden), left cooler (bluer). The middle is the game's own colours. Double-click to reset."><span>Warmth</span><input id="warmLvl" class="form-range" type="range" min="-1" max="1" step="0.05" value="0"></label></section>
 <section id="dyeRow" hidden><h6><i class="fa-solid fa-palette"></i>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
 <div id="dyes" hidden></div></section>
 <section id="fxRow" hidden><h6><i class="fa-solid fa-fire"></i>Effect</h6><div class="form-check form-switch small"><input id="fxItem" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxItem" title="This item's flames, steam, glows or screen. Off: not drawn. Effects the game lets you switch (steam on a meal, a lamp's glow) start off.">Show this item's effect</label></div></section>
@@ -206,14 +207,17 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 
 const $ = id => document.getElementById(id);
 // The Controls table: [keys, what they do]. Keys separated by spaces become key caps; "+" joins a combination.
+// The editing keys work the same flying and walking (one keydown handler), so both tables list them all.
+const EDIT_HELP = [
+  ['Click', 'Select an item'], ['Double-click', 'A row in the list: look at it'],
+  ['G', 'Move mode (furniture)'], ['R', 'Rotate mode (furniture)'], ['X', 'Snap on or off'], ['H', 'Settle on or off'],
+  ['Del Backspace', 'Delete'], ['Ctrl+D', 'Duplicate'], ['Ctrl+Z', 'Undo'], ['Ctrl+Y Ctrl+Shift+Z', 'Redo'],
+  ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save as'], ['Esc', 'Deselect'],
+  ['L', 'Game lighting'], ['P', 'Preview catalog items one at a time']];
 const FLY_HELP = [
   ['W A S D', 'Fly'], ['E Space', 'Up'], ['Q C', 'Down'], ['Shift', 'Faster'],
   ['Right-drag', 'Look around'], ['Wheel', 'Forward and back'],
-  ['Click', 'Select an item'],
-  ['G', 'Move mode (furniture)'], ['R', 'Rotate mode (furniture)'], ['X', 'Snap on or off'], ['H', 'Settle on or off'],
-  ['Del', 'Delete'], ['Ctrl+D', 'Duplicate'], ['Ctrl+Z', 'Undo'], ['Ctrl+Y', 'Redo'],
-  ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save as'], ['Esc', 'Deselect'],
-  ['F', 'Walk mode'], ['L', 'Game lighting'], ['P', 'Preview items one at a time']];
+  ...EDIT_HELP, ['F', 'Walk mode']];
 showKeys(FLY_HELP);
 $('keysBox').hidden = localStorage.getItem('help') === '0';  // shown until turned off
 $('helpBtn').classList.toggle('on', !$('keysBox').hidden);
@@ -498,9 +502,17 @@ THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replac
 const MAX_LAMPS = 128, LAMP_TEXELS = 6;
 const lampData = new Float32Array(4 * LAMP_TEXELS * MAX_LAMPS);
 const lampTex = new THREE.DataTexture(lampData, LAMP_TEXELS, MAX_LAMPS, THREE.RGBAFormat, THREE.FloatType); lampTex.needsUpdate = true;
-const LAMPS = {count: 0, tex: lampTex};  // shared by every material (a plain object is not copied per material)
+const LAMPS = {count: 0, tex: lampTex, warmth: 0};  // shared by every material (a plain object is not copied per material)
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.lamps = {value: LAMPS};
-THREE.ShaderChunk.lights_pars_begin += '\nstruct LampTable { int count; sampler2D tex; };\nuniform LampTable lamps;\n';
+THREE.ShaderChunk.lights_pars_begin += '\nstruct LampTable { int count; sampler2D tex; float warmth; };\nuniform LampTable lamps;\n';
+// The Warmth slider: a white balance on everything lit, before tone mapping (so on both ways lit mode is drawn).
+// warmth 1 is roughly daylight seen as 5000 K, -1 as 8000 K; 0 leaves the colours as they are.
+for (const id of ['standard', 'physical']) {
+  const sh = THREE.ShaderLib[id];
+  if (sh.fragmentShader.includes('#include <tonemapping_fragment>')) sh.fragmentShader = sh.fragmentShader.replace('#include <tonemapping_fragment>',
+    'gl_FragColor.rgb *= vec3( 1.0 + 0.08 * lamps.warmth, 1.0 - 0.01 * lamps.warmth, 1.0 - 0.2 * lamps.warmth );\n#include <tonemapping_fragment>');
+  else console.warn('three.js standard shader changed: no Warmth');
+}
 THREE.ShaderChunk.lights_fragment_begin += `
 #if defined( RE_Direct )
 IncidentLight lampLight; lampLight.visible = true;
@@ -542,13 +554,13 @@ const ROOM_DIRECT = 0.5;
 // in game. Their light gets a quarter of their glow (0.15 against 0.6).
 const FURN_DIRECT = 0.15;
 // Saved levels; the furniture level under a new key, as its 100% now means the new balance.
-const LVL_KEY = {roomLvl: 'roomLvl', furnLvl: 'furnLvl2'};
+const LVL_KEY = {roomLvl: 'roomLvl', furnLvl: 'furnLvl2', warmLvl: 'warmLvl'};
 let useAO = localStorage.getItem('ao') !== '0';
 let lit = localStorage.getItem('lit') === '1';
 // Two levels, as in game: the room level (house fixtures + ambient; the game's lighting-level setting) and the
 // furniture level (placed lamps and glowing parts, which the game's setting leaves alone).
 const EXPOSURE = 1.0;
-for (const id of ['roomLvl', 'furnLvl']) $(id).value = localStorage.getItem(LVL_KEY[id]) ?? 1;
+for (const id of ['roomLvl', 'furnLvl', 'warmLvl']) $(id).value = localStorage.getItem(LVL_KEY[id]) ?? (id === 'warmLvl' ? 0 : 1);
 function applyLighting() {
   const room = +$('roomLvl').value, furn = +$('furnLvl').value;
   for (const l of gameLights) l.userData.level = l.userData.baseIntensity * (l.userData.room ? room * ROOM_DIRECT : furn * FURN_DIRECT);  // lampsStep puts it in the lamp table
@@ -562,6 +574,7 @@ function applyLighting() {
   scene.environmentIntensity = roomEnv ? (lit ? room : 1) * ENV_SCALE : 0.5;
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
   renderer.toneMappingExposure = lit ? EXPOSURE : 1;
+  LAMPS.warmth = lit ? +$('warmLvl').value : 0;
   $('lit').classList.toggle('on', lit); $('expoRow').hidden = !lit;
 }
 function setupGameLight(l, room) {
@@ -584,7 +597,8 @@ function setupGameLight(l, room) {
   gameLights.push(l);
 }
 $('lit').onclick = e => { e.currentTarget.blur(); toggleLit(); };
-for (const id of ['roomLvl', 'furnLvl']) $(id).oninput = () => { localStorage.setItem(LVL_KEY[id], $(id).value); applyLighting(); };
+for (const id of ['roomLvl', 'furnLvl', 'warmLvl']) $(id).oninput = () => { localStorage.setItem(LVL_KEY[id], $(id).value); applyLighting(); };
+$('warmLvl').ondblclick = () => { $('warmLvl').value = 0; $('warmLvl').oninput(); };
 function toggleLit() { lit = !lit; localStorage.setItem('lit', lit ? '1' : '0'); applyLighting(); }
 
 // MakePlace saves use Unreal axes (Z up, left-handed). three.js is Y up, right-handed.
@@ -1519,13 +1533,12 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 $('walk').onclick = e => { e.currentTarget.blur(); toggleWalk(); };
 const PREVIEW_HELP = [
   ['Left-drag', 'Turn around the item'], ['Right-drag', 'Move the view'], ['Wheel', 'Closer or further'],
-  ['← →', 'Previous or next in the list'], ['Click', 'A row in the list shows it'], ['Enter', 'Place it (catalog)'], ['Esc P', 'Back to the house']];
+  ['← ↑', 'Previous in the list'], ['→ ↓', 'Next in the list'], ['Click', 'A row in the catalog shows it'],
+  ['Enter', 'Place it, with the dye tried on'], ['Esc P', 'Back to the house']];
 const WALK_HELP = [
   ['W A S D', 'Run'], ['Shift', 'Walk'], ['Space', 'Jump'],
   ['Right-drag', 'Look around'], ['Left + right', 'Walk forward; turning steers'], ['V', 'First or third person'], ['Wheel', 'Camera closer or further (third person)'],
-  ['Click', 'Select an item'],
-  ['G', 'Move mode (furniture)'], ['R', 'Rotate mode (furniture)'], ['Del', 'Delete'], ['Ctrl+Z', 'Undo'],
-  ['F', 'Back to flying']];
+  ...EDIT_HELP, ['F', 'Back to flying']];
 function showKeys(rows) {
   const t = $('keys'); t.textContent = '';
   for (const [keys, what] of rows) {
@@ -2168,7 +2181,7 @@ function renderList() {
           }
           r.append(o.userData.name || `item ${o.userData.id}`);
           r.title = 'Click to select, double-click to look at it';
-          r.onclick = () => { select(o); if (pv.on) previewOf(o); };
+          r.onclick = () => select(o);
           r.ondblclick = () => focusItem(o);
           if (o === sel) r.classList.add('sel');
           box.append(r); rowOf.set(o, r); listShown.push(o);
@@ -2200,8 +2213,10 @@ for (const [c, label] of CATEGORIES) {
   $('cats').append(b);
 }
 const CATALOG_PAGE = 300;  // rows drawn at once; more are added as the list is scrolled
+const catRows = new Map();  // catalog entry → its row, for the ones drawn
 function renderCatalog() {
   const box = $('items'), q = $('filter').value.trim().toLowerCase();
+  catRows.clear();
   for (const b of $('cats').children) b.classList.toggle('on', +b.dataset.cat === catFilter);
   const list = catalogList.filter(f => (!catFilter || f.category === catFilter) && (!q || f.name.toLowerCase().includes(q)));
   box.textContent = ''; box.scrollTop = 0; iconSeen.disconnect();
@@ -2210,9 +2225,10 @@ function renderCatalog() {
   const more = () => {
     for (const f of list.slice(shown, shown + CATALOG_PAGE)) {
       const r = document.createElement('div'); r.className = 'cat';
-      r.append(iconImg(f.icon), f.name); r.title = 'Click to place it in front of you';
+      r.append(iconImg(f.icon), f.name); r.title = 'Click to place it in front of you (in preview: to look at it)';
       r.onclick = () => pv.on ? previewOf(f) : placeNew(f);
-      box.append(r);
+      if (pv.on && pv.list[pv.i]?.f === f) r.classList.add('sel');
+      box.append(r); catRows.set(f, r);
     }
     shown = Math.min(list.length, shown + CATALOG_PAGE);
   };
@@ -2233,12 +2249,12 @@ $('tabCat').onclick = e => { e.currentTarget.blur(); setListMode('catalog'); };
 /** Add a new item to the house: where the middle of the view meets a surface (the floor, a table, a wall),
  *  turned to face the camera, then selected. One undo step. */
 let placing = false;
-async function placeNew(f) {
+async function placeNew(f, dye) {
   if (!cur.save) return;
   if (placing) return;
   placing = true; const was = $('pick').textContent; $('pick').textContent = `Loading ${f.name}…`;
   try {
-    const entry = {transform: {location: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1]}, properties: {}, attachments: [], name: f.name, itemId: f.item};
+    const entry = {transform: {location: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1]}, properties: dye ? {color: dyeValue(dye)} : {}, attachments: [], name: f.name, itemId: f.item};
     const p = await proto(modelKey(entry));
     if (!p) { $('pick').textContent = `Couldn't build ${f.name}.`; return; }
     const o = makeItem(p, entry);
@@ -2285,29 +2301,38 @@ const pvGrid = new THREE.GridHelper(10, 20, 0x55575c, 0x3a3c40); pv.scene.add(pv
 pv.controls = new OrbitControls(pv.cam, $('stage'));
 pv.controls.enableDamping = true;
 $('pvBar').addEventListener('pointerdown', e => e.stopPropagation());  // the bar's buttons don't turn the view
-/** The list as preview entries: {name, key (model), hex (dye), f (catalog entry) or o (placed item)}. */
+/** The catalog list as preview entries: {f (catalog entry), name, key (model)}. Preview is for the catalog only: its
+ *  side panel (the Dye row) then can't touch an item in the house. */
 function previewList() {
-  return listShown.map(x => x.isObject3D
-    ? {o: x, name: x.userData.name || `item ${x.userData.id}`, key: modelKey(meta.get(x).entry), hex: x.userData.color?.slice(0, 6) || catalog.get(x.userData.id)?.defaultColor}
-    : {f: x, name: x.name, key: modelKey({itemId: x.item}), hex: x.defaultColor});
+  return listShown.filter(x => !x.isObject3D).map(f => ({f, name: f.name, key: modelKey({itemId: f.item})}));
 }
+const pvDyes = new Map();  // catalog item id → dye ("rrggbb") tried on it in preview; placing it from there keeps it
+const previewHex = it => pvDyes.get(it.f.item) || catalog.get(it.f.item)?.defaultColor;
 function togglePreview() {
   if (pv.on) return closePreview();
   if (walking) toggleWalk();
+  const id = sel?.userData.id;
+  pv.back = listMode;
+  if (listMode !== 'catalog') setListMode('catalog');
   pv.list = previewList();
-  if (!pv.list.length) { $('pick').textContent = 'Nothing in the list to preview.'; return; }
+  if (!pv.list.length) { $('pick').textContent = 'Nothing in the catalog to preview.'; if (pv.back !== listMode) setListMode(pv.back); return; }
   pv.on = true; $('stage').hidden = false; $('pvBtn').classList.add('on'); showKeys(PREVIEW_HELP);
-  const i = sel ? pv.list.findIndex(it => it.o === sel) : -1;
+  $('tabPlaced').disabled = true; $('tabPlaced').title = 'Preview shows the catalog. Leave it (Esc) for the items in this house.';
+  for (const r of ['posRow', 'matRow', 'fxRow']) $(r).hidden = true;  // they belong to the selected item in the house
+  const i = id ? pv.list.findIndex(it => it.f.item === id) : -1;  // the selected item's catalog entry, if listed
   previewShow(Math.max(0, i));
 }
 function closePreview() {
-  pv.on = false; pv.seq++; $('stage').hidden = true; $('pvBtn').classList.remove('on'); showKeys(FLY_HELP);
+  pv.on = false; pv.seq++; $('stage').hidden = true; $('pvBtn').classList.remove('on'); showKeys(walking ? WALK_HELP : FLY_HELP);
   if (pv.obj) { pv.scene.remove(pv.obj); pv.obj = null; }
+  $('tabPlaced').disabled = false; $('tabPlaced').title = 'Items in this house';
+  if (pv.back && pv.back !== listMode) setListMode(pv.back);
+  showDye(); showMaterial(); showPosition(); showEffectRow();
 }
 /** Show the list entry for catalog entry or placed item `x` (the list may have been filtered since). */
 function previewOf(x) {
   pv.list = previewList();
-  const i = pv.list.findIndex(it => it.f === x || it.o === x);
+  const i = pv.list.findIndex(it => it.f === x);
   if (i >= 0) previewShow(i);
 }
 async function previewShow(i) {
@@ -2320,9 +2345,10 @@ async function previewShow(i) {
   const p = await proto(it.key);
   if (seq !== pv.seq) return;  // another one was asked for meanwhile
   if (pv.obj) { pv.scene.remove(pv.obj); pv.obj = null; }
-  if (!p) { $('pvInfo').textContent = `${pv.i + 1} / ${n} · couldn't build it`; return; }
-  const o = p.clone(true);
-  applyDye(o, it.hex ? new THREE.Color('#' + it.hex) : null);
+  markPreviewRow(it.f);
+  if (!p) { $('pvInfo').textContent = `${pv.i + 1} / ${n} · couldn't build it`; showDye(); return; }
+  const o = p.clone(true), hex = previewHex(it);
+  applyDye(o, hex ? new THREE.Color('#' + hex) : null);
   o.traverse(l => { if (l.isLight) l.visible = false; });  // the stage has its own light
   pv.scene.add(o); pv.obj = o;
   const box = new THREE.Box3();  // what is drawn: not hidden parts, lights or their helpers
@@ -2339,11 +2365,19 @@ async function previewShow(i) {
   pv.controls.update();
   const m = v => v.toFixed(2);
   $('pvInfo').textContent = `${pv.i + 1} / ${n} · ${m(size.x)} × ${m(size.z)} × ${m(size.y)} m`;
+  showDye();
+}
+/** Mark the catalog row being previewed (if it is drawn yet: the catalog adds rows as it is scrolled). */
+function markPreviewRow(f) {
+  for (const r of $('items').querySelectorAll('.sel')) r.classList.remove('sel');
+  const r = catRows.get(f);
+  if (r) { r.classList.add('sel'); r.scrollIntoView({block: 'nearest'}); }
 }
 function previewPlace() {
   const it = pv.list[pv.i];
   if (!it?.f || !cur.save) return;
-  closePreview(); placeNew(it.f);
+  const dye = pvDyes.get(it.f.item);
+  closePreview(); placeNew(it.f, dye);
 }
 function previewKey(e) {
   if (e.ctrlKey || e.metaKey) return;
@@ -2380,7 +2414,7 @@ function buildDyePalette() {
   $('dyes').textContent = '';
   for (const st of stainList) {
     const sw = document.createElement('span'); sw.style.background = '#' + st.color; sw.title = st.name; sw.dataset.color = st.color;
-    sw.onclick = () => { if (sel) dyeItem(sel, st.color); };
+    sw.onclick = () => pickDye(st.color);
     $('dyes').append(sw);
   }
 }
@@ -2398,9 +2432,7 @@ function showDyeOn(o, hex) {
 function dyeItem(o, hex) {
   const entry = meta.get(o)?.entry; if (!entry) return;
   const before = entry.properties?.color ?? null;
-  // Keep the alpha byte this save already uses for dyes ("00" in newer saves, "FF" in older ones).
-  const alpha = saveItems(cur.save?.interiorFurniture).map(x => x.properties?.color).find(Boolean)?.slice(6) || '00';
-  const after = hex ? hex.toUpperCase() + alpha : null;
+  const after = hex ? dyeValue(hex) : null;
   if (after === before) return;
   const apply = v => {
     entry.properties ??= {};
@@ -2413,13 +2445,30 @@ function dyeItem(o, hex) {
   apply(after);
   record({undo: () => apply(before), redo: () => apply(after)});
 }
+/** A dye as the save writes it: "RRGGBB" and the alpha byte this save already uses ("00" in newer saves, "FF" in older). */
+function dyeValue(hex) {
+  const alpha = saveItems(cur.save?.interiorFurniture).map(x => x.properties?.color).find(Boolean)?.slice(6) || '00';
+  return hex.toUpperCase() + alpha;
+}
+/** A dye picked in the Dye row (null = undye): on the selected item, or in preview on the catalog item shown, as a try. */
+function pickDye(hex) {
+  if (!pv.on) { if (sel) dyeItem(sel, hex); return; }
+  const it = pv.list[pv.i];
+  if (!it || !pv.obj) return;
+  if (hex) pvDyes.set(it.f.item, hex); else pvDyes.delete(it.f.item);
+  const now = previewHex(it);
+  applyDye(pv.obj, now ? new THREE.Color('#' + now) : null);
+  showDye();
+}
 function showDye() {
-  const ok = sel && isDyeable(sel);
+  const it = pv.on && pv.list[pv.i];
+  const o = pv.on ? pv.obj : sel, id = it ? it.f.item : sel?.userData.id;
+  const ok = !!o && isDyeable(o);
   $('dyeRow').hidden = !ok;
   if (!ok) return;
-  const c = sel.userData.color?.slice(0, 6).toLowerCase();
+  const c = (it ? pvDyes.get(id) : sel.userData.color?.slice(0, 6))?.toLowerCase();
   const st = c && stainList.find(x => x.color === c);
-  $('dyeNow').style.background = '#' + (c || catalog.get(sel.userData.id)?.defaultColor || '888');
+  $('dyeNow').style.background = '#' + (c || catalog.get(id)?.defaultColor || '888');
   $('dyeName').textContent = st ? st.name : c ? '#' + c : 'Undyed';
   $('dyeReset').disabled = !c;
   for (const sw of $('dyes').children) sw.classList.toggle('on', sw.dataset.color === c);
@@ -2535,7 +2584,7 @@ async function rebuildItem(o) {
   if (sel === o) { showSettle(); showDye(); showMaterial(); }
 }
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
-$('dyeReset').onclick = e => { e.currentTarget.blur(); if (sel) dyeItem(sel, null); };
+$('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
 window.__v = {get shadows() { return shadows; }, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
   toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting};

@@ -125,6 +125,7 @@ canvas{display:block}
 <label title="Lamps and glowing parts of furniture"><span>Furniture</span><input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label></section>
 <section id="dyeRow" hidden><h6><i class="fa-solid fa-palette"></i>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
 <div id="dyes" hidden></div></section>
+<section id="fxRow" hidden><h6><i class="fa-solid fa-fire"></i>Effect</h6><div class="form-check form-switch small"><input id="fxItem" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxItem" title="This item's flames, steam, glows or screen. Off: not drawn. Effects the game lets you switch (steam on a meal, a lamp's glow) start off.">Show this item's effect</label></div></section>
 <section id="posRow" hidden><h6><i class="fa-solid fa-location-crosshairs"></i>Position</h6>
 <div id="posGrid" title="Type a value and press Enter. Metres; Y is the height. Items standing on this one move with it.">
 <label for="posX">X</label><input id="posX" class="form-control form-control-sm" type="number" step="0.01">
@@ -773,7 +774,6 @@ const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
 // flame's flicker). Times are the game's frames, 30 a second. Drawn unlit, without shadows, collision or occlusion.
 let fxOn = localStorage.getItem('fx') !== '0';
 const vfxMats = new Set();
-const SOFT_RANGE = 0.3;  // metres over which a soft particle fades into what's behind it (a guess: the game's isn't known)
 // The house's depth for soft particles: drawn without effects into a half-size target when the view changes.
 const softTarget = new THREE.WebGLRenderTarget(1, 1, {depthTexture: new THREE.DepthTexture(1, 1)});
 const SOFT = {sceneDepth: {value: softTarget.depthTexture}, viewSize: {value: new THREE.Vector2(1, 1)}, camNear: {value: cam.near}, camFar: {value: cam.far}};
@@ -818,7 +818,7 @@ void main() {
 // others keep), its alpha by mode (0 multiply, 1 max, 2 min, others keep).
 const VFX_FS = `#include <packing>
 uniform sampler2D map, dist, mask1, mask2, sceneDepth; uniform vec4 color; uniform float dPow; uniform bool useDist, soft; uniform int blendMode;
-uniform vec2 viewSize; uniform float camNear, camFar;
+uniform vec2 viewSize; uniform float camNear, camFar, softRange; uniform vec3 tint;
 uniform ivec2 m1Mode, m2Mode, cBorder, m1Border, m2Border; uniform bvec3 c2a; uniform int masks, face; uniform bool useFres; uniform vec4 fresB, fresE; uniform float fresP;
 varying vec2 vC, vD, vM1, vM2; varying vec4 vCol; varying vec3 vN, vV;
 // A slot's border, U and V: 0 repeat (the texture's own wrap), 1 clamp, 2 mirror.
@@ -843,14 +843,14 @@ void main() {
   vec4 c = slotTex(map, uv, cBorder, c2a.x);
   if (masks > 0) c = layer(c, slotTex(mask1, vM1, m1Border, c2a.y), m1Mode);
   if (masks > 1) c = layer(c, slotTex(mask2, vM2, m2Border, c2a.z), m2Mode);
-  gl_FragColor = clamp(c, 0.0, 1.0) * color * vCol;
+  gl_FragColor = clamp(c, 0.0, 1.0) * color * vCol; gl_FragColor.rgb *= tint;
   // Fresnel: side on (ColB) to face on (ColE), soft edges on a column of steam or a flame.
   if (useFres) gl_FragColor *= mix(fresB, fresE, face > 0 ? 1.0 : pow(abs(dot(normalize(vN), normalize(vV))), fresP));
   // Soft particle: fades out over the last stretch before what's behind it (the hearth around a fire).
   if (soft) {
     float behind = -perspectiveDepthToViewZ(texture2D(sceneDepth, gl_FragCoord.xy / viewSize).x, camNear, camFar);
     float here = -perspectiveDepthToViewZ(gl_FragCoord.z, camNear, camFar);
-    gl_FragColor.a *= clamp((behind - here) / ${SOFT_RANGE.toFixed(2)}, 0.0, 1.0);
+    gl_FragColor.a *= clamp((behind - here) / softRange, 0.0, 1.0);
   }
   // Multiply darkens what's behind by the colour (none where transparent); screen brightens by it.
   if (blendMode == 1) gl_FragColor.rgb = mix(vec3(1.0), gl_FragColor.rgb, gl_FragColor.a);
@@ -887,7 +887,8 @@ function vfxMeshes(root) {
         face: {value: fx.face ?? 0}, cBorder: {value: new THREE.Vector2(...(fx.colorBorder ?? [0, 0]))},
         c2a: {value: [!!fx.colorC2a, !!fx.masks?.[0]?.c2a, !!fx.masks?.[1]?.c2a]}, spin: {value: new THREE.Matrix3()}, useFres: {value: !!fx.fresnel},
         fresB: {value: new THREE.Vector4(1, 1, 1, 1)}, fresE: {value: new THREE.Vector4(1, 1, 1, 1)}, fresP: {value: 1},
-        soft: {value: !!fx.soft}, blendMode: {value: blendKind(fx.mode)}, ...SOFT},
+        soft: {value: !!fx.soft}, blendMode: {value: blendKind(fx.mode)}, ...SOFT,
+        softRange: {value: fx.softRange > 0 ? fx.softRange : 0.1}, tint: {value: new THREE.Vector3(...(fx.tint ?? [1, 1, 1]))}},  // the effect's own fade range (SPFR) and colour
       vertexShader: VFX_VS, fragmentShader: VFX_FS, transparent: true, depthTest: fx.depthTest ?? true, depthWrite: !!fx.depthWrite,
       // Culling (CullingType): 1 hides the front faces, 2 the back ones, 0 and 3 neither. The game's front faces are
       // three.js's (its one-sided house models draw right as they are). Turned-to-camera ones show either side.
@@ -926,8 +927,17 @@ function waterMeshes(root) {
     mat.transparent = true; mat.depthWrite = false; mat.envMapIntensity = 0.6; mat.roughness = 0.25;
     mat.normalScale?.set(0.5, 0.5);
     m.renderOrder = 5; m.castShadow = false;
+    // The game's water meshes have no UVs: its shader takes the waves from the position. Without them the normal map
+    // read garbage (sparkling white dashes). Here UVs are the surface's position in metres, one wave map per
+    // tile-constant metres (3.333).
+    const g = m.geometry;
+    if (!g.attributes.uv) {
+      const p = g.attributes.position, uv = new Float32Array(p.count * 2);
+      for (let i = 0; i < p.count; i++) { uv[i * 2] = p.getX(i); uv[i * 2 + 1] = p.getZ(i); }
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    }
     const n = mat.normalMap;
-    if (n) { n.wrapS = n.wrapT = THREE.RepeatWrapping; n.repeat.set(...w.tile); n.needsUpdate = true; waterMaps.set(n, w.speed); }
+    if (n) { n.wrapS = n.wrapT = THREE.RepeatWrapping; n.repeat.set(1 / w.tile[0], 1 / w.tile[1]); n.needsUpdate = true; waterMaps.set(n, w.speed); }
   });
 }
 function waterStep(now) {
@@ -1055,6 +1065,7 @@ function makeItem(p, x) {
                 wallSnap: info?.category === WALL_SNAP};
   const hex = color ? color.slice(0, 6) : catalog.get(x.itemId)?.defaultColor;  // dye, else the default stain
   applyDye(o, hex ? new THREE.Color('#' + hex) : null);
+  showItemEffect(o, x.properties?.effect);
   o.traverse(l => l.isLight && setupGameLight(l, false));
   registerGlow(o);
   return o;
@@ -1316,7 +1327,8 @@ function buildColliders() {
 function addColliders(g) {
   g.updateMatrixWorld(true); collidersChanged++;
   g.traverse(m => {
-    if (!m.isMesh || inDoorLeaf(m) || m.userData.vfx) return;  // door leaves open as you come, so they never block; effects are light
+    // Door leaves open as you come, so they never block; effects are light; water you wade through.
+    if (!m.isMesh || inDoorLeaf(m) || m.userData.vfx || m.material.userData?.water) return;
     if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();  // geometry is shared between clones
     const wb = new THREE.Box3().setFromObject(m);
     colliders.push({m, wb, inv: m.matrixWorld.clone().invert(), nm: new THREE.Matrix3().getNormalMatrix(m.matrixWorld)});
@@ -1699,7 +1711,8 @@ renderer.domElement.addEventListener('click', e => {
   if (gizmoUsed) { gizmoUsed = false; return; }  // the end of a gizmo drag, not a click
   if (chordUsed) return;  // the left button of a walk with both buttons, not a click
   mouse.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); ray.setFromCamera(mouse, cam);
-  let hit = ray.intersectObjects(objs.filter(o => o.visible), true)[0];
+  // A water surface lets the click through (to the pond's bottom, or a lily pad under it).
+  let hit = ray.intersectObjects(objs.filter(o => o.visible), true).find(h => !h.object.material.userData?.water);
   // The house's floors and walls are in the way (no picking basement items through the floor): only surfaces you
   // can see count, so the cut-away walls (seen from behind, drawn front side only, which the ray skips too) and
   // glass don't block.
@@ -1767,7 +1780,7 @@ function select(o) {
   if (o) { tc.attach(o); $('pick').textContent = describe(o); }
   else { tc.detach(); $('pick').textContent = 'Click an item to select it.'; }
   tc.getHelper().visible = !!o;
-  showSettle(); markListSelection(); showDye(); showMaterial(); showPosition();
+  showSettle(); markListSelection(); showDye(); showMaterial(); showPosition(); showEffectRow();
 }
 function describe(o) {
   const m = meta.get(o), n = m?.attached.length;
@@ -2401,6 +2414,38 @@ function showSettings(open) { $('settings').hidden = !open; $('setBtn').classLis
 $('setBtn').onclick = e => { e.currentTarget.blur(); showSettings($('settings').hidden); };
 addEventListener('pointerdown', e => { if (!$('settings').hidden && !$('settings').contains(e.target) && !$('setBtn').contains(e.target)) showSettings(false); }, true);
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('settings').hidden) { showSettings(false); e.stopImmediatePropagation(); } }, true);
+
+// ---------- Effect switch per item: properties.effect "on" or "off" (only when changed; none = as the game starts it) ----------
+/** The item's effects: the nodes of its .avfx parts (marked toggle when the game's switch starts them off). */
+function itemEffects(o) {
+  const out = [], walk = n => {
+    if (n.userData.toggle || (!n.name.startsWith('vfx_') && n.children.some(c => /^vfx_(emitter|revised)/.test(c.name)))) out.push(n);
+    else n.children.forEach(walk);
+  };
+  walk(o);
+  return out;
+}
+function showItemEffect(o, state) {
+  for (const n of itemEffects(o)) n.visible = state === 'on' ? true : state === 'off' ? false : !n.userData.toggle;
+}
+function showEffectRow() {
+  const fx = sel ? itemEffects(sel) : [];
+  $('fxRow').hidden = !fx.length;
+  if (fx.length) $('fxItem').checked = fx.some(n => n.visible);
+}
+$('fxItem').onchange = e => {
+  const o = sel, entry = o && meta.get(o)?.entry;
+  if (!entry) return;
+  const before = entry.properties?.effect ?? null, after = e.target.checked ? 'on' : 'off';
+  const apply = v => {
+    entry.properties ??= {};
+    if (v) entry.properties.effect = v; else delete entry.properties.effect;
+    showItemEffect(o, v ?? undefined);
+    if (sel === o) showEffectRow();
+  };
+  apply(after);
+  record({undo: () => apply(before), redo: () => apply(after)});
+};
 
 // ---------- Wallpaper / flooring on items that take one (partitions etc.): MakePlace's properties.material ----------
 // Such items use the game's placeholder wall or floor material (dyna/mat/wl or fl); the builder swaps it for the

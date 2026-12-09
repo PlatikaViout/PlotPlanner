@@ -145,9 +145,15 @@ export function parseAvfx(data) {
       if (k.tag === 'bEnb') items.push({on: !!last.d[k.off]});
       else if (k.tag === 'TgtB' && items.length) items[items.length - 1].particle = last.v.getInt32(k.off, true);
     }
-    return {pos: connected(e.one('Pos')), rot: connected(e.one('Rot')), scl: connected(e.one('Scl')), items: items.filter(i => i.on && i.particle >= 0)};
+    return {pos: connected(e.one('Pos')), rot: connected(e.one('Rot')), scl: connected(e.one('Scl')), items: items.filter(i => i.on && i.particle >= 0),
+      life: e.one('Life')?.float('Val', -1) ?? -1};  // frames; -1: as long as the effect
   });
-  return {textures, models, particles, emitters};
+  // The effect's own header (VFXEditor's AvfxMain): a revised transform and colour for the whole effect (the
+  // fireplaces' fire is drawn at 0.3 of its particles' size), and how far soft particles fade.
+  const f = (t, d) => root.float(t, d);
+  const revised = {pos: [f('RvPx', 0), f('RvPy', 0), f('RvPz', 0)], rot: [f('RvRx', 0), f('RvRy', 0), f('RvRz', 0)],
+    scale: [f('RvSx', 1), f('RvSy', 1), f('RvSz', 1)], color: [f('RvR', 1), f('RvG', 1), f('RvB', 1)]};
+  return {textures, models, particles, emitters, revised, softRange: f('SPFR', 0)};
 }
 
 /** A curve's value at a frame (linear between keys; after the last key it holds or repeats). */

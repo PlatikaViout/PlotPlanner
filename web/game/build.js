@@ -303,7 +303,8 @@ export class GlbBuilder {
     return this.nodes.length - 1;
   }
 
-  async nodeFor(path, t = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], depth = 0, inDoor = false) {
+  /** `switched`: the item's in-game on/off switch drives this part (or a group it is in). */
+  async nodeFor(path, t = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], depth = 0, inDoor = false, switched = false) {
     const node = {name: path.slice(path.lastIndexOf('/') + 1), translation: [...t], rotation: eulerToQuat(...r), scale: [...s]};
     this.nodes.push(node); const idx = this.nodes.length - 1;
     if (path.endsWith('.mdl')) {
@@ -312,6 +313,13 @@ export class GlbBuilder {
     } else if (path.endsWith('.avfx')) {
       const kids = await this.effect(path).catch(e => { this.warnings.push(`${path}: ${e.message}`); return []; });
       if (kids.length) node.children = kids;
+      // An effect the item's switch turns on and off starts off (steam on a meal, a lamp's glow, the Blunderville
+      // Hammer's swing), unless it shows the item's own picture (a texture made for the item, i1604_… on the Everkeep
+      // Monitor): that is a screen, which stays on.
+      if (switched && kids.length) {
+        const own = await this.repo.read(path).then(d => parseAvfx(d).textures.some(x => /\/i\d{4}/.test(x))).catch(() => false);
+        if (!own) node.extras = {toggle: true};
+      }
     } else if (depth < 4) {
       const data = await this.repo.read(path), kids = [];
       // Doors (partition doors and the like) play an open sound; their leaves are the extra models with a letter
@@ -319,14 +327,12 @@ export class GlbBuilder {
       // in the middle slides (some doors keep their leaves in a group of their own). Marked in the node's extras for
       // the viewer to animate.
       const door = inDoor || latin1.decode(data).includes('_open.scd');
-      const switched = toggled(data);
+      const ids = toggled(data);
       for (const p of parts(data)) {
         if (p.path.includes('lightshaft')) continue;
-        const kid = await this.nodeFor(p.path, p.t, p.r, p.s, depth + 1, door);
+        const kid = await this.nodeFor(p.path, p.t, p.r, p.s, depth + 1, door, switched || ids.has(p.id));
         if (door && /m\d{4}_?[a-z]\.mdl$/.test(p.path) && p.r.every(x => Math.abs(x) < 1e-3))
           this.nodes[kid].extras = {door: Math.hypot(p.t[0], p.t[2]) > 0.2 ? 'swing' : 'slide'};
-        // An effect the item's in-game switch turns on and off (steam on a meal, a lamp's glow): the viewer starts it off.
-        if (p.path.endsWith('.avfx') && switched.has(p.id)) this.nodes[kid].extras = {toggle: true};
         kids.push(kid);
       }
       for (const L of lights(data)) kids.push(this.lightNode(L));
@@ -343,9 +349,14 @@ export class GlbBuilder {
    *  viewer turns to the camera. Streams of sprites (embers, sparks, drops) aren't drawn yet. */
   async effect(path) {
     const fx = parseAvfx(await this.repo.read(path)), kids = [], meshOf = new Map();
-    const at = (c, i = 4, def = 0) => curveAt(c, 0, i) ?? def;
+    // Where a part rests: one that lives as long as the effect (life -1) takes each curve's settled value, the last
+    // key when the curve holds there (the G-Warrior MG's beam rises over 12 frames, then stays: at its start it was a
+    // flat square). One re-made over and over (a finite life) replays its curves, so it is taken at its start.
+    let settle = false;
+    const at = (c, i = 4, def = 0) => curveAt(c, settle && c && c.post !== 1 ? c.keys[c.keys.length - 1][0] : 0, i) ?? def;
     const place = (n, p, defScale = 1) => {
       if (!p) return;
+      settle = !(p.life > 0);
       n.translation = [at(p.pos?.x), at(p.pos?.y), at(p.pos?.z)].map(r4);
       n.rotation = eulerToQuat(at(p.rot?.x), at(p.rot?.y), at(p.rot?.z));
       const all = at(p.scl?.all, 4, defScale);
@@ -376,7 +387,11 @@ export class GlbBuilder {
       place(en, e);
       this.nodes.push(en); kids.push(this.nodes.length - 1);
     }
-    return kids;
+    // The header's revised transform holds every emitter.
+    const R = fx.revised;
+    if (!kids.length || (R.pos.every(v => !v) && R.rot.every(v => !v) && R.scale.every(v => v === 1))) return kids;
+    this.nodes.push({name: 'vfx_revised', translation: R.pos.map(r4), rotation: eulerToQuat(...R.rot), scale: R.scale.map(r4), children: kids});
+    return [this.nodes.length - 1];
   }
 
   async effectMesh(fx, p) {
@@ -398,7 +413,7 @@ export class GlbBuilder {
     const face = [5, 6, 7].includes(p.facing) ? 1 : [4, 8, 9].includes(p.facing) ? 2 : 0;
     // A turn over time (the Hand-poured Coffee's steam spins), as Euler XYZ curves.
     const spin = spins(p) ? {x: p.rot.x, y: p.rot.y, z: p.rot.z} : null;
-    const vfx = {mode: p.mode, life: p.life, light: p.type === VFX_LIGHT_MODEL, rgb: p.color.rgb, a: p.color.a, face, fresnel: p.fresnel, spin, cull: p.cull, depthTest: p.depthTest, depthWrite: p.depthWrite, soft: p.soft,
+    const vfx = {mode: p.mode, life: p.life, light: p.type === VFX_LIGHT_MODEL, rgb: p.color.rgb, a: p.color.a, face, fresnel: p.fresnel, spin, cull: p.cull, depthTest: p.depthTest, depthWrite: p.depthWrite, soft: p.soft, softRange: fx.softRange, tint: fx.revised.color.map(r4),
       sets: p.uvSets.map(u => ({ch: u.channel, sx: u.scale?.x, sy: u.scale?.y, ox: u.scroll?.x, oy: u.scroll?.y})),
       colorSet: p.color1.set, distortSet: p.distort?.set ?? -1, distortPower: p.distort?.power ?? null,
       colorBorder: p.color1.border, colorC2a: p.color1.c2a, masks: masks.map(({set, color, alpha, border, c2a}) => ({set, color, alpha, border, c2a}))};

@@ -362,7 +362,13 @@ export class GlbBuilder {
       const all = at(p.scl?.all, 4, defScale);
       n.scale = [at(p.scl?.x, 4, 1) * all, at(p.scl?.y, 4, 1) * all, at(p.scl?.z, 4, 1) * all].map(r4);
     };
-    for (const e of fx.emitters) {
+    // An emitter another one makes (and the effect's timeline doesn't start itself) sits inside its maker's transform;
+    // every other emitter stands on its own, as before (the timeline's list isn't trusted to leave any out).
+    const start = new Set(fx.started), made = new Set(fx.emitters.flatMap(e => e.spawns).filter(i => !start.has(i)));
+    const roots = fx.emitters.map((e, i) => i).filter(i => !made.has(i));
+    const emitter = async (ei, depth) => {
+      const e = fx.emitters[ei];
+      if (!e || depth > 4) return null;
       const parts = [];
       for (const {particle} of e.items) {
         const p = fx.particles[particle];
@@ -384,11 +390,13 @@ export class GlbBuilder {
         if (spins(p)) { node.rotation = [0, 0, 0, 1]; node.extras = {vfxScale: node.scale}; node.scale = [1, 1, 1]; }
         this.nodes.push(node); parts.push(this.nodes.length - 1);
       }
-      if (!parts.length) continue;
+      for (const c of e.spawns) if (made.has(c)) { const n = await emitter(c, depth + 1); if (n !== null) parts.push(n); }
+      if (!parts.length) return null;
       const en = {name: 'vfx_emitter', children: parts};
       place(en, e);
-      this.nodes.push(en); kids.push(this.nodes.length - 1);
-    }
+      this.nodes.push(en); return this.nodes.length - 1;
+    };
+    for (const ei of roots) { const n = await emitter(ei, 0); if (n !== null) kids.push(n); }
     // The header's revised transform holds every emitter.
     const R = fx.revised;
     if (!kids.length || (R.pos.every(v => !v) && R.rot.every(v => !v) && R.scale.every(v => v === 1))) return kids;

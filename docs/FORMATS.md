@@ -383,6 +383,7 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
   - UV set n uses the model's UV channel n. A set's `CUvT` is how its UVs are made (0 by parameter, 1 by pixel position), not a channel number.
   - A spinning part's own scale is applied before its turn (the Altar to Pazuzu's wind ring is stretched along its axis, then stood up).
   - The header's `bCul` box (`CBP`/`CBS`, half-sizes) bounds the effect for culling; it does not cut what is drawn.
+  - Emitters make emitters: an emitter's `ItEm` list (read like `ItPr`, `TgtB` the emitter) spawns them inside its own transform. The effect's start is the scheduler (`Schd` `Item`, `TlNo`) naming timelines whose items (`TmLn` `Item`, `EmNo`) name the emitters started. The editor nests an emitter that another makes and the timeline doesn't start; the G-Warrior MG's saber beam is made by the emitter at the figure's hand.
   - Placing a part: one that lives as long as the effect (life −1) rests where its curves settle (the last key of a curve that holds there); one with a finite life is re-made over and over and is taken at its start. The G-Warrior MG's beam rises over 12 frames: taken at its start it was a flat square.
   - A `Rot` curve with more than one key turns the particle over time (the Hand-poured Coffee's steam spins once in 150 frames).
 - Curves: `KeyC` count, `BvPr`/`BvPo` (1 = repeat), `Keys` of 16 bytes: u16 frame, u16 key type, 3 f32 (a scalar is the third; RGB is all three). 30 frames a second.

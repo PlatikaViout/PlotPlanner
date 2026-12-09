@@ -117,6 +117,7 @@ export function parseAvfx(data) {
   const top = chunks(d, v, 0, d.length)?.[0];
   if (!top || top.tag !== 'AVFX') throw new Error('not an avfx file');
   const root = new Node(d, v, top);
+  if (globalThis.__avfxRoot) globalThis.__avfxRoot(root);  // debugging hook
   const textures = root.all('Tex').map(t => t.text());
   const models = root.all('Modl').map(model);
   const particles = root.all('Ptcl').map(p => {
@@ -146,7 +147,15 @@ export function parseAvfx(data) {
       if (k.tag === 'bEnb') items.push({on: !!last.d[k.off]});
       else if (k.tag === 'TgtB' && items.length) items[items.length - 1].particle = last.v.getInt32(k.off, true);
     }
+    // Emitters this one makes (ItEm, read like ItPr): they sit inside its transform (the G-Warrior MG's saber beam is
+    // made by the emitter at the figure's hand).
+    const em = e.all('ItEm'), lastEm = em[em.length - 1], spawns = [];
+    if (lastEm) for (const k of lastEm.kids) {
+      if (k.tag === 'bEnb') spawns.push({on: !!lastEm.d[k.off]});
+      else if (k.tag === 'TgtB' && spawns.length) spawns[spawns.length - 1].emitter = lastEm.v.getInt32(k.off, true);
+    }
     return {pos: connected(e.one('Pos')), rot: connected(e.one('Rot')), scl: connected(e.one('Scl')), items: items.filter(i => i.on && i.particle >= 0),
+      spawns: spawns.filter(i => i.on && i.emitter >= 0).map(i => i.emitter),
       life: e.one('Life')?.float('Val', -1) ?? -1};  // frames; -1: as long as the effect
   });
   // The effect's own header (VFXEditor's AvfxMain): a revised transform and colour for the whole effect (the
@@ -154,7 +163,12 @@ export function parseAvfx(data) {
   const f = (t, d) => root.float(t, d);
   const revised = {pos: [f('RvPx', 0), f('RvPy', 0), f('RvPz', 0)], rot: [f('RvRx', 0), f('RvRy', 0), f('RvRz', 0)],
     scale: [f('RvSx', 1), f('RvSy', 1), f('RvSz', 1)], color: [f('RvR', 1), f('RvG', 1), f('RvB', 1)]};
-  return {textures, models, particles, emitters, revised, softRange: f('SPFR', 0)};
+  // What plays when the effect starts: the scheduler's items name timelines (TlNo), whose items name the emitters they
+  // start (EmNo). Entries in a list follow each other, each beginning at its bEna. Triggers (events) are not followed.
+  const entries = (n, tag) => { const out = []; for (const k of n?.kids ?? []) { if (k.tag === 'bEna') out.push({on: !!n.v.getInt32(k.off, true)}); else if (k.tag === tag && out.length) out[out.length - 1].no = n.v.getInt32(k.off, true); } return out.filter(x => x.on && x.no >= 0).map(x => x.no); };
+  const lines = root.all('TmLn'), started = new Set();
+  for (const sch of root.all('Schd')) for (const it of sch.all('Item')) for (const t of entries(it, 'TlNo')) for (const li of lines[t]?.all('Item') ?? []) for (const e of entries(li, 'EmNo')) started.add(e);
+  return {textures, models, particles, emitters, started: [...started].filter(i => i < emitters.length), revised, softRange: f('SPFR', 0)};
 }
 
 /** A curve's value at a frame (linear between keys; after the last key it holds or repeats). */

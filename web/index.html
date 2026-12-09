@@ -1388,9 +1388,10 @@ function addColliders(g) {
   });
 }
 function removeColliders(g) { collidersChanged++; const gone = new Set(); g.traverse(m => gone.add(m)); colliders = colliders.filter(c => !gone.has(c.m)); }
-/** After an item moved: update its cached world bounds and matrices. */
+/** After an item moved (dragged, typed, undone or redone): update its cached world bounds and matrices; the
+ *  shadows are then redrawn. */
 function refreshColliders(g) {
-  g.updateMatrixWorld(true);
+  g.updateMatrixWorld(true); collidersChanged++;
   const mine = new Set(); g.traverse(m => mine.add(m));
   for (const c of colliders) if (mine.has(c.m)) {
     c.wb.setFromObject(c.m); c.inv.copy(c.m.matrixWorld).invert(); c.nm.getNormalMatrix(c.m.matrixWorld);

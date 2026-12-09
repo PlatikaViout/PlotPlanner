@@ -128,6 +128,7 @@ export function parseAvfx(data) {
       color: {rgb: curve(col?.one('RGB')), a: curve(col?.one('A'))},
       pos: connected(p.one('Pos')), rot: connected(p.one('Rot')), scl: {...connected(p.one('Scl')), all: curve(p.one('Scl')?.one('XYZ'))},
       // Field meanings as VFXEditor names them (github.com/0ceal0t/Dalamud-VFXEditor, Formats/AvfxFormat).
+      rotOrder: p.int('RoOT'),  // RotationOrder, as on emitters
       cull: p.int('CulT'),  // CullingType: 0 none, 1 front, 2 back, 3 double
       facing: p.int('RBDT'),  // RotationDirectionBase: 0-2 X/Y/Z, 3 move direction, 4 billboard about Y, 5 screen billboard, 6 camera billboard, 7 move-direction billboard, 8 camera billboard about Y, 9 tree billboard, 10 none
       depthTest: p.int('DsDt', 1) !== 0, depthWrite: p.int('DsDw') !== 0, soft: p.int('DsSp') !== 0,  // soft particle: fades where it meets what's behind it
@@ -156,6 +157,7 @@ export function parseAvfx(data) {
     }
     return {pos: connected(e.one('Pos')), rot: connected(e.one('Rot')), scl: connected(e.one('Scl')), items: items.filter(i => i.on && i.particle >= 0),
       spawns: spawns.filter(i => i.on && i.emitter >= 0).map(i => i.emitter),
+      rotOrder: e.int('ROT'),  // RotationOrder: 0 XYZ, 1 YZX, 2 ZXY, 3 XZY, 4 YXZ, 5 ZYX (the first applied first)
       life: e.one('Life')?.float('Val', -1) ?? -1};  // frames; -1: as long as the effect
   });
   // The effect's own header (VFXEditor's AvfxMain): a revised transform and colour for the whole effect (the

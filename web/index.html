@@ -854,7 +854,13 @@ void main() {
   }
   // Multiply darkens what's behind by the colour (none where transparent); screen brightens by it.
   if (blendMode == 1) gl_FragColor.rgb = mix(vec3(1.0), gl_FragColor.rgb, gl_FragColor.a);
-  else if (blendMode == 4) gl_FragColor.rgb *= gl_FragColor.a;
+  else if (blendMode >= 2 && blendMode <= 4) {
+    // Add, subtract, screen: the colour goes in premultiplied, and the alpha left over is how much light the pixel
+    // changes. That alpha clears the occlusion mask: a glow sprite's alpha is 1 over its whole square (only its colour
+    // fades to black), so by alpha alone it switched off the room's shading over a full box.
+    gl_FragColor.rgb *= gl_FragColor.a;
+    gl_FragColor.a = clamp(max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)), 0.0, 1.0);
+  }
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -862,8 +868,9 @@ void main() {
 const blendKind = mode => mode >= 9 && mode <= 12 ? mode - 8 : mode <= 4 ? mode : 0;
 function vfxBlend(mode) {
   const k = blendKind(mode), b = {blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor};
-  if (k === 2) b.blendDst = THREE.OneFactor;
-  else if (k === 3) { b.blendEquation = THREE.ReverseSubtractEquation; b.blendDst = THREE.OneFactor; }
+  // Add and subtract take their colour premultiplied (see VFX_FS).
+  if (k === 2) { b.blendSrc = THREE.OneFactor; b.blendDst = THREE.OneFactor; }
+  else if (k === 3) { b.blendEquation = THREE.ReverseSubtractEquation; b.blendSrc = THREE.OneFactor; b.blendDst = THREE.OneFactor; }
   else if (k === 1) { b.blendSrc = THREE.ZeroFactor; b.blendDst = THREE.SrcColorFactor; }
   else if (k === 4) { b.blendSrc = THREE.OneFactor; b.blendDst = THREE.OneMinusSrcColorFactor; }
   return b;
@@ -972,7 +979,7 @@ function vfxStep(now) {
       u.fresE.value.set(v(f.e.rgb, 2), v(f.e.rgb, 3), v(f.e.rgb, 4), v(f.e.a));
       u.fresP.value = Math.max(v(f.power), 0.01);
     }
-    if (fx.spin) u.spin.value.setFromMatrix4(vfxTurn.makeRotationFromEuler(vfxEuler.set(v(fx.spin.x, 4, 0), v(fx.spin.y, 4, 0), v(fx.spin.z, 4, 0))));
+    if (fx.spin) u.spin.value.setFromMatrix4(vfxTurn.makeRotationFromEuler(vfxEuler.set(v(fx.spin.x, 4, 0), v(fx.spin.y, 4, 0), v(fx.spin.z, 4, 0), [...(fx.spin.order ?? 'XYZ')].reverse().join(''))));
     const uvSet = (i, out) => {
       const s = fx.sets[i];
       if (s) out.set(v(s.sx), v(s.sy), v(s.ox, 4, 0), v(s.oy, 4, 0));

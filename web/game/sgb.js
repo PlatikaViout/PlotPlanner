@@ -99,9 +99,13 @@ export function defaultStain(sgb) {
 }
 
 /** XYZ euler (radians) -> quaternion [x, y, z, w], matrix = Rx·Ry·Rz. */
-export function eulerToQuat(rx, ry, rz) {
+export function eulerToQuat(rx, ry, rz, order = 'ZYX') {
   const q = (ax, a) => { const v = [0, 0, 0, Math.cos(a / 2)]; v[ax] = Math.sin(a / 2); return v; };
   const mul = ([ax, ay, az, aw], [bx, by, bz, bw]) => [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
     aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
-  return mul(mul(q(0, rx), q(1, ry)), q(2, rz));
+  // `order`: the axes in the order they turn (the first turns first). The default, Z then Y then X, is the layouts'.
+  const a = {X: q(0, rx), Y: q(1, ry), Z: q(2, rz)}, [f, m, l] = order;
+  return mul(mul(a[l], a[m]), a[f]);
 }
+/** An effect's RotationOrder value as the axes in the order they turn. */
+export const AVFX_ORDERS = ['XYZ', 'YZX', 'ZXY', 'XZY', 'YXZ', 'ZYX'];

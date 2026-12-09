@@ -4,7 +4,7 @@
 // data (RGBA)} and kind 'png' (keeps alpha) or 'jpg': a canvas in the browser (see encode.js), anything in tests.
 
 import {parseMdl, lodMeshes, meshArrays} from './mdl.js';
-import {parts, lights, toggled, eulerToQuat} from './sgb.js';
+import {parts, lights, toggled, eulerToQuat, AVFX_ORDERS} from './sgb.js';
 import {parseAvfx, curveAt, VFX_MODEL, VFX_LIGHT_MODEL, VFX_QUAD} from './avfx.js';
 import {parseMtrl, decodeTex, emissiveMaskChannel, resize, shrink, K_LAYERS, V_LAYERS_MULTI} from './textures.js';
 const latin1 = new TextDecoder('latin1');
@@ -358,7 +358,7 @@ export class GlbBuilder {
       if (!p) return;
       settle = !(p.life > 0);
       n.translation = [at(p.pos?.x), at(p.pos?.y), at(p.pos?.z)].map(r4);
-      n.rotation = eulerToQuat(at(p.rot?.x), at(p.rot?.y), at(p.rot?.z));
+      n.rotation = eulerToQuat(at(p.rot?.x), at(p.rot?.y), at(p.rot?.z), AVFX_ORDERS[p.rotOrder] ?? 'XYZ');
       const all = at(p.scl?.all, 4, defScale);
       n.scale = [at(p.scl?.x, 4, 1) * all, at(p.scl?.y, 4, 1) * all, at(p.scl?.z, 4, 1) * all].map(r4);
     };
@@ -380,6 +380,10 @@ export class GlbBuilder {
         // An item's silhouette (a mask texture) tinted by a shimmering aura texture: the Titania Shadow Box's wings and
         // the Blades of Innocence's fan. Not seen in game, so not drawn.
         if (/\/mask[^/]*$/.test(fx.textures[p.color1.tex] ?? '') && [p.color2, p.color3].some(c => /\/aura[^/]*$/.test(fx.textures[c?.tex] ?? ''))) continue;
+        // Half a glow (glow603/604: a quarter glow, mirrored across U only): the game draws it with its flat bright edge
+        // somewhere not yet known (the Indirect Stand Lighting's glow sits on the lamp head and rises up the wall). Drawn
+        // centred, the edge hung in mid-air like a box, so it is left out.
+        if (quad && /\/glow60[34][^/]*$/.test(fx.textures[p.color1.tex] ?? '') && p.uvSets[p.color1.set]?.scale?.x && curveAt(p.uvSets[p.color1.set].scale.x, 0) === 2) continue;
         const key = `${particle}`;
         if (!meshOf.has(key)) meshOf.set(key, await this.effectMesh(fx, p));
         if (meshOf.get(key) === null) continue;
@@ -422,7 +426,7 @@ export class GlbBuilder {
     // The others keep the effect's own turn (the Waterfall Partition's pool surface is a quad lying flat).
     const face = [5, 6, 7].includes(p.facing) ? 1 : [4, 8, 9].includes(p.facing) ? 2 : 0;
     // A turn over time (the Hand-poured Coffee's steam spins), as Euler XYZ curves.
-    const spin = spins(p) ? {x: p.rot.x, y: p.rot.y, z: p.rot.z} : null;
+    const spin = spins(p) ? {x: p.rot.x, y: p.rot.y, z: p.rot.z, order: AVFX_ORDERS[p.rotOrder] ?? 'XYZ'} : null;
     const vfx = {mode: p.mode, life: p.life, light: p.type === VFX_LIGHT_MODEL, rgb: p.color.rgb, a: p.color.a, face, fresnel: p.fresnel, spin, cull: p.cull, depthTest: p.depthTest, depthWrite: p.depthWrite, soft: p.soft, softRange: fx.softRange, tint: fx.revised.color.map(r4),
       // UV set n reads the model's UV channel n (CUvT is how the UVs are made, by parameter or by pixel position, not a channel).
       sets: p.uvSets.map((u, i) => ({ch: Math.min(i, 3), sx: u.scale?.x, sy: u.scale?.y, ox: u.scroll?.x, oy: u.scroll?.y})),

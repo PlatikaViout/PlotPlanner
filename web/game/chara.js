@@ -193,8 +193,15 @@ class CharaBuilder extends GlbBuilder {
       // take the lip colour where the normal map's alpha says, as strongly as the colour's own alpha.
       let f = lin(this.colors.skin);
       if (base && this.colors.skinPalette) {
-        const d = (await tex(base, 64)).data, avg = [0, 0, 0];
-        for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) avg[c] += srgb(d[i + c] / 255) * 4 / d.length;
+        // Averaged over plain skin only (the normal map's blue on, its alpha, the lips, off): the face's brows, lips
+        // and markings would otherwise tint it apart from the body, a seam at the neck.
+        const d = resize(await tex(base, 64), 64, 64).data, nm = norm ? resize(await tex(norm, 64), 64, 64).data : null;
+        const avg = [0, 0, 0], plain = i => !nm || (nm[i + 2] >= 200 && nm[i + 3] <= 30);
+        let n = 0;
+        for (let pass = 0; pass < 2 && !n; pass++) {
+          for (let i = 0; i < d.length; i += 4) if (pass || plain(i)) { for (let c = 0; c < 3; c++) avg[c] += srgb(d[i + c] / 255); n++; }
+        }
+        for (let c = 0; c < 3; c++) avg[c] /= n;
         f = [...f.slice(0, 3).map((x, c) => Math.min(2, x / Math.max(avg[c], 1e-3))), 1];
       }
       const lips = this.colors.lips;
@@ -237,7 +244,8 @@ class CharaBuilder extends GlbBuilder {
         else {
           mat.alphaMode = 'MASK'; mat.alphaCutoff = 0.5;
           await maskMaps();  // the strand shade (mask alpha) is already in the colour
-          this.extend(mat, 'KHR_materials_anisotropy', {anisotropyStrength: 0.6, anisotropyRotation: Math.PI / 2});
+          // The tail's fur runs another way on its texture: its shine stays plain.
+          if (!path.includes('/obj/tail/')) this.extend(mat, 'KHR_materials_anisotropy', {anisotropyStrength: 0.6, anisotropyRotation: Math.PI / 2});
         }
       }
     } else if (m.shader === 'iris.shpk') {

@@ -1741,11 +1741,11 @@ function thirdPerson(dt) {
   cam.position.copy(_head).addScaledVector(_back, d);
   chara.root.visible = d > 0.5;  // the camera is inside the head: don't draw it
 }
-// The character looks at the selected item, as at a target in the game, standing or moving, while the item is near
-// and not behind it: the eyes first and fast, then the head and neck slower and only part of the way, each within
-// what eyes and a neck can turn. (The game's own limits are in its code, not its data: these are by eye.)
+// The character looks at the selected item, as at a target in the game, standing or moving, while the item is near:
+// the eyes first and fast, then the head and neck slower and only part of the way, each within what eyes and a neck
+// can turn. Behind her, she turns as far as that goes. (The game's own limits are in its code, not its data: these are by eye.)
 const D2R = THREE.MathUtils.degToRad;
-const LOOK = {headYaw: D2R(40), headPitch: D2R(20), eyeYaw: D2R(20), eyePitch: D2R(12), headShare: 0.7, behind: D2R(100), far: 10};
+const LOOK = {headYaw: D2R(40), headPitch: D2R(20), eyeYaw: D2R(20), eyePitch: D2R(12), headShare: 0.7, behind: D2R(150), far: 10};
 const _lookQ = new THREE.Quaternion(), _lookP = new THREE.Quaternion(), _lookR = new THREE.Quaternion(), _lookE = new THREE.Euler(0, 0, 0, 'YXZ');
 const _lookT = new THREE.Vector3(), _lookH = new THREE.Vector3(), _lookBox = new THREE.Box3();
 function lookBones() {
@@ -1778,8 +1778,11 @@ function lookAtSelected(dt) {
     chara.root.updateMatrixWorld(true);
     L.head.getWorldPosition(_lookH);
     chara.root.worldToLocal(_lookT); chara.root.worldToLocal(_lookH);
-    const d = _lookT.sub(_lookH), y = Math.atan2(d.x, d.z);
-    if (Math.abs(y) < LOOK.behind && d.length() < LOOK.far) { yaw = y; pitch = -Math.atan2(d.y, Math.hypot(d.x, d.z)); }
+    const d = _lookT.sub(_lookH);
+    let y = Math.atan2(d.x, d.z);
+    // Right behind her, left and right flip with the smallest step: keep turning to the side she already turns to.
+    if (Math.abs(y) > LOOK.behind && L.side) y = L.side * Math.abs(y);
+    if (d.length() < LOOK.far) { yaw = y; pitch = -Math.atan2(d.y, Math.hypot(d.x, d.z)); L.side = Math.sign(y) || L.side; }
   }
   const hy = clamp(yaw * LOOK.headShare, -LOOK.headYaw, LOOK.headYaw), hp = clamp(pitch * LOOK.headShare, -LOOK.headPitch, LOOK.headPitch);
   const ey = clamp(yaw - hy, -LOOK.eyeYaw, LOOK.eyeYaw), ep = clamp(pitch - hp, -LOOK.eyePitch, LOOK.eyePitch);

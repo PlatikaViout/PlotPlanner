@@ -777,7 +777,16 @@ const vfxMats = new Set();
 // The house's depth for soft particles: drawn without effects into a half-size target when the view changes.
 const softTarget = new THREE.WebGLRenderTarget(1, 1, {depthTexture: new THREE.DepthTexture(1, 1)});
 const SOFT = {sceneDepth: {value: softTarget.depthTexture}, viewSize: {value: new THREE.Vector2(1, 1)}, camNear: {value: cam.near}, camFar: {value: cam.far}};
-const softState = {key: '', age: 0, depthOnly: new THREE.MeshBasicMaterial({colorWrite: false}), cam: new THREE.PerspectiveCamera()};
+const softState = {key: '', age: 0, cam: new THREE.PerspectiveCamera()};
+/** The soft pass's material for a mesh: depth only, keeping its cut-out (the Ivy Curtain's leaf cards are not solid
+ *  rectangles: drawn as such, the Waterfall Partition's light behind them faded out in boxes). */
+const softMats = new Map();
+function softDepthFor(m) {
+  const cut = m.alphaTest > 0 && m.map, key = cut ? `${m.map.uuid}|${m.alphaTest}|${m.side}` : `${m.side}`;
+  let d = softMats.get(key);
+  if (!d) softMats.set(key, d = new THREE.MeshBasicMaterial({colorWrite: false, side: m.side, ...(cut ? {map: m.map, alphaTest: m.alphaTest} : {})}));
+  return d;
+}
 const VFX_LAYER = 1;  // effects draw on their own layer, so the depth pass leaves them out
 cam.layers.enable(VFX_LAYER);
 function softPass() {
@@ -789,10 +798,23 @@ function softPass() {
   softState.key = key; softState.age = 0;
   if (softTarget.width !== w || softTarget.height !== h) softTarget.setSize(w, h);
   const c = softState.cam; c.copy(cam); c.layers.set(0);
-  const auto = renderer.shadowMap.autoUpdate, bg = scene.background, target = renderer.getRenderTarget();
-  renderer.shadowMap.autoUpdate = false; scene.overrideMaterial = softState.depthOnly; scene.background = null;
-  renderer.setRenderTarget(softTarget); renderer.clear(); renderer.render(scene, c);
-  renderer.setRenderTarget(target); scene.overrideMaterial = null; scene.background = bg; renderer.shadowMap.autoUpdate = auto;
+  // The shadow map must not be redrawn here: a pending redraw would use this pass's plain depth material, which has no
+  // cut-out, and every leaf card of the Ivy Curtain cast a full rectangle. The real frame does it.
+  const sm = renderer.shadowMap, was = sm.enabled, bg = scene.background, target = renderer.getRenderTarget();
+  // Glass and water aren't in it either: an effect behind a window shouldn't fade into the pane.
+  const swapped = [], hidden = [], gizmo = tc.getHelper(); scene.remove(gizmo);  // its handles read their own materials
+  scene.traverse(o => {
+    if (!o.isMesh || Array.isArray(o.material) || o.userData.vfx) return;
+    if (o.material.transparent) { if (o.visible) { o.visible = false; hidden.push(o); } return; }
+    swapped.push([o, o.material]); o.material = softDepthFor(o.material);
+  });
+  sm.enabled = false; scene.background = null;
+  try { renderer.setRenderTarget(softTarget); renderer.clear(); renderer.render(scene, c); }
+  finally {
+    for (const [o, m] of swapped) o.material = m;
+    for (const o of hidden) o.visible = true;
+    scene.add(gizmo); renderer.setRenderTarget(target); scene.background = bg; sm.enabled = was;
+  }
 }
 const VFX_VS = `attribute vec2 fxUv0, fxUv1, fxUv2, fxUv3; attribute vec4 fxColor;
 uniform vec4 cSet, dSet, m1Set, m2Set; uniform int cCh, dCh, m1Ch, m2Ch, face; uniform mat3 spin; uniform vec3 pScale;

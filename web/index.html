@@ -736,6 +736,10 @@ function setupGameLight(l, room) {
   // House fixture or window light (room level: windows bring in the daylight, placed ones too) or placed lamp
   // (furniture level).
   l.userData.room = room || !!l.isRectAreaLight;
+  // A house's ceiling light sits inside its own lamp fixture (lmp_…sgb): as a shadow caster the fixture would block
+  // the light it gives, leaving the room below in its shadow, lit only through its gaps (a blotchy stripe across a
+  // face). In game a fixture doesn't shadow its own light: the fixture around a room light casts no shadow.
+  if (room && !l.isRectAreaLight) l.parent?.traverse(m => { if (m.isMesh) m.castShadow = false; });
   l.visible = l.castShadow = false;  // drawn through the lamp table (lampsStep), or as a shadow lamp (shadowsStep); a copy of a shadow lamp starts as a plain lamp
   l.userData.baseIntensity = l.intensity = (g.intensity ?? 1) * (LIGHT_SCALE[g.type] ?? 4)
     // Plane lights: the game's intensity is the light's total, spread over the rectangle (a 2.5 m square, as on Fool's

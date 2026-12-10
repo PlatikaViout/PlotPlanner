@@ -389,7 +389,7 @@ const CHARA_SLOTS = 4;
 const CHARA_SH = Object.fromEntries([['map', null], ...[...Array(CHARA_SLOTS).keys()].flatMap(k => [[`m${k}`, new THREE.Matrix4()],
   [`nf${k}`, new THREE.Vector2(0.1, 10)], [`w${k}`, new THREE.Vector3()], [`v${k}`, new THREE.Vector3()], [`on${k}`, 0]])]);
 const charaShadow = {slots: [...Array(CHARA_SLOTS).keys()].map(() => ({target: null, cam: new THREE.PerspectiveCamera(30, 1, 0.1, 10)})), depthMats: new Map(),
-  held: new Set(),  at: new THREE.Vector3(), lp: new THREE.Vector3(), td: new THREE.Vector3()};
+  held: new Set(), reach: new Map(), from: new THREE.Vector3(1e9, 0, 0), head: new THREE.Vector3(), seen: -1, walls: new Set(),  at: new THREE.Vector3(), lp: new THREE.Vector3(), td: new THREE.Vector3()};
 /** How much of a light reaches `at` (its strength times its falloff and spot cone), for picking the lights to shadow. */
 function lightAt(l, at) {
   const p = l.getWorldPosition(charaShadow.lp), d = Math.max(p.distanceTo(at), 0.05);
@@ -408,14 +408,30 @@ function charaShadowStep() {
   for (let k = 0; k < CHARA_SLOTS; k++) CHARA_SH['on' + k] = 0;
   if (!lit || !chara.root?.visible || charaShadow.off) return;
   const at = chara.root.getWorldPosition(charaShadow.at); at.y += 0.9;  // the body's middle
-  const floorY = chara.root.position.y + 0.2, picks = [];
+  const picks = [];
+  // Which lights reach it: a ray from its head to the light, against the house's floors, ceilings and walls (not the
+  // fixture around the light, which casts no shadow). Kept per light until it moves 0.3 m: on the stairs a floor's
+  // light is still seen from below its ceiling, the next one's from above its floor, with no gap between.
+  const head = charaShadow.head.copy(chara.root.position); head.y += 1.5;
+  if (charaShadow.seen !== collidersChanged) {
+    charaShadow.seen = collidersChanged; charaShadow.reach.clear();
+    charaShadow.walls = new Set(colliders.filter(c => c.m.castShadow && isIn(c.m, shell)).map(c => c.m));
+  }
+  if (head.distanceTo(charaShadow.from) > 0.3) { charaShadow.from.copy(head); charaShadow.reach.clear(); }
+  const reaches = l => {
+    let r = charaShadow.reach.get(l);
+    if (r === undefined) {
+      const lp = l.getWorldPosition(charaShadow.lp), d = lp.distanceTo(head);
+      r = !castFirst(head, charaShadow.td.copy(lp).sub(head).normalize(), Math.max(0, d - 0.3), 0.05, null, charaShadow.walls);
+      charaShadow.reach.set(l, r);
+    }
+    return r;
+  };
   for (const l of gameLights) {
     if (l.isRectAreaLight || !(l.isPointLight || l.isSpotLight)) continue;  // windows don't shadow characters
     if (l.castShadow ? !l.visible : false) continue;
-    const ly = l.getWorldPosition(charaShadow.lp).y;
-    if (ly < floorY || ly > floorY + 6) continue;  // another floor's light: behind the floor or the ceiling
     const s = lightAt(l, at);
-    if (s > 0.02) picks.push([s * (charaShadow.held.has(l) ? 1.5 : 1), l]);  // the lights it has keep it unless another is clearly stronger: no flicker as it walks
+    if (s > 0.02 && reaches(l)) picks.push([s * (charaShadow.held.has(l) ? 1.5 : 1), l]);  // the lights it has keep it unless another is clearly stronger: no flicker as it walks
   }
   picks.sort((a, b) => b[0] - a[0]);
   charaShadow.held = new Set(picks.slice(0, CHARA_SLOTS).map(([, l]) => l));
@@ -477,7 +493,8 @@ function maskCharacter(root) {
     }
   });
 }
-const isChara = o => { for (let p = o; p; p = p.parent) if (p === chara.root) return true; return false; };
+const isIn = (o, g) => { for (let p = o; p; p = p.parent) if (p === g) return true; return false; };
+const isChara = o => isIn(o, chara.root);
 const gtaoRenderOverride = gtao.renderOverride.bind(gtao);
 gtao.renderOverride = (r, override, target, clearColor, clearAlpha) => {
   if (override !== gtao.normalMaterial) return gtaoRenderOverride(r, override, target, clearColor, clearAlpha);

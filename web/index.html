@@ -681,6 +681,8 @@ THREE.ShaderChunk.lights_pars_begin += '\nstruct LampTable { int count; sampler2
 // light is matched by place; the point is pushed 12 mm out along the normal, so surfaces at a grazing angle to the
 // light don't shadow themselves. A soft edge (25 taps), and nothing outside the map's view.
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.charaSh = {value: CHARA_SH};
+const FLOOR_CLIP = Object.fromEntries([0, 1, 2, 3].flatMap(k => [[`v${k}`, new THREE.Vector3(1e9, 0, 0)], [`b${k}`, new THREE.Vector2(-1e9, 1e9)]]));
+for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.floorClip = {value: FLOOR_CLIP};
 THREE.ShaderChunk.lights_pars_begin += `
 #ifdef STANDARD
 struct CharaShadows { sampler2D map; mat4 m0; vec2 nf0; vec3 w0; vec3 v0; float on0; mat4 m1; vec2 nf1; vec3 w1; vec3 v1; float on1; mat4 m2; vec2 nf2; vec3 w2; vec3 v2; float on2; mat4 m3; vec2 nf3; vec3 w3; vec3 v3; float on3; };
@@ -712,6 +714,21 @@ float charaShadowAt( sampler2D map, vec2 tile, mat4 m, vec2 nf, vec3 pos, vec3 n
 #else
 #define CHARA_SHADE_VIEW( light, place )
 #define CHARA_SHADE_WORLD( light, place )
+#endif
+#ifdef STANDARD
+// Each floor's ceiling lights reach a band of heights, as in game: from 0.75 m below their own floor up to the floor
+// above (floorBands). The shadow lamps' bands, matched by place (view space); the lamp table carries its own.
+struct FloorClip { vec3 v0; vec2 b0; vec3 v1; vec2 b1; vec3 v2; vec2 b2; vec3 v3; vec2 b3; };
+uniform FloorClip floorClip;
+float worldHeight( vec3 viewPos ) { return ( transpose( mat3( viewMatrix ) ) * ( viewPos - viewMatrix[ 3 ].xyz ) ).y; }
+float inBand( vec2 band, float y ) { return smoothstep( band.x - 0.01, band.x + 0.01, y ) * ( 1.0 - smoothstep( band.y - 0.01, band.y + 0.01, y ) ); }
+#define FLOOR_CLIP_VIEW( light, place ) \\
+	if ( distance( place, floorClip.v0 ) < 0.05 ) light.color *= inBand( floorClip.b0, worldHeight( geometryPosition ) ); \\
+	else if ( distance( place, floorClip.v1 ) < 0.05 ) light.color *= inBand( floorClip.b1, worldHeight( geometryPosition ) ); \\
+	else if ( distance( place, floorClip.v2 ) < 0.05 ) light.color *= inBand( floorClip.b2, worldHeight( geometryPosition ) ); \\
+	else if ( distance( place, floorClip.v3 ) < 0.05 ) light.color *= inBand( floorClip.b3, worldHeight( geometryPosition ) );
+#else
+#define FLOOR_CLIP_VIEW( light, place )
 #endif
 `;
 // Softer shadows from the house's shadow lamps. three.js samples a point shadow on a fixed 3 × 3 grid, which shows its
@@ -760,7 +777,7 @@ float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowI
   const call = 'getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar )';
   const chunk = THREE.ShaderChunk.lights_fragment_begin;
   if (chunk.includes(call)) THREE.ShaderChunk.lights_fragment_begin = chunk.replace(call, call.replace('getPointShadow(', 'getPointShadowSoft('))
-    .replace('getPointLightInfo( pointLight, geometryPosition, directLight );', 'getPointLightInfo( pointLight, geometryPosition, directLight );\n\t\tCHARA_SHADE_VIEW( directLight, pointLight.position )');
+    .replace('getPointLightInfo( pointLight, geometryPosition, directLight );', 'getPointLightInfo( pointLight, geometryPosition, directLight );\n\t\tCHARA_SHADE_VIEW( directLight, pointLight.position )\n\t\tFLOOR_CLIP_VIEW( directLight, pointLight.position )');
   else console.warn('three.js light chunk changed: point shadows are not softened, the character casts no shadow');
 }
 // The Warmth slider: a white balance on everything lit, before tone mapping (so on both ways lit mode is drawn).
@@ -774,6 +791,7 @@ for (const id of ['standard', 'physical']) {
 THREE.ShaderChunk.lights_fragment_begin += `
 #if defined( RE_Direct )
 IncidentLight lampLight; lampLight.visible = true;
+float lampY = worldHeight( geometryPosition );
 for ( int i = 0; i < ${MAX_LAMPS}; i ++ ) {
 	if ( i >= lamps.count ) break;
 	vec4 lpA = texelFetch( lamps.tex, ivec2( 0, i ), 0 );
@@ -797,6 +815,8 @@ for ( int i = 0; i < ${MAX_LAMPS}; i ++ ) {
 	lampLight.direction = lv / max( ld, 1e-4 );
 	la *= lpB.w < 0.0 ? gameFalloff( ld, lpA.w, - lpB.w ) : pow( saturate( 1.0 - ld / lpA.w ), lpB.w );
 	if ( lpC.w > - 1.5 ) la *= smoothstep( lpC.w, texelFetch( lamps.tex, ivec2( 3, i ), 0 ).x, dot( lampLight.direction, normalize( ( viewMatrix * vec4( lpC.xyz, 0.0 ) ).xyz ) ) );
+	vec4 lpD = texelFetch( lamps.tex, ivec2( 3, i ), 0 );
+	la *= inBand( lpD.yz, lampY );
 	lampLight.color = lpB.rgb * la;
 	CHARA_SHADE_WORLD( lampLight, lpA.xyz )
 	RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
@@ -3199,7 +3219,34 @@ const kindOf = l => l.isSpotLight ? 'spot' : l.isPointLight ? 'point' : l.isRect
 // nearest first, at most MAX_LAMPS. Lamps far beyond their reach from the camera fade out gently with distance
 // (14 m past their reach they're gone), so moving around never makes a lamp pop.
 const _lampW = new THREE.Vector3(), _lampT = new THREE.Vector3(), _lampM = new THREE.Matrix3();
+// The game's ceiling lights light one floor: from 0.75 m below the floor under them up to the floor of the level
+// above, so upstairs lights don't light downstairs and the other way round, and in between both do (a clean line on
+// a wall at the stairs, in game). Each light's floor: the first floor surface straight below it.
+const floorsAt = {seen: -1};
+function floorBands() {
+  if (floorsAt.seen === collidersChanged) return;
+  floorsAt.seen = collidersChanged;
+  const only = new Set(colliders.filter(c => floorMeshes.has(c.m)).map(c => c.m)), rooms = [];  // floors only: not the light's own fixture
+  for (const l of gameLights) {
+    delete l.userData.band;
+    if (!l.userData.room || l.isRectAreaLight || !only.size) continue;
+    const p = l.getWorldPosition(_lampW), hit = castFirst(p, DOWN, 30, 0.05, null, only);
+    if (hit) rooms.push([l, hit.point.y]);
+  }
+  const floors = [...new Set(rooms.map(([, y]) => Math.round(y * 10) / 10))].sort((a, b) => a - b);
+  for (const [l, y] of rooms) {
+    const above = floors.find(f => f > y + 1);
+    l.userData.band = [y - 0.75, above ?? 1e9];
+  }
+}
 function lampsStep() {
+  floorBands();
+  let k = 0;
+  for (const l of gameLights) if (l.castShadow && l.isPointLight && k < 4) {
+    FLOOR_CLIP['v' + k].copy(l.getWorldPosition(_lampW)).applyMatrix4(cam.matrixWorldInverse);
+    const band = l.userData.band; FLOOR_CLIP['b' + k].set(band ? band[0] : -1e9, band ? band[1] : 1e9); k++;
+  }
+  for (; k < 4; k++) { FLOOR_CLIP['v' + k].set(1e9, 0, 0); FLOOR_CLIP['b' + k].set(-1e9, 1e9); }
   const list = [];
   if (lit) for (const l of gameLights) {
     if (!(l.isPointLight || l.isSpotLight || l.isRectAreaLight)) continue;
@@ -3215,6 +3262,7 @@ function lampsStep() {
     lampData[o] = p.x; lampData[o + 1] = p.y; lampData[o + 2] = p.z; lampData[o + 3] = l.distance;
     lampData[o + 4] = l.color.r * f; lampData[o + 5] = l.color.g * f; lampData[o + 6] = l.color.b * f;
     lampData[o + 7] = l.isRectAreaLight ? 1 : l.decay;  // a window already fades with the square of the distance
+    const band = l.userData.band; lampData[o + 13] = band ? band[0] : -1e9; lampData[o + 14] = band ? band[1] : 1e9;
     if (l.isRectAreaLight) {  // facing its -Z; width along its X, height along its Y
       const e = l.matrixWorld.elements, ax = (c, len) => _lampT.set(e[c], e[c + 1], e[c + 2]).normalize().multiplyScalar(len);
       const nz = ax(8, -1); lampData[o + 8] = nz.x; lampData[o + 9] = nz.y; lampData[o + 10] = nz.z; lampData[o + 11] = -3;

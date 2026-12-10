@@ -3205,7 +3205,7 @@ function shadowsStep(now) {
       for (const l of want) if (!l.castShadow) {
         l.castShadow = true;
         // Small offsets: 3 cm along the normal plus a depth bias left a lit gap between an item's base and its shadow.
-        Object.assign(l.shadow, {bias: 0, normalBias: 0.005, radius: 3});
+        Object.assign(l.shadow, {bias: 0, normalBias: 0.01, radius: 3});  // 1 cm: at 0.5 cm and 0.75 cm surfaces striped with shadow acne
         l.shadow.mapSize.set(1024, 1024);  // the ceiling lights are the main light in Light model Game: 512 showed as blotches on faces
         l.shadow.camera.near = SHADOW_NEAR; l.shadow.camera.far = Math.max(l.distance, 5); l.shadow.camera.updateProjectionMatrix();
       }

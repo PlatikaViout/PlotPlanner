@@ -801,8 +801,11 @@ float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowI
 	// light grazes it (walls beside a ceiling light). Each sample compares that much further out, by how far off it is,
 	// or the surface shadows itself in a fine checker (the per-pixel turn of the pattern).
 	float slope = len * SHADOW_SLOPE / ( shadowCameraFar - shadowCameraNear );
+	// SHADOW_TAPS (16) comes from a uniform, so the compiler can't unroll the loops (three shadow lamps, two loops each:
+	// unrolled, the shaders took far longer to compile).
+	int SHADOW_TAPS = 16 + min( int( shadowCameraNear ), 0 );
 	float bSum = 0.0, bN = 0.0;
-	for ( int k = 0; k < 16; k ++ ) {
+	for ( int k = 0; k < SHADOW_TAPS; k ++ ) {
 		vec2 o = vec2( ca * POISSON16[ k ].x - sa * POISSON16[ k ].y, sa * POISSON16[ k ].x + ca * POISSON16[ k ].y ) * rMax * 2.0;
 		float z = unpackRGBAToDepth( textureLod( shadowMap, cubeToUV( d + t * o.x + b * o.y, texelSize.y ), 0.0 ) );
 		if ( z < dp - slope * length( o ) ) { bSum += z; bN += 1.0; }
@@ -810,7 +813,7 @@ float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowI
 	if ( bN < 0.5 ) return 1.0;
 	float zB = bSum / bN * ( shadowCameraFar - shadowCameraNear ) + shadowCameraNear;
 	float r = clamp( SHADOW_LIGHT_SIZE * max( len - zB, 0.0 ) / ( max( zB, 0.05 ) * len ), texelSize.y * 1.5, rMax * 2.0 );
-	for ( int k = 0; k < 16; k ++ ) {
+	for ( int k = 0; k < SHADOW_TAPS; k ++ ) {
 		vec2 o = vec2( ca * POISSON16[ k ].x - sa * POISSON16[ k ].y, sa * POISSON16[ k ].x + ca * POISSON16[ k ].y ) * r;
 		lit += step( dp - slope * length( o ), unpackRGBAToDepth( textureLod( shadowMap, cubeToUV( d + t * o.x + b * o.y, texelSize.y ), 0.0 ) ) );  // no gradients in a loop
 	}
@@ -851,8 +854,9 @@ THREE.ShaderChunk.lights_fragment_begin += `
 #if defined( RE_Direct )
 IncidentLight lampLight; lampLight.visible = true;
 float lampY = worldHeight( geometryPosition );
-for ( int i = 0; i < ${MAX_LAMPS}; i ++ ) {
-	if ( i >= lamps.count ) break;
+// The count bounds the loop itself: with a fixed bound the shader compiler unrolled all of it (128 copies), and every
+// shader took a long time to compile.
+for ( int i = 0; i < min( lamps.count, ${MAX_LAMPS} ); i ++ ) {
 	vec4 lpA = texelFetch( lamps.tex, ivec2( 0, i ), 0 );
 	vec3 lc = ( viewMatrix * vec4( lpA.xyz, 1.0 ) ).xyz;
 	vec4 lpC = texelFetch( lamps.tex, ivec2( 2, i ), 0 );

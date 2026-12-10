@@ -92,6 +92,7 @@ The **Controls** button shows these in the editor too, for the mode you are in.
 | WASD, Space | Run, jump. Hold Shift to walk |
 | Right mouse button | Look around |
 | Left + right mouse button | Walk forward the way the camera faces; turning steers |
+| Middle mouse button, Num Lock | Autorun on or off (W or S stops it too; Settings can turn these keys off) |
 | V, wheel | First or third person; camera closer or further |
 | F | Back to flying |
 

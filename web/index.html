@@ -151,12 +151,13 @@ canvas{display:block}
 <h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
 <div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
 <div class="form-check form-switch mt-2 small"><input id="keepIn" class="form-check-input" type="checkbox"><label class="form-check-label" for="keepIn" title="Walking, jumping or falling out of the house puts you back inside. Turn it off to walk on items built outside the walls (nightclubs and other out-of-bounds builds).">Keep me inside the house</label></div>
+<div class="form-check form-switch mt-1 small"><input id="autorunKeys" class="form-check-input" type="checkbox"><label class="form-check-label" for="autorunKeys" title="As in the game: the middle mouse button or Num Lock keeps you running forward until you press it again (or W or S). Turn it off if you click the middle button by accident.">Autorun (middle mouse button, Num Lock)</label></div>
 <h6 class="mt-3"><i class="fa-solid fa-gauge-high"></i>Frame rate limit</h6>
 <div id="fpsCaps" class="btn-group w-100" title="Fewer frames per second keep the computer cooler and quieter"></div>
 <div class="form-check form-switch mt-2 small"><input id="autoRes" class="form-check-input" type="checkbox"><label class="form-check-label" for="autoRes" title="When the graphics card can't keep up with the frame rate limit, the 3D view is drawn at a lower resolution (down to half), and back up when there's room. Menus and text stay sharp.">Lower the resolution when it can't keep up</label></div>
 <h6 class="mt-3"><i class="fa-regular fa-image"></i>Textures</h6>
 <div id="texSizes" class="btn-group w-100"></div>
-<div class="form-check form-switch mt-2 small"><input id="texSharp" class="form-check-input" type="checkbox"><label class="form-check-label" for="texSharp" title="Floors and walls seen at a slant stay crisp instead of blurring (anisotropic filtering)">Sharp at an angle</label></div>
+<div class="form-check form-switch mt-2 small"><input id="texSharp" class="form-check-input" type="checkbox"><label class="form-check-label" for="texSharp" title="Floors and walls stretching away from you stay crisp into the distance instead of blurring (anisotropic filtering). Costs a little speed on a slower graphics card.">Sharp floors and walls in the distance</label></div>
 <div id="texStat" class="small text-body-secondary"></div>
 <h6 class="mt-3"><i class="fa-solid fa-circle-half-stroke"></i>Shadows</h6>
 <div class="form-check form-switch small"><input id="shadowsOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="shadowsOn" title="With Lighting on, the strongest lamps near you cast shadows, as in the game. Turn it off on a slower computer.">Lamps cast shadows</label></div>
@@ -386,12 +387,12 @@ const fly = {
 let drag = null;  // {x, y, moved} while the right button is held
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
 // The left button is for items (select, gizmo); the right button turns the camera, in fly and walk mode. The middle
-// button does nothing.
+// button is autorun (walk mode).
 // While turning, the pointer is locked (hidden, and it can't run off onto another screen); it comes back where it was.
 // Turning starts and ends on mouse events: with another button already held, the browser sends no pointerdown or
 // pointerup for the right button, only mousedown and mouseup.
 renderer.domElement.addEventListener('mousedown', e => {
-  if (e.button === 1) e.preventDefault();  // no autoscroll
+  if (e.button === 1) { e.preventDefault(); return toggleAutorun(); }  // and no autoscroll
   if (e.button !== 2) return;
   if (!drag) { fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; }
   if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock?.()?.catch?.(() => {});
@@ -1434,6 +1435,16 @@ function castFirst(origin, dir, far, near = 0, skip = null, only = null) {
 let houseBox = null, keepInside = localStorage.getItem('keepInside') !== '0';
 $('keepIn').checked = keepInside;
 $('keepIn').onchange = e => { keepInside = e.target.checked; localStorage.setItem('keepInside', keepInside ? '1' : '0'); };
+// Autorun, as in the game: the middle mouse button or Num Lock runs forward until pressed again (or W or S), walk
+// mode only. Settings can turn the two keys off.
+let autorun = false, autorunKeys = localStorage.getItem('autorunKeys') !== '0';
+$('autorunKeys').checked = autorunKeys;
+$('autorunKeys').onchange = e => {
+  autorunKeys = e.target.checked; localStorage.setItem('autorunKeys', autorunKeys ? '1' : '0');
+  if (!autorunKeys) autorun = false;
+  if (walking && !pv.on) showKeys(WALK_HELP);
+};
+function toggleAutorun() { autorun = walking && autorunKeys && !autorun; }
 function walkBounds() {
   if (!shell || !keepInside) return null;
   if (houseBox?.shell !== shell) houseBox = {shell, box: new THREE.Box3().setFromObject(shell).expandByScalar(2)};
@@ -1544,6 +1555,8 @@ addEventListener('keydown', e => {
     if (e.code === 'Escape') return select(null);
     if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); return deleteSelected(); }
   }
+  if (!e.repeat && e.code === 'NumLock') return toggleAutorun();
+  if (!e.repeat && (e.code === 'KeyW' || e.code === 'KeyS')) autorun = false;
   keys[e.code] = true;
   if (e.repeat) return;
   if (e.code === 'KeyF') toggleWalk();
@@ -1559,11 +1572,12 @@ const PREVIEW_HELP = [
   ['Enter', 'Place it, with the dye tried on'], ['Esc P', 'Back to the house']];
 const WALK_HELP = [
   ['W A S D', 'Run'], ['Shift', 'Walk'], ['Space', 'Jump'],
-  ['Right-drag', 'Look around'], ['Left + right', 'Walk forward; turning steers'], ['V', 'First or third person'], ['Wheel', 'Camera closer or further (third person)'],
+  ['Right-drag', 'Look around'], ['Left + right', 'Walk forward; turning steers'], ['Middle-click NumLock', 'Autorun on or off', 'autorun'], ['V', 'First or third person'], ['Wheel', 'Camera closer or further (third person)'],
   ...EDIT_HELP, ['F', 'Back to flying']];
 function showKeys(rows) {
   const t = $('keys'); t.textContent = '';
-  for (const [keys, what] of rows) {
+  for (const [keys, what, only] of rows) {
+    if (only === 'autorun' && !autorunKeys) continue;  // its keys are off in Settings
     const tr = t.insertRow(), k = tr.insertCell();
     for (const key of keys.split(' ')) { const kb = document.createElement('kbd'); kb.textContent = key.replace(/\+/g, ' + ').replace('-drag', ' drag'); k.append(kb); }
     tr.insertCell().textContent = what;
@@ -1571,7 +1585,7 @@ function showKeys(rows) {
 }
 
 function toggleWalk() {
-  walking = !walking;
+  walking = !walking; autorun = false;
   $('walk').classList.toggle('on', walking);
   if (walking) {
     // Walk on from right where the camera is; gravity takes over from here. A floor less than eye height
@@ -1616,7 +1630,7 @@ function walkStep(dt) {
   const fwd = cam.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
   const right = new THREE.Vector3().crossVectors(fwd, UP);
   const wish = new THREE.Vector3();
-  if (keys.KeyW || bothButtons) wish.add(fwd); if (keys.KeyS) wish.sub(fwd);
+  if (keys.KeyW || bothButtons || autorun) wish.add(fwd); if (keys.KeyS) wish.sub(fwd);
   if (keys.KeyD) wish.add(right); if (keys.KeyA) wish.sub(right);
   if (wish.lengthSq()) wish.normalize().multiplyScalar((keys.ShiftLeft || keys.ShiftRight ? WALK : RUN) * dt);
   // In the air (a jump, or off a ledge) the move keeps the speed and direction it had when the feet left the ground,

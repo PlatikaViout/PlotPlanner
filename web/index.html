@@ -1670,7 +1670,8 @@ function walkStep(dt) {
   const wish = new THREE.Vector3();
   let speed = keys.ShiftLeft || keys.ShiftRight ? WALK : RUN;
   if (moveType === 'standard') {
-    const steering = !!drag || bothButtons, ahead = keys.KeyW || bothButtons || autorun, back = keys.KeyS && !ahead;
+    const steering = !!drag || bothButtons, fwdKey = keys.KeyW || bothButtons || autorun;
+    const ahead = fwdKey && !keys.KeyS, back = keys.KeyS && !fwdKey;  // both at once cancel out, as in the game
     let side = (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0);
     player.turning = 0;
     if (steering) side += (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);

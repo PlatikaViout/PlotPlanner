@@ -1210,7 +1210,7 @@ const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
 // UV sets, which scale and scroll the colour texture (running water) and the distortion texture that warps it (a
 // flame's flicker). Times are the game's frames, 30 a second. Drawn unlit, without shadows, collision or occlusion.
 let fxOn = localStorage.getItem('fx') !== '0';
-const vfxMats = new Set();
+const vfxMats = new Set(), fxMeshes = new Set();
 // The house's depth for soft particles: drawn without effects into a half-size target when the view changes.
 const softTarget = new THREE.WebGLRenderTarget(1, 1, {depthTexture: new THREE.DepthTexture(1, 1)});
 const SOFT = {sceneDepth: {value: softTarget.depthTexture}, viewSize: {value: new THREE.Vector2(1, 1)}, camNear: {value: cam.near}, camFar: {value: cam.far}};
@@ -1226,6 +1226,18 @@ function softDepthFor(m) {
 }
 const VFX_LAYER = 1;  // effects draw on their own layer, so the depth pass leaves them out
 cam.layers.enable(VFX_LAYER);
+// Whether an effect is on screen: the soft-edge depth pass is a second drawing of the whole house, needed only then.
+const _fxFrustum = new THREE.Frustum(), _fxM = new THREE.Matrix4();
+function fxInView() {
+  _fxFrustum.setFromProjectionMatrix(_fxM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+  let any = false;
+  for (const m of fxMeshes) {
+    let top = m; while (top.parent) top = top.parent;
+    if (top !== scene) continue;  // its item deleted (kept: undo brings the same object back)
+    if (!any && m.visible && _fxFrustum.intersectsObject(m)) any = true;
+  }
+  return any;
+}
 function softPass() {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   SOFT.viewSize.value.copy(size); SOFT.camNear.value = cam.near; SOFT.camFar.value = cam.far;
@@ -1239,8 +1251,10 @@ function softPass() {
   // cut-out, and every leaf card of the Ivy Curtain cast a full rectangle. The real frame does it.
   const sm = renderer.shadowMap, was = sm.enabled, bg = scene.background, target = renderer.getRenderTarget();
   // Glass and water aren't in it either: an effect behind a window shouldn't fade into the pane.
-  const swapped = [], hidden = [], gizmo = tc.getHelper(); scene.remove(gizmo);  // its handles read their own materials
-  scene.traverse(o => {
+  // The move gizmo is hidden, not taken out: taking it out and back counted as a new object every time, and each
+  // started a background shader compile (compileAdded).
+  const swapped = [], hidden = [], gizmo = tc.getHelper(), gizmoWas = gizmo.visible; gizmo.visible = false;  // its handles read their own materials
+  for (const top of scene.children) if (top !== gizmo) top.traverse(o => {
     if (!o.isMesh || Array.isArray(o.material) || o.userData.vfx) return;
     if (o.material.transparent) { if (o.visible) { o.visible = false; hidden.push(o); } return; }
     swapped.push([o, o.material]); o.material = softDepthFor(o.material);
@@ -1250,7 +1264,7 @@ function softPass() {
   finally {
     for (const [o, m] of swapped) o.material = m;
     for (const o of hidden) o.visible = true;
-    scene.add(gizmo); renderer.setRenderTarget(target); scene.background = bg; sm.enabled = was;
+    gizmo.visible = gizmoWas; renderer.setRenderTarget(target); scene.background = bg; sm.enabled = was;
   }
 }
 const VFX_VS = `attribute vec2 fxUv0, fxUv1, fxUv2, fxUv3; attribute vec4 fxColor;
@@ -1379,7 +1393,7 @@ function vfxMeshes(root) {
     mat.userData.vfx = fx;
     m.material = mat; m.userData.vfx = true; m.renderOrder = 10; m.visible = fxOn; m.layers.set(VFX_LAYER);
     own.dispose();
-    vfxMats.add(mat);
+    vfxMats.add(mat); fxMeshes.add(m);
   });
 }
 // Water (pools, fountains, bathtubs: the game's water.shpk): see-through and glossy, reflecting the room, its wave
@@ -3452,7 +3466,7 @@ composer.render();  // compile the composer's own shaders now, while the scene i
   lampsStep(); shadowsStep(now);
   if (!shadersReady(now)) return;
   compileAdded();
-  if (fxOn && vfxMats.size) softPass();
+  if (fxOn && fxMeshes.size && fxInView()) softPass();
   charaShadowStep();
   const skin = lit && !!chara.root?.visible;  // the skin blur runs in the composer, so it draws with the character in view
   if (skin) {

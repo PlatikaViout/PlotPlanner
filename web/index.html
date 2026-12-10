@@ -353,6 +353,30 @@ const CHARA_SLOTS = 4;
 // match the light by.
 const CHARA_SH = Object.fromEntries([['map', null], ...[...Array(CHARA_SLOTS).keys()].flatMap(k => [[`m${k}`, new THREE.Matrix4()],
   [`nf${k}`, new THREE.Vector2(0.1, 10)], [`w${k}`, new THREE.Vector3()], [`v${k}`, new THREE.Vector3()], [`on${k}`, 0]])]);
+/** The depth material a character mesh draws its shadow with (its cut-out kept). */
+function charaDepthMat(m) {
+  const key = (m.map?.uuid ?? '') + '|' + (m.alphaTest || 0);
+  let dm = charaShadow.depthMats.get(key);
+  if (!dm) charaShadow.depthMats.set(key, dm = new THREE.MeshDepthMaterial({map: m.alphaTest > 0 ? m.map : null, alphaTest: m.alphaTest || 0, side: THREE.DoubleSide}));
+  return dm;
+}
+/** Build the character's shadow shaders in the background: drawn first when walking started, they held the frame. */
+function compileCharaShadow() {
+  // One texture for all four maps (2048 px tiles of a 4096 px atlas, about 1 mm per pixel around the character):
+  // a shader may use only 16 textures, and furniture with all its maps plus the room's shadows is at that already.
+  if (!charaShadow.atlas) {
+    charaShadow.atlas = new THREE.WebGLRenderTarget(4096, 4096);
+    charaShadow.atlas.depthTexture = new THREE.DepthTexture(4096, 4096, THREE.FloatType);
+  }
+  return withCharaDepth(() => renderer.compileAsync(chara.root, charaShadow.slots[0].cam));  // drawn alone: no lights
+}
+/** Run `f` with the character's meshes in their shadow materials, drawing into the shadow atlas. */
+function withCharaDepth(f) {
+  const swapped = [];
+  chara.root.traverse(o => { if (o.isMesh && !o.material.transparent) { swapped.push([o, o.material]); o.material = charaDepthMat(o.material); } });
+  try { renderer.setRenderTarget(charaShadow.atlas); return f(); }
+  finally { for (const [o, m] of swapped) o.material = m; renderer.setRenderTarget(null); }
+}
 const charaShadow = {slots: [...Array(CHARA_SLOTS).keys()].map(() => ({target: null, cam: new THREE.PerspectiveCamera(30, 1, 0.1, 10)})), depthMats: new Map(),
   held: new Set(), reach: new Map(), from: new THREE.Vector3(1e9, 0, 0), head: new THREE.Vector3(), seen: -1, walls: new Set(),  at: new THREE.Vector3(), lp: new THREE.Vector3(), td: new THREE.Vector3()};
 /** How much of a light reaches `at` (its strength times its falloff and spot cone), for picking the lights to shadow. */
@@ -414,19 +438,10 @@ function charaShadowStep() {
   chara.root.traverse(o => {
     if (!o.isMesh) return;
     if (o.material.transparent || !o.visible) { if (o.visible) { o.visible = false; swapped.push([o, null]); } return; }  // brows, lashes: no shadow
-    const m = o.material, key = (m.map?.uuid ?? '') + '|' + (m.alphaTest || 0);
-    let dm = charaShadow.depthMats.get(key);
-    if (!dm) charaShadow.depthMats.set(key, dm = new THREE.MeshDepthMaterial({map: m.alphaTest > 0 ? m.map : null, alphaTest: m.alphaTest || 0, side: THREE.DoubleSide}));
-    swapped.push([o, m]); o.material = dm;
+    swapped.push([o, o.material]); o.material = charaDepthMat(o.material);
   });
   const rt = renderer.getRenderTarget(), ac = renderer.autoClear, vp = renderer.getViewport(new THREE.Vector4()), st = renderer.getScissorTest();
   try {
-    // One texture for all four maps (2048 px tiles of a 4096 px atlas, about 1 mm per pixel around the character):
-    // a shader may use only 16 textures, and furniture with all its maps plus the room's shadows is at that already.
-    if (!charaShadow.atlas) {
-      charaShadow.atlas = new THREE.WebGLRenderTarget(4096, 4096);
-      charaShadow.atlas.depthTexture = new THREE.DepthTexture(4096, 4096, THREE.FloatType);
-    }
     renderer.setRenderTarget(charaShadow.atlas); renderer.setScissorTest(false); renderer.clear(); renderer.autoClear = false;
     renderer.setScissorTest(true);
     picks.slice(0, CHARA_SLOTS).forEach(([, l], k) => {
@@ -1589,7 +1604,13 @@ const meta = new WeakMap();  // item object -> {entry (its JSON in the save), li
 async function openSave(save, name) {
   if (edited && !confirm('Discard unsaved changes?')) return;
   const job = busyStart('Loading the house…');
-  try { return await openSaveNow(save, name, job); } finally { job(); }
+  try {
+    const r = await openSaveNow(save, name, job);
+    // The character comes with the house (its shaders too, see compileAdded): loaded on the first walk, it froze
+    // the page for seconds.
+    if (game) await loadCharacter();
+    return r;
+  } finally { job(); }
 }
 async function openSaveNow(save, name, job) {
   if (!restoring) clearDraft();  // the unsaved work (if any) was given up
@@ -2189,6 +2210,7 @@ function loadCharacter() {
     const air = chara.actions.jumpAir;
     if (air) air.timeScale = air.getClip().duration / (2 * JUMP / GRAVITY);  // the arc in the jump's time
     scene.add(chara.root); showCharacter();
+    compileCharaShadow().catch(() => {});
     const msg = `Character ready in ${((performance.now() - t0) / 1000).toFixed(1)} s (${((t1 - t0) / 1000).toFixed(1)} s building or from cache, ${(buf.byteLength / 1e6).toFixed(1)} MB).`;
     console.info(msg);
     if ($('stat').textContent === 'Loading your character…') $('stat').textContent = before;
@@ -3417,6 +3439,53 @@ function lightingShape() {
 // Items added after that (a house still loading, placing furniture) bring materials the lighting was never
 // prepared for; drawn as they are, the frame that first shows one (or the first shadow drawing, which sees the
 // whole house) waited for their shaders. So added items' shaders are built in the background as soon as they come.
+/** Build `o`'s shaders in the background for drawing to the screen and, while lit, for the composer too: with the
+ *  character in view a lit frame draws through it (the skin blur), into a target of its own, and every material
+ *  needs a second shader for that (no tone mapping, linear colour). Built only when walking started, they froze
+ *  the page for seconds. (three.js builds for whichever target is set, so it is set around the call.) */
+function compileBoth(o, lights) {
+  const jobs = [];
+  try {
+    renderer.setRenderTarget(null); jobs.push(renderer.compileAsync(o, cam, lights));
+    if (lit) { renderer.setRenderTarget(composer.readBuffer); jobs.push(renderer.compileAsync(o, cam, lights)); }
+  } finally { renderer.setRenderTarget(null); }
+  return Promise.all(jobs);
+}
+/** Draw the house once with the character, into one pixel, out of sight, after each background build: a shader's
+ *  first use still cost the frame that made it (the graphics driver finishes it then, and three.js reads its log),
+ *  and walking began with a stutter. */
+/** Every shader built so far has finished compiling (the graphics driver builds them in the background). */
+const shadersDone = () => (renderer.info.programs ?? []).every(p => p.isReady?.() !== false);
+/** A background build's end: `job`, or, since three.js's never settles if a material is thrown away meanwhile (an item
+ *  deleted while it runs: it fails inside a timer), the moment after a second that no shader is still compiling. A
+ *  fixed 8 s limit fell short on a first visit (nothing in the browser's shader cache yet), and drawing then
+ *  finished the rest in one frame: an 11 s freeze. */
+function settled(job) {
+  return Promise.race([job, new Promise(r => {
+    const t0 = performance.now(), tick = () => performance.now() - t0 > 1000 && shadersDone() ? r() : setTimeout(tick, 100);
+    setTimeout(tick, 100);
+  })]);
+}
+let firstDrawTimer = 0;
+function firstDrawSoon() { clearTimeout(firstDrawTimer); firstDrawTimer = setTimeout(firstDraw, 400); }  // once the burst settles
+function firstDraw() {
+  if (!chara.root || warm.busy) return;
+  if (!shadersDone()) { firstDrawSoon(); return; }  // drawn with a shader still compiling, the frame waits for it
+  const was = chara.root.visible, st = renderer.getScissorTest(), vp = renderer.getViewport(new THREE.Vector4());
+  chara.root.visible = true;
+  try {
+    for (const t of lit ? [null, composer.readBuffer] : [null]) {
+      renderer.setRenderTarget(t); renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1); renderer.setViewport(0, 0, 1, 1);
+      renderer.render(scene, cam);
+    }
+    if (charaShadow.atlas) withCharaDepth(() => {
+      renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1); renderer.setViewport(0, 0, 1, 1);
+      renderer.render(chara.root, charaShadow.slots[0].cam);
+    });
+  } finally {
+    chara.root.visible = was; renderer.setRenderTarget(null); renderer.setScissorTest(st); renderer.setViewport(vp);
+  }
+}
 const compileQueue = new Set();
 for (const parent of [root, scene]) parent.addEventListener('childadded', e => compileQueue.add(e.child));
 function compileAdded() {
@@ -3430,15 +3499,16 @@ function compileAdded() {
     kids.splice(i, 1);
     // A furniture item stays hidden until its shaders are ready: drawn at once, the frame waited for them, and while a
     // house was opening the page froze for many seconds.
-    // The house shell's meshes too, but not its ceiling lights: they shape every shader.
+    // The house shell's meshes too, but not its ceiling lights: they shape every shader. And the character: its skinned
+    // materials took 13 s to build in the frame it first showed, and the browser all but hung.
     const hidden = [];
-    if (o.userData.isItem || o === shell) o.traverse(m => { if ((m.isMesh || m.isPoints) && m.visible && !m.userData.vfx) { m.visible = false; hidden.push(m); } });
+    if (o.userData.isItem || o === shell || o === chara.root) o.traverse(m => { if ((m.isMesh || m.isPoints) && m.visible && !m.userData.vfx) { m.visible = false; hidden.push(m); } });
     let job;
-    try { job = renderer.compileAsync(o, cam, scene); } finally { kids.splice(i, 0, o); }
-    // three.js's background compile never settles if a material is thrown away meanwhile: shown after 8 s at most.
-    Promise.race([job, new Promise(r => setTimeout(r, 8000))]).catch(() => {}).finally(() => {
+    try { job = compileBoth(o, scene); } finally { kids.splice(i, 0, o); }
+    settled(job).catch(() => {}).finally(() => {
       for (const m of hidden) m.visible = true;
       if (hidden.length) shadows.dirty = true;  // its shadows: the shadow maps were drawn without it
+      firstDrawSoon();
     });
   }
   renderer.setRenderTarget(null);
@@ -3452,12 +3522,9 @@ function shadersReady(now) {
   if (now - warm.since < 250) return false;  // still changing
   warm.busy = true; const job = busyStart('Preparing the lighting…');
   const t0 = performance.now();
-  // three.js's background compile never settles if a material is thrown away meanwhile (an item deleted while it
-  // runs): it fails inside a timer. So it gets 8 seconds at most; drawing then builds whatever is left.
-  const ready = Promise.race([renderer.compileAsync(scene, cam), new Promise(r => setTimeout(r, 8000))]);
-  renderer.setRenderTarget(null);
+  const ready = settled(compileBoth(scene, scene));
   ready.catch(e => console.warn('shaders', e)).finally(() => {
-    warm.busy = false; warm.sig = shape; job();
+    warm.busy = false; warm.sig = shape; firstDraw(); job();
     console.info(`Lighting shaders ready in ${((performance.now() - t0) / 1000).toFixed(1)} s (lights: ${shape})`);
   });
   return false;

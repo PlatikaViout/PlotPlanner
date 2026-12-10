@@ -192,7 +192,6 @@ import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
-import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {SMAAPass} from 'three/addons/postprocessing/SMAAPass.js';
 import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
@@ -269,75 +268,12 @@ document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1d1e21);
 const cam = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.05, 500);
 cam.position.set(18, 22, 18);
-// Lit mode renders through ambient occlusion (soft contact shadows in corners and under furniture, like the game's SSAO).
-// Its buffer is multisampled (4×): drawn through it, the house lost the anti-aliasing the canvas has otherwise.
+// Lit mode with the character in view renders through the composer, for the skin blur. Its buffer is multisampled
+// (4×): drawn through it, the house lost the anti-aliasing the canvas has otherwise. (No ambient occlusion: the
+// lights' real shadows do that job, the character's included.)
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, samples: 4}));
 composer.addPass(new RenderPass(scene, cam));
-const gtao = new GTAOPass(scene, cam, innerWidth, innerHeight);
-gtao.updateGtaoMaterial({radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.2, samples: 12});
-gtao.blendIntensity = 0.9;
-// At a reduced resolution (its own normal/depth drawing of the house included): the occlusion is soft anyway, and at
-// full size it was half the cost of a frame, more on big and high-DPI screens. Its size follows the screen, not the
-// render resolution: three quarters of the screen's size (half of a high-DPI screen's pixels), and no less when the
-// render resolution steps down (setRes), where its noise grew into grain in the dark parts of the picture.
-{
-  const setSize = gtao.setSize.bind(gtao);
-  gtao.setSize = (w, h) => {
-    const s = Math.max(Math.min(devicePixelRatio, 2) / 2, 0.75);
-    setSize(Math.max(1, Math.min(w, Math.ceil(innerWidth * s))), Math.max(1, Math.min(h, Math.ceil(innerHeight * s))));
-  };
-}
-// GTAOPass draws its normal/depth buffer with one MeshNormalMaterial for everything, which ignores alpha cutout:
-// leaf cards and lace would occlude as solid squares. Draw that buffer with per-mesh materials that discard
-// the cut-out texels like the main render does.
-const aoNormalMats = new Map();
-// Skinned meshes (the walk-mode character) go through three.js's skinning chunks, so they occlude where they are
-// drawn, not in their rest pose.
-const AO_CUTOUT_VS = `#include <common>
-#include <skinning_pars_vertex>
-varying vec3 vN; varying vec2 vUv;
-void main() {
-  vUv = uv;
-  #include <beginnormal_vertex>
-  #include <skinbase_vertex>
-  #include <skinnormal_vertex>
-  vN = normalize(normalMatrix * objectNormal);
-  #include <begin_vertex>
-  #include <skinning_vertex>
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
-}`;
-const AO_CUTOUT_FS = `uniform sampler2D map; uniform float alphaTest; varying vec3 vN; varying vec2 vUv;
-void main() {
-  if (texture2D(map, vUv).a < alphaTest) discard;
-  gl_FragColor = vec4(normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0) * 0.5 + 0.5, 1.0);  // same packing as MeshNormalMaterial
-}`;
-function aoNormalFor(m) {
-  const cut = m.alphaTest > 0 && m.map;
-  const key = cut ? `${m.map.uuid}|${m.alphaTest}|${m.side}` : `${m.side}`;
-  let n = aoNormalMats.get(key);
-  if (!n) {
-    n = cut ? new THREE.ShaderMaterial({uniforms: {map: {value: m.map}, alphaTest: {value: m.alphaTest}},
-                                         vertexShader: AO_CUTOUT_VS, fragmentShader: AO_CUTOUT_FS, side: m.side})
-            : new THREE.MeshNormalMaterial({side: m.side});
-    aoNormalMats.set(key, n);
-  }
-  return n;
-}
-// The walk-mode character casts occlusion (its contact shadow on the floor) but gets none itself: on thin, moving legs
-// and a tail the occlusion, computed at a lower resolution, came out as blotchy grain with jagged edges. Its opaque
-// materials write alpha 0 (the picture's alpha is otherwise unused: the canvas has none), a mask at full resolution
-// with multisampled edges, and the blend below applies the occlusion by that alpha.
-gtao.blendMaterial = new THREE.ShaderMaterial({
-  uniforms: {tDiffuse: {value: null}, tScene: {value: null}, intensity: {value: 1}},
-  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse, tScene; uniform float intensity; varying vec2 vUv;
-void main() {
-  vec4 c = texture2D(tScene, vUv);
-  gl_FragColor = vec4(c.rgb * mix(1.0, texture2D(tDiffuse, vUv).r, intensity * c.a), 1.0);
-}`,
-  blending: THREE.NoBlending, depthTest: false, depthWrite: false});
-{ const render = gtao.render.bind(gtao); gtao.render = (r, w, rb, ...a) => { gtao.blendMaterial.uniforms.tScene.value = rb.texture; render(r, w, rb, ...a); }; }
-/** The character's mask (see above): its opaque materials write alpha 0, but only while the occlusion pass draws.
+/** The character's mask: its skin writes alpha -1 while the composer draws, for the skin blur.
  *  Drawn straight to the screen (Flat mode) they write 1: some browsers show a zero alpha there as a see-through hole. */
 const CHARA_MASK = {value: 1};
 // Character shading, from the game's light passes (shader/sm5/shpk pointlighting, directionallighting: they light
@@ -495,43 +431,19 @@ function maskCharacter(root) {
 }
 const isIn = (o, g) => { for (let p = o; p; p = p.parent) if (p === g) return true; return false; };
 const isChara = o => isIn(o, chara.root);
-const gtaoRenderOverride = gtao.renderOverride.bind(gtao);
-gtao.renderOverride = (r, override, target, clearColor, clearAlpha) => {
-  if (override !== gtao.normalMaterial) return gtaoRenderOverride(r, override, target, clearColor, clearAlpha);
-  // The gizmo is left out entirely: swapping its handle materials breaks its own per-frame update
-  // (it reads material.color), and it shouldn't cast occlusion anyway.
-  const gizmo = tc.getHelper(); scene.remove(gizmo);
-  const swapped = [], hidden = [];
-  const autoClear = r.autoClear, cc = r.getClearColor(new THREE.Color()), ca = r.getClearAlpha();
-  try {
-    scene.traverse(o => {
-      if (!o.isMesh || Array.isArray(o.material)) return;
-      if (o.userData.vfx || (chara.root && o.parent && isChara(o))) { if (o.visible) { o.visible = false; hidden.push(o); } return; }  // effects are light, and the character has real shadows: no occlusion
-      swapped.push([o, o.material]); o.material = aoNormalFor(o.material);
-    });
-    r.setRenderTarget(target); r.autoClear = false;
-    r.setClearColor(clearColor); r.setClearAlpha(clearAlpha); r.clear();
-    r.render(scene, cam);
-  } finally {  // never leave the scene with swapped materials, even if rendering throws
-    for (const [o, m] of swapped) o.material = m;
-    for (const o of hidden) o.visible = true;
-    r.autoClear = autoClear; r.setClearColor(cc); r.setClearAlpha(ca);
-    scene.add(gizmo);
-  }
-};
 // The game's skin blur (screen-space subsurface scattering): after lighting, it blurs the light on skin over a few
 // millimetres (its "subsurface kernel", sum-of-Gaussians widths in the ratio of its 40.07, 10.30 and 1.585: red
 // spreads furthest), which is what makes skin read soft instead of painted. Two passes, across and down, over the
 // skin pixels only (the skin writes alpha -1 while the composer draws), sized by the character's distance.
 const SSS_SHADER = {
-  uniforms: {tDiffuse: {value: null}, dir: {value: new THREE.Vector2(1, 0)}, px: {value: 0}, last: {value: 0}, aoOn: {value: 1}},
+  uniforms: {tDiffuse: {value: null}, dir: {value: new THREE.Vector2(1, 0)}, px: {value: 0}, last: {value: 0}},
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 dir; uniform float px, last, aoOn; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 dir; uniform float px, last; varying vec2 vUv;
 // Skin's spread in metres per colour (red the widest), and how much of each colour is spread.
 const vec3 SIGMA = vec3( 0.0016, 0.0011, 0.0008 ), STRENGTH = vec3( 0.6, 0.5, 0.4 );
 void main() {
 	vec4 c = texture2D( tDiffuse, vUv );
-	float alpha = last > 0.5 ? ( aoOn > 0.5 ? max( c.a, 0.0 ) : 1.0 ) : c.a;
+	float alpha = last > 0.5 ? 1.0 : c.a;
 	if ( c.a > - 0.5 || px <= 0.0 ) { gl_FragColor = vec4( c.rgb, alpha ); return; }
 	vec2 texel = 1.0 / vec2( textureSize( tDiffuse, 0 ) );
 	float reach = min( 3.0 * SIGMA.r * px, 40.0 );  // pixels
@@ -550,13 +462,12 @@ void main() {
 const sssH = new ShaderPass(SSS_SHADER), sssV = new ShaderPass(SSS_SHADER);
 sssV.uniforms.dir.value.set(0, 1); sssV.uniforms.last.value = 1;
 composer.addPass(sssH); composer.addPass(sssV);
-composer.addPass(gtao);
 composer.addPass(new OutputPass());
 // Edge smoothing on the finished picture as well: multisampling smooths only the edges of triangles, so cut-out
 // edges (hair, tails, lace, leaves) stayed jagged. (Alpha to coverage, the other way, speckled the game's hair.)
 composer.addPass(new SMAAPass(innerWidth, innerHeight));
 addEventListener('resize', () => { cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });
-composer.setSize(innerWidth, innerHeight);  // the occlusion pass at its own (half) size
+composer.setSize(innerWidth, innerHeight);
 
 // ---------- Free-fly camera (default mode): WASD + drag to look, no collision ----------
 const fly = {
@@ -893,7 +804,6 @@ let night = localStorage.getItem('night') === '1';
 const FURN_DIRECT = 0.15;
 // Saved levels; the furniture level under a new key, as its 100% now means the new balance.
 const LVL_KEY = {roomLvl: 'roomLvl', furnLvl: 'furnLvl2', warmLvl: 'warmLvl'};
-let useAO = localStorage.getItem('ao') !== '0';
 let lit = localStorage.getItem('lit') === '1';
 // Two levels, as in game: the room level (house fixtures + ambient; the game's lighting-level setting) and the
 // furniture level (placed lamps and glowing parts, which the game's setting leaves alone).
@@ -3105,7 +3015,7 @@ $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
 window.__v = {get shadows() { return shadows; }, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
-  toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, gtao, composer, setUseAO: v => { useAO = v; }, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH};
+  toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH};
 applyLighting();
 const clock = new THREE.Clock();
 // Frames per second in the bottom bar, counted over each second.
@@ -3278,7 +3188,7 @@ function lightingShape() {
     const k = kindOf(l); if (k) n[k]++;
     if (l.castShadow) { if (k === 'spot') ss++; else if (k === 'point') ps++; }
   }
-  return `${n.point} ${n.spot} ${ps} ${ss} ${n.rect} ${!!scene.environment} ${renderer.toneMapping} ${lit && useAO}`;
+  return `${n.point} ${n.spot} ${ps} ${ss} ${n.rect} ${!!scene.environment} ${renderer.toneMapping}`;
 }
 // Items added after that (a house still loading, placing furniture) bring materials the lighting was never
 // prepared for; drawn as they are, the frame that first shows one (or the first shadow drawing, which sees the
@@ -3288,7 +3198,6 @@ for (const parent of [root, scene]) parent.addEventListener('childadded', e => c
 function compileAdded() {
   if (!compileQueue.size || warm.busy) return;
   const list = [...compileQueue]; compileQueue.clear();
-  renderer.setRenderTarget(lit && useAO ? composer.readBuffer : null);
   for (const o of list) if (o.parent) {
     // three.js counts the lights of both the scene and the object, and this object is in the scene already: its
     // lamps would count twice (6 shadow lamps instead of 3), which builds shaders that are never used. The lights
@@ -3308,9 +3217,6 @@ function shadersReady(now) {
   if (now - warm.since < 250) return false;  // still changing
   warm.busy = true; const job = busyStart('Preparing the lighting…');
   const t0 = performance.now();
-  // With ambient occlusion the house is drawn into the composer's buffer, not the screen: three.js builds other
-  // shader variants for that (no tone mapping, linear output), so those are the ones to compile.
-  renderer.setRenderTarget(lit && useAO ? composer.readBuffer : null);
   // three.js's background compile never settles if a material is thrown away meanwhile (an item deleted while it
   // runs): it fails inside a timer. So it gets 8 seconds at most; drawing then builds whatever is left.
   const ready = Promise.race([renderer.compileAsync(scene, cam), new Promise(r => setTimeout(r, 8000))]);
@@ -3334,7 +3240,7 @@ for (const type of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown
   addEventListener(type, () => { lastInput = performance.now(); }, {capture: true, passive: true});
 const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragState || Object.values(keys).some(Boolean)
   || doors.leaves.some(d => d.open > 0 && d.open < 1);
-composer.render();  // compile the occlusion pass's own shaders now, while the scene is still empty
+composer.render();  // compile the composer's own shaders now, while the scene is still empty
 (function loop() {
   requestAnimationFrame(loop);
   const now = performance.now();
@@ -3371,12 +3277,11 @@ composer.render();  // compile the occlusion pass's own shaders now, while the s
   if (fxOn && vfxMats.size) softPass();
   charaShadowStep();
   const skin = lit && !!chara.root?.visible;  // the skin blur runs in the composer, so it draws with the character in view
-  if (lit && (useAO || skin)) {
-    gtao.enabled = useAO; sssH.enabled = sssV.enabled = skin;
-    if (skin) {  // pixels per metre at the character's distance
+  if (skin) {
+    {  // pixels per metre at the character's distance
       const d = Math.max(0.1, cam.position.distanceTo(chara.root.getWorldPosition(_sssAt).setY(chara.root.position.y + 1.4)));
       const p = renderer.getDrawingBufferSize(_sssSize).y / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) * d);
-      sssH.uniforms.px.value = sssV.uniforms.px.value = p; sssV.uniforms.aoOn.value = useAO ? 1 : 0;
+      sssH.uniforms.px.value = sssV.uniforms.px.value = p;
     }
     CHARA_MASK.value = 0; composer.render(); CHARA_MASK.value = 1;
   } else renderer.render(scene, cam);

@@ -93,6 +93,7 @@ press, relative to the camera)
 | W / S, Space | Run forward / back up, jump. Hold Shift to walk |
 | A / D, Q / E | Turn, strafe. With the right mouse button held, A / D strafe too |
 | Right mouse button | Look around; moving while holding it turns her with the camera |
+| Left mouse button (drag) | Look around without turning her; while held, A / D leave the camera still |
 | Left + right mouse button | Run the way the camera faces |
 | Middle mouse button, Num Lock | Autorun on or off (W or S stops it too; Settings can turn these keys off) |
 | V, wheel | First or third person; camera closer or further |

@@ -131,7 +131,8 @@ canvas{display:block}
 <label title="Exposure: overall brightness, in stops (each doubles or halves the light)"><span>Exposure <b id="toneExpoV"></b></span><input id="toneExpo" class="form-range" type="range" min="-2" max="2" step="0.05" value="0"></label>
 <label title="Contrast: spread between darks and brights, about middle grey"><span>Contrast <b id="toneConV"></b></span><input id="toneCon" class="form-range" type="range" min="-0.5" max="0.5" step="0.02" value="0"></label>
 <label title="Saturation: strength of colour; left toward grey"><span>Saturation <b id="toneSatV"></b></span><input id="toneSat" class="form-range" type="range" min="-1" max="1" step="0.02" value="0"></label>
-<label title="Gamma: lifts or deepens the darks and mid-tones, leaving black and white in place; right is darker"><span>Gamma <b id="toneGamV"></b></span><input id="toneGam" class="form-range" type="range" min="-0.4" max="0.4" step="0.01" value="0"></label></section>
+<label title="Gamma: lifts or deepens the darks and mid-tones, leaving black and white in place; right is darker"><span>Gamma <b id="toneGamV"></b></span><input id="toneGam" class="form-range" type="range" min="-0.4" max="0.4" step="0.01" value="0"></label>
+<label title="Highlight roll-off: how much bright light is compressed before it reaches white. Left: less, for more dynamic range (bright lamps and lit surfaces stand out further, and clip sooner); right: more, a flatter picture"><span>Highlights <b id="toneHlV"></b></span><input id="toneHl" class="form-range" type="range" min="-0.72" max="0.28" step="0.02" value="0"></label></section>
 <section id="dyeRow" hidden><h6><i class="fa-solid fa-palette"></i>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
 <div id="dyes" hidden></div></section>
 <section id="fxRow" hidden><h6><i class="fa-solid fa-fire"></i>Effect</h6><div class="form-check form-switch small"><input id="fxItem" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxItem" title="This item's flames, steam, glows or screen. Off: not drawn. Effects the game lets you switch (steam on a meal, a lamp's glow) start off.">Show this item's effect</label></div></section>
@@ -231,13 +232,13 @@ THREE.ShaderChunk.tonemapping_pars_fragment += `
 #define GAME_SATURATION 1.5
 #define GAME_CONTRAST 0.92
 // The Tone sliders (Lighting): changes from the values above, 0 each when unset (shaders that don't get them).
-struct ToneAdjust { float expo; float con; float sat; float gam; };
+struct ToneAdjust { float expo; float con; float sat; float gam; float hl; };
 uniform ToneAdjust toneAdj;
 vec3 GameToneMapping( vec3 color, float exposure ) {
 	vec3 c = max( color, 0.0 ) * exposure * exp2( toneAdj.expo );
 	float L = max( dot( c, vec3( 0.29891, 0.58661, 0.11448 ) ), 1e-4 );
 	float f = max( 1.0 - exp( - L ), 1e-3 );
-	vec3 o = pow( sqrt( clamp( c * ( 1.0 + 0.72 * ( f / L - 1.0 ) ), 0.0, 1.0 ) ), vec3( GAME_GAMMA + toneAdj.gam ) );
+	vec3 o = pow( sqrt( clamp( c * ( 1.0 + clamp( 0.72 + toneAdj.hl, 0.0, 1.0 ) * ( f / L - 1.0 ) ), 0.0, 1.0 ) ), vec3( GAME_GAMMA + toneAdj.gam ) );
 	o = clamp( 0.35 + ( o - 0.35 ) * ( GAME_CONTRAST + toneAdj.con ), 0.0, 1.0 );  // contrast about the picture's middle grey
 	float y = dot( o, vec3( 0.2126, 0.7152, 0.0722 ) );
 	o = clamp( y + ( o - y ) * GAME_SATURATION * ( 1.0 + toneAdj.sat ), 0.0, 1.0 );
@@ -333,7 +334,7 @@ const HAIR_TANGENT = 'anisotropyB';  // the strand's direction on the game's hai
 // flag: the kitchen's pendant spots too), so the head shades the chest and the hair the face. The house's shadow
 // maps are redrawn only when furniture moves, so the character gets its own small ones, redrawn each frame: its
 // depth seen from the two lights that light it most, used on the character's materials for those lights.
-const TONE = {expo: 0, con: 0, sat: 0, gam: 0};
+const TONE = {expo: 0, con: 0, sat: 0, gam: 0, hl: 0};
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.toneAdj = {value: TONE};
 const CHARA_SLOTS = 4;
 // Shared by every lit material, as the lamp table is (a plain object is not copied per material): each slot's depth
@@ -826,7 +827,7 @@ const FURN_DIRECT = 0.15;
 // Saved levels; the furniture level under a new key, as its 100% now means the new balance.
 const LVL_KEY = {roomLvl: 'roomLvl2', furnLvl: 'furnLvl3', warmLvl: 'warmLvl2'};  // new keys when their middle changed
 // The Tone sliders: shared by every lit material (a plain object, so not copied per material) and the output pass.
-for (const [id, k] of [['toneExpo', 'expo'], ['toneCon', 'con'], ['toneSat', 'sat'], ['toneGam', 'gam']]) {
+for (const [id, k] of [['toneExpo', 'expo'], ['toneCon', 'con'], ['toneSat', 'sat'], ['toneGam', 'gam'], ['toneHl', 'hl']]) {
   const el = $(id), show = () => { TONE[k] = +el.value; $(id + 'V').textContent = (+el.value > 0 ? '+' : '') + (+el.value).toFixed(2); };
   el.value = localStorage.getItem(id + '2') ?? 0; show();  // '2': offsets from the tuned values (the earlier ones are built in)
   el.oninput = () => { localStorage.setItem(id + '2', el.value); show(); };
@@ -3149,7 +3150,8 @@ function shadowsStep(now) {
       for (const l of want) l.visible = true;
       for (const l of want) if (!l.castShadow) {
         l.castShadow = true;
-        Object.assign(l.shadow, {bias: -0.0005, normalBias: 0.03, radius: 3});
+        // Small offsets: 3 cm along the normal plus a depth bias left a lit gap between an item's base and its shadow.
+        Object.assign(l.shadow, {bias: 0, normalBias: 0.01, radius: 3});
         l.shadow.mapSize.set(1024, 1024);  // the ceiling lights are the main light in Light model Game: 512 showed as blotches on faces
         l.shadow.camera.near = SHADOW_NEAR; l.shadow.camera.far = Math.max(l.distance, 5); l.shadow.camera.updateProjectionMatrix();
       }

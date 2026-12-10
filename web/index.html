@@ -126,7 +126,7 @@ canvas{display:block}
 <label title="Game: lights as the game's engine has them: strength (colour × intensity)², each light's own falloff, and Room works as the in-game light level (it switches the ceiling lights only). Classic: the earlier look, every lamp fading over a fixed reach."><span>Light model</span><select id="lightModel" class="form-select form-select-sm"><option value="game">Game</option><option value="classic">Classic</option></select></label>
 <label id="timeRow" title="Window light: daylight by day, none at night, as the windows follow the time of day in game"><span>Time of day</span><select id="timeOfDay" class="form-select form-select-sm"><option value="day">Day</option><option value="night">Night</option></select></label>
 <label title="Lamps and glowing parts of furniture"><span>Furniture</span><input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
-<label title="Ambient light: the room's even fill, which stands in for light bouncing around. Raising it brightens shadows and dark corners while lit surfaces barely change. The middle is the game's level; double-click to reset."><span>Ambient</span><input id="ambLvl" class="form-range" type="range" min="0" max="3" step="0.05" value="1"></label>
+<label title="Ambient light: the room's even fill, which stands in for light bouncing around. It follows the Room level (a little stays with the room lights off); this scales it. Raising it brightens shadows and dark corners while lit surfaces barely change. The middle is the game's level; double-click to reset."><span>Ambient</span><input id="ambLvl" class="form-range" type="range" min="0" max="3" step="0.05" value="1"></label>
 <label title="Colour of the light: right is warmer (more golden), left cooler (bluer). The middle is the game's own colours. Double-click to reset."><span>Warmth</span><input id="warmLvl" class="form-range" type="range" min="-1" max="1" step="0.05" value="0"></label>
 <div id="toneBox" class="small text-body-secondary mt-1" title="Fine-tuning of the picture, Light model Game. The middle is the fitted value; double-click a slider to reset it.">Tone</div>
 <label title="Exposure: overall brightness, in stops (each doubles or halves the light)"><span>Exposure <b id="toneExpoV"></b></span><input id="toneExpo" class="form-range" type="range" min="-2" max="2" step="0.05" value="0"></label>
@@ -898,7 +898,10 @@ function applyLighting() {
       : u.room ? room * ROOM_DIRECT : furn * FURN_DIRECT);  // lampsStep puts it in the lamp table
   }
   for (const m of glowMats) m.emissiveIntensity = lit ? m.userData.glow * GLOW_SCALE * furn : 0;
-  probe.visible = lit && hasProbe; probe.intensity = (gm ? GAME_AMBIENT : AMBIENT_SCALE * room) * +$('ambLvl').value;  // the game's light level leaves the ambient light alone
+  probe.visible = lit && hasProbe;
+  // Ambient follows the Room level (Light model Game too): little fill with the room lights off, more with them on,
+  // a fifth of it left at 0. The Ambient slider scales it overall.
+  probe.intensity = (gm ? GAME_AMBIENT * (0.2 + 0.8 * +$('roomLvl').value) : AMBIENT_SCALE * room) * +$('ambLvl').value;
   hemi.visible = !lit || !hasProbe;  // no probe (no shell): fall back to a neutral fill
   hemi.intensity = lit ? 0.6 * room * +$('ambLvl').value : 1.8;
   hemi.color.set(lit ? 0xfff2e0 : 0xffffff); hemi.groundColor.set(lit ? 0x3a3530 : 0x555560);

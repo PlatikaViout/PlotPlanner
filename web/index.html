@@ -903,7 +903,13 @@ const lightModel = 'game';  // the earlier Classic model is gone from the menu; 
 const LIGHT_DARK = {roomLvl: 0, ambLvl: 2.25, toneCon: 0.06}, LIGHT_BRIGHT = {roomLvl: 1.6, ambLvl: 3, toneCon: 0.04};
 const LIGHT_DEFAULTS = {furnLvl: 1.05, warmLvl: -0.65, toneExpo: 0, toneSat: 0.12, toneGam: 0.18, toneHl: 0.9};
 const BRIGHT_DEFAULT = 3;
-const brightAt = (id, b = +$('bright').value) => +(LIGHT_DARK[id] + (LIGHT_BRIGHT[id] - LIGHT_DARK[id]) * b / 5).toFixed(3);
+// Room climbs in even steps; Ambient and Contrast ease out (1 - (1 - t)^2): the biggest change from 0 to 1, the
+// smallest from 4 to 5 (shares 0, 0.36, 0.64, 0.84, 0.96, 1).
+const BRIGHT_EASE = {ambLvl: true, toneCon: true};
+const brightAt = (id, b = +$('bright').value) => {
+  const t = b / 5, f = BRIGHT_EASE[id] ? 1 - (1 - t) ** 2 : t;
+  return +(LIGHT_DARK[id] + (LIGHT_BRIGHT[id] - LIGHT_DARK[id]) * f).toFixed(3);
+};
 const lightDefault = id => id in LIGHT_DARK ? brightAt(id) : LIGHT_DEFAULTS[id];
 // Time of day (Light model Game): the windows' lights follow the time in game (the engine's TimeAdjusted lights):
 // daylight by day, nothing at night.

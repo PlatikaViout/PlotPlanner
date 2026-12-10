@@ -53,15 +53,11 @@ export function lights(data) {
     const t = floats(v, p + 12, 9);
     if (!t.slice(6).every(s => Math.abs(s) > 0.01 && Math.abs(s) < 100) || t.slice(0, 6).some(x => Math.abs(x) > 500)) continue;
     const ltype = v.getUint32(p + 48, true), att = v.getFloat32(p + 52, true), rng = v.getFloat32(p + 56, true), cone = v.getFloat32(p + 68, true);
-    // The attenuation coefficient: the strength k in the game's falloff, min(1, k / distance ^ attenuation)
-    // (0.5 on point lamps; spots such as pendant lamps much more, so they stay at full strength over their pool).
-    const coef = v.getFloat32(p + 64, true);
     if (!(ltype in LIGHT_TYPES)) continue;
     const intensity = v.getFloat32(p + 80, true);
     if (!(att >= 0 && att < 100 && rng >= 0 && rng < 100 && cone >= 0 && cone <= 180 && intensity >= 0 && intensity < 1000)) continue;
     out.push({type: LIGHT_TYPES[ltype], t: t.slice(0, 3), r: t.slice(3, 6), s: t.slice(6, 9),
-              color: [data[p + 76] / 255, data[p + 77] / 255, data[p + 78] / 255], intensity, range: rng, attenuation: att, cone,
-              coef: coef > 0 && coef < 1000 ? coef : 1});
+              color: [data[p + 76] / 255, data[p + 77] / 255, data[p + 78] / 255], intensity, range: rng, attenuation: att, cone});
   }
   return out;
 }

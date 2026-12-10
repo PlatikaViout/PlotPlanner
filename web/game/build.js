@@ -284,7 +284,7 @@ export class GlbBuilder {
   /** Game light -> KHR_lights_punctual node. Raw game values go in extras so the viewer can tune them. */
   lightNode(L) {
     const light = {type: 'point', color: L.color.map(c => r4(srgbToLinear(c))), intensity: L.intensity,
-      extras: {game: {type: L.type, intensity: L.intensity, range: L.range, attenuation: L.attenuation, cone: L.cone, coef: L.coef,
+      extras: {game: {type: L.type, intensity: L.intensity, range: L.range, attenuation: L.attenuation, cone: L.cone,
         size: L.s.slice(0, 2).map(r4)}}};  // plane lights: the scale is the rectangle's width and height
     let flip = null;
     if (L.type === 'spot' || L.type === 'plane') {

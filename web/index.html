@@ -362,11 +362,13 @@ function lightAt(l, at) {
   }
   return a * (l.userData.level ?? l.userData.baseIntensity ?? l.intensity) * Math.max(l.color.r, l.color.g, l.color.b);
 }
+const CHARA_TOP = 2.2;  // the top of the tallest character and headgear, above its feet
 function charaShadowStep() {
   cam.updateMatrixWorld();  // this frame's view: three.js refreshes it only inside render, after this runs
   for (let k = 0; k < CHARA_SLOTS; k++) CHARA_SH['on' + k] = 0;
   if (!lit || !chara.root?.visible || charaShadow.off) return;
   const at = chara.root.getWorldPosition(charaShadow.at); at.y += 0.9;  // the body's middle
+  const feetY = chara.root.getWorldPosition(charaShadow.lp).y;
   const picks = [];
   // Which lights reach it: a ray from its head to the light, against the house's floors, ceilings and walls (not the
   // fixture around the light, which casts no shadow). Kept per light until it moves 0.3 m: on the stairs a floor's
@@ -390,8 +392,13 @@ function charaShadowStep() {
     if (l.isRectAreaLight || !(l.isPointLight || l.isSpotLight)) continue;  // windows don't shadow characters
     if (l.userData.game?.charaShadows === false) continue;  // the light's own switch: off for most furniture lamps (the Glade Lantern)
     if (l.castShadow ? !l.visible : false) continue;
-    const s = lightAt(l, at);
-    if (s > 0.02 && reaches(l)) picks.push([s * (charaShadow.held.has(l) ? 1.5 : 1), l]);  // the lights it has keep it unless another is clearly stronger: no flicker as it walks
+    const s = lightAt(l, at), band = l.userData.band;
+    // A ceiling light with a floor band (floorBands) cuts the shadow at its band anyway, so it keeps the character
+    // while any of it is inside: from its feet up to CHARA_TOP. It starts and stops only with the whole body
+    // outside, where the cut already hides the shadow: never a shadow popping in or out on the stairs.
+    const inBand = band && feetY < band[1] && feetY + CHARA_TOP > band[0];
+    if (band ? !inBand : !(s > 0.02 && reaches(l))) continue;
+    if (s > 0.0005) picks.push([(band ? 1e3 : 0) + s * (charaShadow.held.has(l) ? 1.5 : 1), l]);  // ceiling lights first  // the lights it has keep it unless another is clearly stronger: no flicker as it walks
   }
   picks.sort((a, b) => b[0] - a[0]);
   charaShadow.held = new Set(picks.slice(0, CHARA_SLOTS).map(([, l]) => l));

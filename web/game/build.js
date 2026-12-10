@@ -112,9 +112,12 @@ export class GlbBuilder {
         attributes._BLEND = this._add(w, 5126, 'SCALAR', 34962);
       }
       if (col && extras.vertexTint) {
-        // Vertex colour tints the diffuse; 0.5 (127) is neutral, so scale by 2.
+        // Vertex colour tints the diffuse; 0.5 (127) is neutral. It is a gamma-encoded colour like a texture's, so it
+        // is decoded (sRGB) before it multiplies, and divided by the decoded 0.5. Raw, a red gift box's tint came out
+        // orange and every tint pale.
+        const s2l = x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4, mid = s2l(0.5);
         const c3 = new Float32Array(col.length / 4 * 3);
-        for (let v = 0, n = col.length / 4; v < n; v++) for (let c = 0; c < 3; c++) c3[v * 3 + c] = col[v * 4 + c] * 2;
+        for (let v = 0, n = col.length / 4; v < n; v++) for (let c = 0; c < 3; c++) c3[v * 3 + c] = s2l(col[v * 4 + c]) / mid;
         attributes.COLOR_0 = this._add(c3, 5126, 'VEC3', 34962);
       }
       const prim = {attributes, indices: this._add(idx, 5123, 'SCALAR', 34963)};
@@ -244,7 +247,11 @@ export class GlbBuilder {
       } catch (e) { this.warnings.push(`second layer ${L.diffuse}: ${e.message}`); }
     }
     const strength = Math.max(...m.emissive);
-    if (strength > 0.001 && m.specular) {
+    // No glow from materials with shader key 0xA9A3EE25 = 0x72AAA9AE and only the placeholder specular map: there is
+    // nothing to mask the glow with, and in game they don't glow (the Jumbo Starlight Sentinel's and the Starlight
+    // Sapling's needles, g_EmissiveColor 1 1 1: glowing, they lost all their light and shade).
+    const unmasked = /\/dummy_s\.tex$/.test(m.specular ?? '') && m.keys.some(([k, v]) => k === 0xA9A3EE25 && v === 0x72AAA9AE);
+    if (strength > 0.001 && m.specular && !unmasked) {
       // Glowing parts (lamp shades, bulbs, screens): g_EmissiveColor masked by the specular map.
       try {
         const ti = await this.emissiveImage(m.diffuse, m.specular, emissiveMaskChannel(m));

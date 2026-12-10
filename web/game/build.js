@@ -297,7 +297,7 @@ export class GlbBuilder {
   lightNode(L) {
     const light = {type: 'point', color: L.color.map(c => r4(srgbToLinear(c))), intensity: L.intensity,
       extras: {game: {type: L.type, intensity: L.intensity, range: L.range, attenuation: L.attenuation, cone: L.cone, soft: L.soft,
-        size: L.s.slice(0, 2).map(r4)}}};  // plane lights: the scale is the rectangle's width and height
+        size: L.s.slice(0, 2).map(r4), specular: L.specular, objectShadows: L.objectShadows, charaShadows: L.charaShadows}}};  // plane lights: the scale is the rectangle's width and height
     let flip = null;
     if (L.type === 'spot' || L.type === 'plane') {
       // Game spots/plane lights shine along local +Z; glTF spots along -Z: turn the light 180° about Y.

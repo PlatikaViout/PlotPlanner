@@ -383,6 +383,7 @@ function charaShadowStep() {
   };
   for (const l of gameLights) {
     if (l.isRectAreaLight || !(l.isPointLight || l.isSpotLight)) continue;  // windows don't shadow characters
+    if (l.userData.game?.charaShadows === false) continue;  // the light's own switch: off for most furniture lamps (the Glade Lantern)
     if (l.castShadow ? !l.visible : false) continue;
     const s = lightAt(l, at);
     if (s > 0.02 && reaches(l)) picks.push([s * (charaShadow.held.has(l) ? 1.5 : 1), l]);  // the lights it has keep it unless another is clearly stronger: no flicker as it walks
@@ -723,6 +724,7 @@ const vec2 POISSON16[ 16 ] = vec2[]( vec2( - 0.94201624, - 0.39906216 ), vec2( 0
 	vec2( 0.97484398, 0.75648379 ), vec2( 0.44323325, - 0.97511554 ), vec2( 0.53742981, - 0.47373420 ), vec2( - 0.26496911, - 0.41893023 ),
 	vec2( 0.79197514, 0.19090188 ), vec2( - 0.24188840, 0.99706507 ), vec2( - 0.81409955, 0.91437590 ), vec2( 0.19984126, 0.78641367 ),
 	vec2( 0.14383161, - 0.14100790 ) );
+#define SHADOW_LIGHT_SIZE 0.15
 float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord, float shadowCameraNear, float shadowCameraFar ) {
 	vec3 lp = shadowCoord.xyz;
 	float len = length( lp );
@@ -731,9 +733,21 @@ float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowI
 	vec3 d = lp / len;
 	vec3 t = normalize( cross( d, abs( d.y ) < 0.99 ? vec3( 0.0, 1.0, 0.0 ) : vec3( 1.0, 0.0, 0.0 ) ) ), b = cross( d, t );
 	vec2 texelSize = vec2( 1.0 ) / ( shadowMapSize * vec2( 4.0, 2.0 ) );
-	float r = shadowRadius * texelSize.y * 3.0;
+	float rMax = shadowRadius * texelSize.y * 3.0;
 	float a = 6.2831853 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
 	float ca = cos( a ), sa = sin( a ), lit = 0.0;
+	// Contact hardening: how far the blockers are from this point sets the width of the soft edge, as with a real
+	// light of some size (SHADOW_LIGHT_SIZE metres): sharp where an item stands on the floor, softer further out.
+	// With one width everywhere the edge was blurred right up to the item, and its shadow seemed to start late.
+	float bSum = 0.0, bN = 0.0;
+	for ( int k = 0; k < 16; k ++ ) {
+		vec2 o = vec2( ca * POISSON16[ k ].x - sa * POISSON16[ k ].y, sa * POISSON16[ k ].x + ca * POISSON16[ k ].y ) * rMax * 2.0;
+		float z = unpackRGBAToDepth( textureLod( shadowMap, cubeToUV( d + t * o.x + b * o.y, texelSize.y ), 0.0 ) );
+		if ( z < dp ) { bSum += z; bN += 1.0; }
+	}
+	if ( bN < 0.5 ) return 1.0;
+	float zB = bSum / bN * ( shadowCameraFar - shadowCameraNear ) + shadowCameraNear;
+	float r = clamp( SHADOW_LIGHT_SIZE * max( len - zB, 0.0 ) / ( max( zB, 0.05 ) * len ), texelSize.y * 1.5, rMax * 2.0 );
 	for ( int k = 0; k < 16; k ++ ) {
 		vec2 o = vec2( ca * POISSON16[ k ].x - sa * POISSON16[ k ].y, sa * POISSON16[ k ].x + ca * POISSON16[ k ].y ) * r;
 		lit += step( dp, unpackRGBAToDepth( textureLod( shadowMap, cubeToUV( d + t * o.x + b * o.y, texelSize.y ), 0.0 ) ) );  // no gradients in a loop

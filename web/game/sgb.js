@@ -61,9 +61,11 @@ export function lights(data) {
     if (!(ltype in LIGHT_TYPES)) continue;
     const intensity = v.getFloat32(p + 80, true);
     if (!(att >= 0 && att < 100 && rng >= 0 && rng < 100 && cone >= 0 && cone <= 180 && intensity >= 0 && intensity < 1000)) continue;
+    // +88 specular highlights, +89 shadows from objects, +90 the character's shadow (as the engine's live lights have
+    // them: the house's ceiling light 1 1 1, the kitchen pendant 1 0 1, the Glade Lantern 1 0 0).
     out.push({type: LIGHT_TYPES[ltype], t: t.slice(0, 3), r: t.slice(3, 6), s: t.slice(6, 9),
               color: [data[p + 76] / 255, data[p + 77] / 255, data[p + 78] / 255], intensity, range: rng, attenuation: att, cone,
-              soft: soft >= 0 && soft <= 180 ? soft : 0.5});
+              soft: soft >= 0 && soft <= 180 ? soft : 0.5, specular: !!data[p + 88], objectShadows: !!data[p + 89], charaShadows: !!data[p + 90]});
   }
   return out;
 }

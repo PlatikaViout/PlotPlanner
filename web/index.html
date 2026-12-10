@@ -78,7 +78,7 @@ canvas{display:block}
 #gameDlg .btn-tool{border-color:var(--line)}
 #settings{position:fixed;top:calc(var(--top) + 4px);right:.5rem;width:300px;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);
   padding:.7rem .8rem .8rem;z-index:8;box-shadow:0 8px 24px #0008}
-#settings h6{font-size:.85rem;font-weight:600;margin:0 0 .55rem} #settings h6 i{color:var(--accent);width:1.2em;margin-right:.3rem;text-align:center}
+#settings h6{font-size:.85rem;font-weight:600;margin:0 0 .55rem} #settings .set-label{font-size:.78rem;color:var(--bs-secondary-color);margin:.6rem 0 .3rem} #settings h6+.set-label{margin-top:0} #settings h6 i{color:var(--accent);width:1.2em;margin-right:.3rem;text-align:center}
 #themes{display:grid;grid-template-columns:repeat(4,1fr);gap:.35rem}
 #themes button{border:1px solid transparent;background:none;color:var(--bs-secondary-color);font-size:.72rem;padding:.35rem .1rem .25rem;border-radius:2px;line-height:1.2}
 #themes button:hover{background:var(--chrome-2);color:var(--bs-body-color)} #themes button.on{border-color:var(--line);background:var(--chrome-2);color:var(--bs-body-color)}
@@ -149,8 +149,9 @@ canvas{display:block}
 <footer id="foot"><span id="stat">Loading…</span><span id="pick">Click an item to select it.</span><span id="fps" title="Frames per second. &quot;Idle&quot;: nothing is happening, so the view is only drawn a few times a second">– fps</span><span>Game version <span id="gameVer">–</span> · <button id="gameBtn" title="Use a different game folder">change folder</button></span></footer>
 <div id="settings" hidden><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div>
 <h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
+<div class="set-label">View</div>
 <div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
-<div class="small mt-2 mb-1">Movement type</div>
+<div class="set-label">Movement type</div>
 <div class="btn-group w-100"><button id="moveStd" class="btn btn-tool btn-sm" title="The game's default: W and S run forward and back up, A and D turn (or strafe while you hold the right mouse button), Q and E strafe. Holding the right button while moving turns her to where the camera looks; dragging with the left button looks around without turning her.">Standard</button><button id="moveLegacy" class="btn btn-tool btn-sm" title="She runs the way you press, relative to the camera, and turns to face it: S runs toward the camera, A and D run across the screen.">Legacy</button></div>
 <div class="form-check form-switch mt-2 small"><input id="keepIn" class="form-check-input" type="checkbox"><label class="form-check-label" for="keepIn" title="Walking, jumping or falling out of the house puts you back inside. Turn it off to walk on items built outside the walls (nightclubs and other out-of-bounds builds).">Keep me inside the house</label></div>
 <div class="form-check form-switch mt-1 small"><input id="autorunKeys" class="form-check-input" type="checkbox"><label class="form-check-label" for="autorunKeys" title="As in the game: the middle mouse button or Num Lock keeps you running forward until you press it again (or W or S). Turn it off if you click the middle button by accident.">Autorun (middle mouse button, Num Lock)</label></div>
@@ -158,6 +159,7 @@ canvas{display:block}
 <div id="fpsCaps" class="btn-group w-100" title="Fewer frames per second keep the computer cooler and quieter"></div>
 <div class="form-check form-switch mt-2 small"><input id="autoRes" class="form-check-input" type="checkbox"><label class="form-check-label" for="autoRes" title="When the graphics card can't keep up with the frame rate limit, the 3D view is drawn at a lower resolution (down to half), and back up when there's room. Menus and text stay sharp.">Dynamic resolution</label></div>
 <h6 class="mt-3"><i class="fa-regular fa-image"></i>Textures</h6>
+<div class="set-label">Texture size</div>
 <div id="texSizes" class="btn-group w-100"></div>
 <div class="form-check form-switch mt-2 small"><input id="texSharp" class="form-check-input" type="checkbox"><label class="form-check-label" for="texSharp" title="Floors and walls stretching away from you stay crisp into the distance instead of blurring. Costs a little speed on a slower graphics card.">Anisotropic filtering</label></div>
 <div id="texStat" class="small text-body-secondary"></div>
@@ -418,18 +420,24 @@ renderer.domElement.addEventListener('pointermove', e => {
 });
 // Walk mode: dragging with the left button looks around as well, without turning her (as in the game); while it is
 // held, A and D turn her but leave the camera where it is. A left click without a drag still selects, and a drag that
-// starts on the gizmo moves the item.
+// starts on the gizmo moves the item. Once it is a drag, the pointer is locked (hidden) as for the right button.
 let lookDrag = null, lookUsed = false;
 renderer.domElement.addEventListener('mousedown', e => {
   if (e.button !== 0 || !walking || tc.axis) return;
   fly.sync(); lookDrag = {x: e.clientX, y: e.clientY, moved: 0}; lookUsed = false;
 });
-document.addEventListener('mouseup', e => { if (e.button === 0) lookDrag = null; });
+document.addEventListener('mouseup', e => {
+  if (e.button !== 0) return;
+  if (lookDrag?.locked && !drag && document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+  lookDrag = null;
+});
 renderer.domElement.addEventListener('pointermove', e => {
   if (!lookDrag || drag) return;  // with the right button held too, that one turns the camera
-  const dx = e.clientX - lookDrag.x, dy = e.clientY - lookDrag.y;
+  const locked = document.pointerLockElement === renderer.domElement;
+  const dx = locked ? e.movementX : e.clientX - lookDrag.x, dy = locked ? e.movementY : e.clientY - lookDrag.y;
   lookDrag.x = e.clientX; lookDrag.y = e.clientY;
   if ((lookDrag.moved += Math.abs(dx) + Math.abs(dy)) < 5) return;  // a click's own jitter
+  if (!lookDrag.locked) { lookDrag.locked = true; if (!locked) renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); }
   lookUsed = true;
   fly.yaw -= dx * 0.004; fly.pitch = THREE.MathUtils.clamp(fly.pitch - dy * 0.004, -1.55, 1.55); fly.apply();
 });

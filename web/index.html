@@ -1524,7 +1524,10 @@ function requestShell(save) {
 function installShell(gltf) {
   if (!gltf) return;
   shell = gltf.scene;
-  shell.traverse(m => { if (m.isMesh) m.material.side = THREE.FrontSide; if (m.isLight) setupGameLight(m, true); });
+  // Shadows from both sides of the shell: three.js draws a shadow from a surface's back faces only, so a lamp below
+  // a floor was blocked only by that floor's top surface, at floor height, and anything standing on it leaked a thin
+  // line of that light. Both sides: the ceiling below blocks it.
+  shell.traverse(m => { if (m.isMesh) { m.material.side = THREE.FrontSide; m.material.shadowSide = THREE.DoubleSide; } if (m.isLight) setupGameLight(m, true); });
   shell.traverse(m => m.isMesh && isFloorPart(m) && floorMeshes.add(m));
   setAmbient(shell.getObjectByName('shell')?.userData.ambientSH);
   setEnvMap(shell.getObjectByName('shell')?.userData.envMap);

@@ -539,14 +539,13 @@ async function setEnvMap(path) {
   applyLighting();
 }
 // Game light units -> three.js. Tuned by eye; see docs/FORMATS.md.
-// Falloff, as in the game's point and spot light shaders (pointlighting.shpk: m_Attenuation): 1 / distance ^ the
-// lamp's attenuation exponent (2 or 3), capped at full strength (so a lamp right in front of an ornament doesn't burn
-// a spot onto it, as three.js's own falloff did), times a window that fades it smoothly to nothing at its reach (the
-// game reads that from a small texture; (1 - (distance / reach)^2)^2 stands in). Every light with a reach is a game
-// light, so the shader's falloff is replaced.
+// Falloff: the game's lamps have a fixed reach and an attenuation exponent (2 or 3). Light is full strength at the
+// lamp and fades to nothing at its reach: (1 - distance / reach) ^ attenuation. three.js's own falloff (1 / distance)
+// grows without limit near the lamp, so a lamp sitting just in front of an ornament (Heavenly Ornamental Array)
+// burnt a bright spot onto it. Every light with a reach is a game light, so the shader's falloff is replaced.
 THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace(
   'float distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );',
-  'if ( cutoffDistance > 0.0 ) return min( 1.0, pow( max( lightDistance, 1e-3 ), - decayExponent ) ) * pow2( saturate( 1.0 - pow2( lightDistance / cutoffDistance ) ) );\n\tfloat distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );');
+  'if ( cutoffDistance > 0.0 ) return pow( saturate( 1.0 - lightDistance / cutoffDistance ), decayExponent );\n\tfloat distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );');
 // Lamps (every lamp but the few shadow lamps): not three.js lights but rows of a small table (a float texture) that
 // every shader loops over. three.js writes each of its lights into every shader, so with dozens of lamps the
 // shaders grew huge: seconds to build (and Firefox builds them while the page waits), and built again whenever the
@@ -597,9 +596,7 @@ for ( int i = 0; i < ${MAX_LAMPS}; i ++ ) {
 	if ( ld >= lpA.w ) continue;
 	vec4 lpB = texelFetch( lamps.tex, ivec2( 1, i ), 0 );
 	lampLight.direction = lv / max( ld, 1e-4 );
-	// Windows fade linearly to their reach; lamps as in the game's point and spot light shaders: full strength up to
-	// 1 m, then 1 / distance ^ attenuation, and a smooth cutoff at the reach.
-	la *= lpC.w < - 2.5 ? pow( saturate( 1.0 - ld / lpA.w ), lpB.w ) : min( 1.0, pow( max( ld, 1e-3 ), - lpB.w ) ) * pow2( saturate( 1.0 - ld * ld / ( lpA.w * lpA.w ) ) );
+	la *= pow( saturate( 1.0 - ld / lpA.w ), lpB.w );
 	if ( lpC.w > - 1.5 ) la *= smoothstep( lpC.w, texelFetch( lamps.tex, ivec2( 3, i ), 0 ).x, dot( lampLight.direction, normalize( ( viewMatrix * vec4( lpC.xyz, 0.0 ) ).xyz ) ) );
 	lampLight.color = lpB.rgb * la;
 	RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
@@ -612,10 +609,9 @@ const AMBIENT_SCALE = 4.8, ENV_SCALE = 0.35;
 // The house fixtures' lights (windows, ceiling lamps) read too directional at full strength next to the game,
 // which looks flatter: they get half strength, and the ambient probe makes up the difference.
 const ROOM_DIRECT = 0.5;
-// Placed lamps, with the game's steep falloff above: matched to an in-game screenshot at the lowest light level (only
-// the lamps light the room then), where the pool under pendant lamps on a counter came out as bright as in game; the
-// same view at the brightest level matches too.
-const FURN_DIRECT = 6;
+// Placed lamps: at full strength their light swamped the room long before their shades and bulbs looked as bright as
+// in game. Their light gets a quarter of their glow (0.15 against 0.6).
+const FURN_DIRECT = 0.15;
 // Saved levels; the furniture level under a new key, as its 100% now means the new balance.
 const LVL_KEY = {roomLvl: 'roomLvl', furnLvl: 'furnLvl2', warmLvl: 'warmLvl'};
 let useAO = localStorage.getItem('ao') !== '0';

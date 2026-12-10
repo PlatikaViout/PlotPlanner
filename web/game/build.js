@@ -163,19 +163,22 @@ export class GlbBuilder {
     }, mode === 'rgba' ? 'png' : 'jpg');
   }
 
-  /** Glow texture: the diffuse colour where the specular map's mask channel is set. null if nothing glows. */
+  /** Glow texture: the diffuse colour where the specular map's mask channel is set. null if nothing glows. In the
+   *  newer layout (blue mask) an empty mask glows everywhere: the Glade Lantern's channels hold nothing that marks its
+   *  paper panel, yet it glows in game (22 housing materials have a glow colour and an empty blue channel). */
   emissiveImage(diffuse, specular, channel) {
     return this._texture(`${diffuse}|${specular}|emissive${channel}`, async () => {
       const mask = decodeTex(await this.repo.read(specular), EMISSIVE_MAP_SIZE);
       let max = 0;
       for (let i = channel; i < mask.data.length; i += 4) if (mask.data[i] > max) max = mask.data[i];
-      if (max < 8) return null;
+      const whole = max < 8 && channel === 2;
+      if (max < 8 && !whole) return null;
       let base = diffuse ? decodeTex(await this.repo.read(diffuse), EMISSIVE_MAP_SIZE)
                          : {width: mask.width, height: mask.height, data: new Uint8Array(mask.width * mask.height * 4).fill(255)};
       base = resize(base, mask.width, mask.height);
       const out = new Uint8Array(mask.data.length);
       for (let i = 0; i < out.length; i += 4) {
-        const m = mask.data[i + channel];
+        const m = whole ? 255 : mask.data[i + channel];
         for (let c = 0; c < 3; c++) out[i + c] = Math.round(base.data[i + c] * m / 255);
         out[i + 3] = 255;
       }

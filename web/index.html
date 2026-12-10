@@ -222,7 +222,7 @@ const EDIT_HELP = [
   ['L', 'Game lighting'], ['P', 'Preview catalog items one at a time']];
 const FLY_HELP = [
   ['W A S D', 'Fly'], ['E Space', 'Up'], ['Q C', 'Down'], ['Shift', 'Faster'],
-  ['Right-drag', 'Look around'], ['Wheel', 'Forward and back'],
+  ['Right-drag Left-drag', 'Look around'], ['Wheel', 'Forward and back'],
   ...EDIT_HELP, ['F', 'Walk mode']];
 showKeys(FLY_HELP);
 $('keysBox').hidden = localStorage.getItem('help') === '0';  // shown until turned off
@@ -389,57 +389,48 @@ const fly = {
   apply() { cam.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ')); },
 };
 let drag = null;  // {x, y, moved} while the right button is held
+// The left-button look, as in the game: {x, y, moved} while held (not on the gizmo). lookUsed: it turned the view, so
+// its release is no click.
+let lookDrag = null, lookUsed = false;
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
-// The left button is for items (select, gizmo); the right button turns the camera, in fly and walk mode. The middle
-// button is autorun (walk mode).
-// While turning, the pointer is locked (hidden, and it can't run off onto another screen); it comes back where it was.
-// Turning starts and ends on mouse events: with another button already held, the browser sends no pointerdown or
-// pointerup for the right button, only mousedown and mouseup.
+// The right button turns the camera, in fly and walk mode alike; so does a left drag, which in walk mode doesn't turn
+// her: while it is held, A and D turn her but leave the camera where it is (third person). A left click still selects,
+// and a left drag that starts on the gizmo moves the item. The middle button is autorun (walk mode).
+// While either button turns the view, the pointer is locked (hidden, and it can't run off onto another screen); it
+// comes back where it was. Turning starts and ends on mouse events: with another button already held, the browser
+// sends no pointerdown or pointerup for the right button, only mousedown and mouseup.
+const lockPointer = () => { if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); };
+const unlockPointer = () => { if (!drag && !lookDrag && document.pointerLockElement === renderer.domElement) document.exitPointerLock(); };
+const leftLook = e => e.button === 0 && !tc.axis && !pv.on;  // the preview stage has its own mouse controls
+/** Mouse movement since the last event: the lock's own deltas, or the change in position without one. */
+function mouseDelta(e, from) {
+  const locked = document.pointerLockElement === renderer.domElement;
+  const dx = locked ? e.movementX : e.clientX - from.x, dy = locked ? e.movementY : e.clientY - from.y;
+  from.x = e.clientX; from.y = e.clientY; from.moved += Math.abs(dx) + Math.abs(dy);
+  return [dx, dy];
+}
+const turnView = (dx, dy) => { fly.yaw -= dx * 0.004; fly.pitch = THREE.MathUtils.clamp(fly.pitch - dy * 0.004, -1.55, 1.55); fly.apply(); };
 renderer.domElement.addEventListener('mousedown', e => {
   if (e.button === 1) { e.preventDefault(); return toggleAutorun(); }  // and no autoscroll
-  if (e.button !== 2) return;
-  if (!drag) { fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; }
-  if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock?.()?.catch?.(() => {});
+  if (e.button === 2) { if (!drag) { fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; } lockPointer(); }
+  else if (leftLook(e)) { fly.sync(); lookDrag = {x: e.clientX, y: e.clientY, moved: 0}; lookUsed = false; lockPointer(); }
 });
 renderer.domElement.addEventListener('pointerdown', e => {  // keeps the moves coming outside the canvas if the lock fails
   // Not while locked: the browser refuses capture then (and throws), and the lock keeps the moves coming anyway.
-  if (e.button === 2 && !document.pointerLockElement) try { renderer.domElement.setPointerCapture(e.pointerId); } catch {}
+  if ((e.button === 2 || leftLook(e)) && !document.pointerLockElement) try { renderer.domElement.setPointerCapture(e.pointerId); } catch {}
 });
 document.addEventListener('mouseup', e => {
-  if (e.button !== 2) return;
-  drag = null;
-  if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+  if (e.button === 2) drag = null;
+  else if (e.button === 0) lookDrag = null;
+  else return;
+  unlockPointer();  // once neither button is held
 });
 renderer.domElement.addEventListener('pointermove', e => {
-  if (!drag) return;
-  const locked = document.pointerLockElement === renderer.domElement;
-  const dx = locked ? e.movementX : e.clientX - drag.x, dy = locked ? e.movementY : e.clientY - drag.y;
-  drag.x = e.clientX; drag.y = e.clientY;
-  drag.moved += Math.abs(dx) + Math.abs(dy);
-  fly.yaw -= dx * 0.004; fly.pitch = THREE.MathUtils.clamp(fly.pitch - dy * 0.004, -1.55, 1.55); fly.apply();  // walk mode looks the same way
-});
-// Walk mode: dragging with the left button looks around as well, without turning her (as in the game); while it is
-// held, A and D turn her but leave the camera where it is. A left click without a drag still selects, and a drag that
-// starts on the gizmo moves the item. Once it is a drag, the pointer is locked (hidden) as for the right button.
-let lookDrag = null, lookUsed = false;
-renderer.domElement.addEventListener('mousedown', e => {
-  if (e.button !== 0 || !walking || tc.axis) return;
-  fly.sync(); lookDrag = {x: e.clientX, y: e.clientY, moved: 0}; lookUsed = false;
-});
-document.addEventListener('mouseup', e => {
-  if (e.button !== 0) return;
-  if (lookDrag?.locked && !drag && document.pointerLockElement === renderer.domElement) document.exitPointerLock();
-  lookDrag = null;
-});
-renderer.domElement.addEventListener('pointermove', e => {
-  if (!lookDrag || drag) return;  // with the right button held too, that one turns the camera
-  const locked = document.pointerLockElement === renderer.domElement;
-  const dx = locked ? e.movementX : e.clientX - lookDrag.x, dy = locked ? e.movementY : e.clientY - lookDrag.y;
-  lookDrag.x = e.clientX; lookDrag.y = e.clientY;
-  if ((lookDrag.moved += Math.abs(dx) + Math.abs(dy)) < 5) return;  // a click's own jitter
-  if (!lookDrag.locked) { lookDrag.locked = true; if (!locked) renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); }
-  lookUsed = true;
-  fly.yaw -= dx * 0.004; fly.pitch = THREE.MathUtils.clamp(fly.pitch - dy * 0.004, -1.55, 1.55); fly.apply();
+  if (drag) return turnView(...mouseDelta(e, drag));  // walk mode looks the same way
+  if (!lookDrag) return;
+  const [dx, dy] = mouseDelta(e, lookDrag);
+  if (lookDrag.moved < 5) return;  // a click's own jitter
+  lookUsed = true; turnView(dx, dy);
 });
 // Left and right buttons together move forward, the way the camera faces (turning with the mouse steers), as in the
 // game. That left press doesn't select anything.
@@ -1612,7 +1603,7 @@ const WALK_HELP_STANDARD = [
   ['Left + right', 'Run the way the camera faces'], ...WALK_HELP_END];
 const WALK_HELP_LEGACY = [
   ['W A S D', 'Run'], ['Shift', 'Walk'], ['Space', 'Jump'],
-  ['Right-drag', 'Look around'], ['Left-drag', 'Look around'], ['Left + right', 'Walk forward; turning steers'], ...WALK_HELP_END];
+  ['Right-drag Left-drag', 'Look around'], ['Left + right', 'Walk forward; turning steers'], ...WALK_HELP_END];
 const walkHelp = () => moveType === 'standard' ? WALK_HELP_STANDARD : WALK_HELP_LEGACY;
 function showKeys(rows) {
   const t = $('keys'); t.textContent = '';

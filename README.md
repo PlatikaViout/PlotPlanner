@@ -81,7 +81,7 @@ The **Controls** button shows these in the editor too, for the mode you are in.
 | | |
 |---|---|
 | WASD, E / Space, Q / C | Fly; up; down. Hold Shift to go faster |
-| Right mouse button | Look around |
+| Left or right mouse button (drag) | Look around |
 | Wheel | Forward and back |
 | F | Walk mode |
 

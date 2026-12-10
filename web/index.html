@@ -195,6 +195,7 @@ import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {SMAAPass} from 'three/addons/postprocessing/SMAAPass.js';
+import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {RectAreaLightUniformsLib} from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import {computeBoundsTree} from 'three-mesh-bvh';
@@ -400,7 +401,7 @@ function maskCharacter(root) {
       mat.onBeforeCompile = (sh, r) => {
         before.call(mat, sh, r);
         sh.uniforms.charaMask = CHARA_MASK;
-        sh.fragmentShader = 'uniform float charaMask;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;')
+        sh.fragmentShader = 'uniform float charaMask;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;' + (soft ? '\n if ( charaMask == 0.0 ) gl_FragColor.a = - 1.0;  // skin, for the skin blur (SSS)' : ''))
           .replace('#include <lights_physical_pars_fragment>', charaShading()).replace('#include <lights_fragment_begin>', charaShadows());  // built now: the lamp table and camera light are patched in after this point
       };
       mat.customProgramCacheKey = () => 'charaMask2' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + key.call(mat);
@@ -432,6 +433,37 @@ gtao.renderOverride = (r, override, target, clearColor, clearAlpha) => {
     scene.add(gizmo);
   }
 };
+// The game's skin blur (screen-space subsurface scattering): after lighting, it blurs the light on skin over a few
+// millimetres (its "subsurface kernel", sum-of-Gaussians widths in the ratio of its 40.07, 10.30 and 1.585: red
+// spreads furthest), which is what makes skin read soft instead of painted. Two passes, across and down, over the
+// skin pixels only (the skin writes alpha -1 while the composer draws), sized by the character's distance.
+const SSS_SHADER = {
+  uniforms: {tDiffuse: {value: null}, dir: {value: new THREE.Vector2(1, 0)}, px: {value: 0}, last: {value: 0}, aoOn: {value: 1}},
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 dir; uniform float px, last, aoOn; varying vec2 vUv;
+// Skin's spread in metres per colour (red the widest), and how much of each colour is spread.
+const vec3 SIGMA = vec3( 0.0022, 0.0011, 0.0006 ), STRENGTH = vec3( 0.7, 0.5, 0.35 );
+void main() {
+	vec4 c = texture2D( tDiffuse, vUv );
+	float alpha = last > 0.5 ? ( aoOn > 0.5 ? max( c.a, 0.0 ) : 1.0 ) : c.a;
+	if ( c.a > - 0.5 || px <= 0.0 ) { gl_FragColor = vec4( c.rgb, alpha ); return; }
+	vec2 texel = 1.0 / vec2( textureSize( tDiffuse, 0 ) );
+	float reach = min( 3.0 * SIGMA.r * px, 40.0 );  // pixels
+	vec3 sum = c.rgb, wsum = vec3( 1.0 );
+	vec3 sig = max( SIGMA * px, vec3( 0.3 ) ), inv = 1.0 / ( 2.0 * sig * sig );
+	for ( int i = 1; i <= 8; i ++ ) {
+		float d = reach * float( i ) / 8.0;
+		vec3 w = exp( - d * d * inv );
+		for ( int s = - 1; s <= 1; s += 2 ) {
+			vec4 t = texture2D( tDiffuse, vUv + dir * texel * d * float( s ) );
+			if ( t.a < - 0.5 ) { sum += t.rgb * w; wsum += w; }  // skin only: no bleed from hair, eyes or the room
+		}
+	}
+	gl_FragColor = vec4( mix( c.rgb, sum / wsum, STRENGTH ), alpha );
+}`};
+const sssH = new ShaderPass(SSS_SHADER), sssV = new ShaderPass(SSS_SHADER);
+sssV.uniforms.dir.value.set(0, 1); sssV.uniforms.last.value = 1;
+composer.addPass(sssH); composer.addPass(sssV);
 composer.addPass(gtao);
 composer.addPass(new OutputPass());
 // Edge smoothing on the finished picture as well: multisampling smooths only the edges of triangles, so cut-out
@@ -3177,9 +3209,19 @@ composer.render();  // compile the occlusion pass's own shaders now, while the s
   if (!shadersReady(now)) return;
   compileAdded();
   if (fxOn && vfxMats.size) softPass();
-  if (lit && useAO) { CHARA_MASK.value = 0; composer.render(); CHARA_MASK.value = 1; } else renderer.render(scene, cam);
+  const skin = lit && !!chara.root?.visible;  // the skin blur runs in the composer, so it draws with the character in view
+  if (lit && (useAO || skin)) {
+    gtao.enabled = useAO; sssH.enabled = sssV.enabled = skin;
+    if (skin) {  // pixels per metre at the character's distance
+      const d = Math.max(0.1, cam.position.distanceTo(chara.root.getWorldPosition(_sssAt).setY(chara.root.position.y + 1.4)));
+      const p = renderer.getDrawingBufferSize(_sssSize).y / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) * d);
+      sssH.uniforms.px.value = sssV.uniforms.px.value = p; sssV.uniforms.aoOn.value = useAO ? 1 : 0;
+    }
+    CHARA_MASK.value = 0; composer.render(); CHARA_MASK.value = 1;
+  } else renderer.render(scene, cam);
 })();
 
+const _sssAt = new THREE.Vector3(), _sssSize = new THREE.Vector2();
 // Start with an empty house; the user opens their own save (Open or drag & drop) or starts designing.
 await connectGame();
 if (!await restoreDraft()) await newDesign(true);

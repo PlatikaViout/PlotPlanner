@@ -47,8 +47,8 @@ and then cached in the browser for that game version. After a game patch the cac
 - **Placing like in game.** Move and rotate with arrows, snap to the house's grid, and settle items onto the floor
   or flat against a wall as MakePlace does. Items on a table move with it. Exact positions can be typed in.
   Undo, redo, duplicate.
-- **Walk through it.** Walk mode, first or third person as a Miqo'te built from the game, with collision, gravity
-  and doors that open as you come near. She looks at the item you select.
+- **Walk through it.** Walk mode, first or third person as a Miqo'te built from the game, with the game's Standard
+  or Legacy movement, autorun, collision, gravity and doors that open as you come near. She looks at the item you select.
 - **Preview** catalog items one at a time on a plain stage, with their size, and try dyes on them before placing.
 - **Runs in the browser, on modest PCs too.** No install. Work you haven't saved survives a reload.
 
@@ -85,13 +85,15 @@ The **Controls** button shows these in the editor too, for the mode you are in.
 | Wheel | Forward and back |
 | F | Walk mode |
 
-**Walking**
+**Walking** (Standard movement, the game's default; Settings switches to Legacy, where WASD run the way you
+press, relative to the camera)
 
 | | |
 |---|---|
-| WASD, Space | Run, jump. Hold Shift to walk |
-| Right mouse button | Look around |
-| Left + right mouse button | Walk forward the way the camera faces; turning steers |
+| W / S, Space | Run forward / back up, jump. Hold Shift to walk |
+| A / D, Q / E | Turn, strafe. With the right mouse button held, A / D strafe too |
+| Right mouse button | Look around; moving while holding it turns her with the camera |
+| Left + right mouse button | Run the way the camera faces |
 | Middle mouse button, Num Lock | Autorun on or off (W or S stops it too; Settings can turn these keys off) |
 | V, wheel | First or third person; camera closer or further |
 | F | Back to flying |

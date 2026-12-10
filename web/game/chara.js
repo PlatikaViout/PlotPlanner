@@ -19,6 +19,8 @@ const ANIMS = [  // [clip name, file, animation name]
   ['run', 'move_a', 'cbnm_02f_lp0'], ['sprint', 'move_a', 'cbnm_sprint_lp0'],
   ['jumpStart', 'move_a', 'cbnm_jump_1'], ['jumpAir', 'move_a', 'cbnm_jump_2'], ['jumpLand', 'move_a', 'cbnm_jump_3'],
   ['strafeLeft', 'move_b', 'cbnm_01l_lp0'], ['strafeRight', 'move_b', 'cbnm_01r_lp0'],
+  ['runLeft', 'move_b', 'cbnm_02l_lp0'], ['runRight', 'move_b', 'cbnm_02r_lp0'],
+  ['turnLeft', 'move_b', 'cbnm_trn_l_lp'], ['turnRight', 'move_b', 'cbnm_trn_r_lp'],
 ];
 const SKIP = new Set(['characterocclusion.shpk', 'charactertattoo.shpk']);
 const pad4 = n => String(n).padStart(4, '0');

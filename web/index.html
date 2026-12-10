@@ -150,6 +150,8 @@ canvas{display:block}
 <div id="settings" hidden><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div>
 <h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
 <div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
+<div class="small mt-2 mb-1">Movement type</div>
+<div class="btn-group w-100"><button id="moveStd" class="btn btn-tool btn-sm" title="The game's default: W and S run forward and back up, A and D turn (or strafe while you hold the right mouse button), Q and E strafe. Holding the right button while moving turns her to where the camera looks.">Standard</button><button id="moveLegacy" class="btn btn-tool btn-sm" title="She runs the way you press, relative to the camera, and turns to face it: S runs toward the camera, A and D run across the screen.">Legacy</button></div>
 <div class="form-check form-switch mt-2 small"><input id="keepIn" class="form-check-input" type="checkbox"><label class="form-check-label" for="keepIn" title="Walking, jumping or falling out of the house puts you back inside. Turn it off to walk on items built outside the walls (nightclubs and other out-of-bounds builds).">Keep me inside the house</label></div>
 <div class="form-check form-switch mt-1 small"><input id="autorunKeys" class="form-check-input" type="checkbox"><label class="form-check-label" for="autorunKeys" title="As in the game: the middle mouse button or Num Lock keeps you running forward until you press it again (or W or S). Turn it off if you click the middle button by accident.">Autorun (middle mouse button, Num Lock)</label></div>
 <h6 class="mt-3"><i class="fa-solid fa-gauge-high"></i>Frame rate limit</h6>
@@ -1442,7 +1444,7 @@ $('autorunKeys').checked = autorunKeys;
 $('autorunKeys').onchange = e => {
   autorunKeys = e.target.checked; localStorage.setItem('autorunKeys', autorunKeys ? '1' : '0');
   if (!autorunKeys) autorun = false;
-  if (walking && !pv.on) showKeys(WALK_HELP);
+  if (walking && !pv.on) showKeys(walkHelp());
 };
 function toggleAutorun() { autorun = walking && autorunKeys && !autorun; }
 function walkBounds() {
@@ -1535,6 +1537,13 @@ const RUN = 4.5, WALK = 1.8;  // m/s: what the game's run and walk animations ar
 const player = {feet: new THREE.Vector3(), vy: 0, grounded: false, jumped: false, air: new THREE.Vector3(), facing: null};
 const keys = {};
 let walking = false;
+// Movement type, as the game's (Character Configuration, Control Settings). Standard, its default: she moves by her
+// own facing; A and D turn her and the camera with her, S backs up at a walk, Q and E strafe (A and D too while the
+// right button is held), and moving with the right button held turns her to where the camera looks. Legacy: she
+// runs the way the keys point, relative to the camera, and turns to face it.
+let moveType = localStorage.getItem('moveType') === 'legacy' ? 'legacy' : 'standard';
+const TURN_RATE = Math.PI;  // rad/s, A and D in Standard: by eye
+const _mf = new THREE.Vector3(), _mr = new THREE.Vector3();
 addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
   if (pv.on) return previewKey(e);
@@ -1570,10 +1579,16 @@ const PREVIEW_HELP = [
   ['Left-drag', 'Turn around the item'], ['Right-drag', 'Move the view'], ['Wheel', 'Closer or further'],
   ['← ↑', 'Previous in the list'], ['→ ↓', 'Next in the list'], ['Click', 'A row in the catalog shows it'],
   ['Enter', 'Place it, with the dye tried on'], ['Esc P', 'Back to the house']];
-const WALK_HELP = [
+const WALK_HELP_END = [['Middle-click NumLock', 'Autorun on or off', 'autorun'], ['V', 'First or third person'],
+  ['Wheel', 'Camera closer or further (third person)'], ...EDIT_HELP, ['F', 'Back to flying']];
+const WALK_HELP_STANDARD = [
+  ['W S', 'Run forward; back up'], ['A D', 'Turn (strafe while holding the right button)'], ['Q E', 'Strafe'],
+  ['Shift', 'Walk'], ['Space', 'Jump'], ['Right-drag', 'Look around; moving, she turns with it'],
+  ['Left + right', 'Run the way the camera faces'], ...WALK_HELP_END];
+const WALK_HELP_LEGACY = [
   ['W A S D', 'Run'], ['Shift', 'Walk'], ['Space', 'Jump'],
-  ['Right-drag', 'Look around'], ['Left + right', 'Walk forward; turning steers'], ['Middle-click NumLock', 'Autorun on or off', 'autorun'], ['V', 'First or third person'], ['Wheel', 'Camera closer or further (third person)'],
-  ...EDIT_HELP, ['F', 'Back to flying']];
+  ['Right-drag', 'Look around'], ['Left + right', 'Walk forward; turning steers'], ...WALK_HELP_END];
+const walkHelp = () => moveType === 'standard' ? WALK_HELP_STANDARD : WALK_HELP_LEGACY;
 function showKeys(rows) {
   const t = $('keys'); t.textContent = '';
   for (const [keys, what, only] of rows) {
@@ -1594,8 +1609,8 @@ function toggleWalk() {
     player.feet.copy(cam.position).setY(under ? under.point.y : cam.position.y - EYE);
     player.vy = 0; player.grounded = false; player.air.set(0, 0, 0); player.start = cam.position.clone(); player.startFeet = player.feet.clone(); player.viewY = player.feet.y;
     cam.position.setY(player.feet.y + EYE);
-    showKeys(WALK_HELP);
-    fly.sync(); chara.yaw = fly.yaw + Math.PI; chara.faceYaw = undefined;  // facing where the camera looks
+    showKeys(walkHelp());
+    fly.sync(); chara.yaw = player.heading = fly.yaw + Math.PI; chara.faceYaw = undefined; player.turning = 0;  // facing where the camera looks
     chara.last.copy(player.feet); chara.airTime = 0;
     if (view === 'third') loadCharacter();
   } else {
@@ -1627,12 +1642,29 @@ function collideHorizontal(d) {
 }
 
 function walkStep(dt) {
-  const fwd = cam.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
-  const right = new THREE.Vector3().crossVectors(fwd, UP);
   const wish = new THREE.Vector3();
-  if (keys.KeyW || bothButtons || autorun) wish.add(fwd); if (keys.KeyS) wish.sub(fwd);
-  if (keys.KeyD) wish.add(right); if (keys.KeyA) wish.sub(right);
-  if (wish.lengthSq()) wish.normalize().multiplyScalar((keys.ShiftLeft || keys.ShiftRight ? WALK : RUN) * dt);
+  let speed = keys.ShiftLeft || keys.ShiftRight ? WALK : RUN;
+  if (moveType === 'standard') {
+    const steering = !!drag || bothButtons, ahead = keys.KeyW || bothButtons || autorun, back = keys.KeyS && !ahead;
+    let side = (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0);
+    player.turning = 0;
+    if (steering) side += (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+    else {
+      player.turning = (keys.KeyA ? 1 : 0) - (keys.KeyD ? 1 : 0);
+      if (player.turning) { const a = player.turning * TURN_RATE * dt; player.heading += a; fly.yaw += a; fly.apply(); }
+    }
+    if (steering && (ahead || back || side)) player.heading = fly.yaw + Math.PI;
+    const f = _mf.set(Math.sin(player.heading), 0, Math.cos(player.heading)), r = _mr.crossVectors(f, UP);
+    if (ahead) wish.add(f); if (back) wish.sub(f);
+    if (side) wish.addScaledVector(r, side);
+    if (back) speed = WALK;  // backing up is a walk, as in the game
+  } else {
+    const fwd = cam.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
+    const right = new THREE.Vector3().crossVectors(fwd, UP);
+    if (keys.KeyW || bothButtons || autorun) wish.add(fwd); if (keys.KeyS) wish.sub(fwd);
+    if (keys.KeyD) wish.add(right); if (keys.KeyA) wish.sub(right);
+  }
+  if (wish.lengthSq()) wish.normalize().multiplyScalar(speed * dt);
   // In the air (a jump, or off a ledge) the move keeps the speed and direction it had when the feet left the ground,
   // as in the game; the keys only turn the character (thirdPerson faces player.facing).
   player.facing = !player.grounded && wish.lengthSq() ? Math.atan2(wish.x, wish.z) : null;
@@ -1725,6 +1757,17 @@ const DEFAULT_CHARA = {customize: [4, 1, 1, 0, 8, 4, 102, 128, 3, 129, 68, 0, 8,
                        hair: 195, gear: [[24602, 101, 2], [40413, 101, 2], [39254, 2, 1], [15943], [32802, 2, 1]],
                        colors: {hair: [0.93, 0.92, 0.9], highlights: null, eyes: [0.68, 0.7, 0.72]}};
 const charaSpec = () => DEFAULT_CHARA;
+/** The move animation for a step `moved` at `speed`: in Standard, backing up and strafing have their own. */
+function moveAnim(moved, speed) {
+  const fast = speed > (RUN + WALK) / 2;
+  if (moveType === 'standard') {
+    const fx = Math.sin(player.heading), fz = Math.cos(player.heading), len = moved.length();
+    const ahead = (moved.x * fx + moved.z * fz) / len, side = (moved.z * fx - moved.x * fz) / len;  // + right
+    if (ahead < -0.5) return 'walkBack';
+    if (Math.abs(side) > 0.8) return side > 0 ? (fast ? 'runRight' : 'strafeRight') : (fast ? 'runLeft' : 'strafeLeft');
+  }
+  return fast ? 'run' : 'walk';
+}
 function playAnim(name, fade = 0.2) {
   if (chara.cur === name || !chara.actions[name]) return;
   const next = chara.actions[name], prev = chara.actions[chara.cur];
@@ -1740,7 +1783,8 @@ function thirdPerson(dt) {
   chara.last.copy(player.feet);
   // Face where it moves, and finish the turn after the keys are let go (a short tap of S still turns it fully
   // around to face the camera, as in the game).
-  if (player.facing !== null) chara.faceYaw = player.facing;  // in the air: where the keys point
+  if (moveType === 'standard') chara.faceYaw = player.heading;  // her own way: the keys turn her
+  else if (player.facing !== null) chara.faceYaw = player.facing;  // in the air: where the keys point
   else if (speed > 0.3 && player.grounded) chara.faceYaw = Math.atan2(moved.x, moved.z);
   if (chara.faceYaw !== undefined) {
     let d = chara.faceYaw - chara.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -1756,8 +1800,8 @@ function thirdPerson(dt) {
     if (chara.cur === 'jumpAir' && chara.airTime > 0.35) { chara.landing = 0.3; playAnim('jumpLand', 0.08); }
     chara.airTime = 0;
     chara.landing -= dt;
-    if (speed > 0.3) playAnim(speed > (RUN + WALK) / 2 ? 'run' : 'walk', 0.2);
-    else if (chara.landing <= 0) playAnim('idle', 0.25);
+    if (speed > 0.3) playAnim(moveAnim(moved, speed), 0.2);
+    else if (chara.landing <= 0) playAnim(player.turning > 0 ? 'turnLeft' : player.turning < 0 ? 'turnRight' : 'idle', 0.25);
   }
   // A blink every few seconds, over whatever the body plays (it moves only the eyelids).
   if ((chara.blinkIn = (chara.blinkIn ?? 2) - dt) <= 0 && chara.actions.blink) {
@@ -1836,6 +1880,14 @@ function lookAtSelected(dt) {
 }
 $('view1').onclick = e => { e.currentTarget.blur(); setView('first'); };
 $('view3').onclick = e => { e.currentTarget.blur(); setView('third'); };
+function setMoveType(t) {
+  moveType = t; localStorage.setItem('moveType', t);
+  $('moveStd').classList.toggle('on', t === 'standard'); $('moveLegacy').classList.toggle('on', t === 'legacy');
+  if (walking) { player.heading = chara.yaw ?? fly.yaw + Math.PI; if (!pv.on) showKeys(walkHelp()); }
+}
+setMoveType(moveType);
+$('moveStd').onclick = e => { e.currentTarget.blur(); setMoveType('standard'); };
+$('moveLegacy').onclick = e => { e.currentTarget.blur(); setMoveType('legacy'); };
 setView(view);
 
 // ---------- Picking ----------
@@ -2419,7 +2471,7 @@ function togglePreview() {
   previewShow(Math.max(0, i));
 }
 function closePreview() {
-  pv.on = false; pv.seq++; $('stage').hidden = true; $('pvBtn').classList.remove('on'); showKeys(walking ? WALK_HELP : FLY_HELP);
+  pv.on = false; pv.seq++; $('stage').hidden = true; $('pvBtn').classList.remove('on'); showKeys(walking ? walkHelp() : FLY_HELP);
   if (pv.obj) { pv.scene.remove(pv.obj); pv.obj = null; }
   $('tabPlaced').disabled = false; $('tabPlaced').title = 'Items in this house';
   if (pv.back && pv.back !== listMode) setListMode(pv.back);

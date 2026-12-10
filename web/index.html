@@ -825,6 +825,20 @@ float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowI
     .replace('getPointLightInfo( pointLight, geometryPosition, directLight );', 'getPointLightInfo( pointLight, geometryPosition, directLight );\n\t\tCHARA_SHADE_VIEW( directLight, pointLight.position )\n\t\tFLOOR_CLIP_VIEW( directLight, pointLight.position )');
   else console.warn('three.js light chunk changed: point shadows are not softened, the character casts no shadow');
 }
+// A shadow lamp's shadow is looked up only where the lamp can light: not where the floor cut (FLOOR_CLIP_VIEW) left it
+// nothing, nor on surfaces turned away from it (no light falls there either way). Characters always: their skin and
+// hair take light from behind. The shadows were most of the time a frame took.
+{
+  const cond = '( directLight.visible && receiveShadow ) ? getPointShadowSoft(';
+  const chunk = THREE.ShaderChunk.lights_fragment_begin;
+  if (chunk.includes(cond)) THREE.ShaderChunk.lights_fragment_begin = `#ifdef CHARA_FILL
+#define SHADOW_NEEDED( light ) ( light.color != vec3( 0.0 ) )
+#else
+#define SHADOW_NEEDED( light ) ( light.color != vec3( 0.0 ) && dot( geometryNormal, light.direction ) > 0.0 )
+#endif
+` + chunk.replace(cond, '( receiveShadow && SHADOW_NEEDED( directLight ) ) ? getPointShadowSoft(');
+  else console.warn('three.js light chunk changed: shadows are looked up everywhere');
+}
 // The Warmth slider: a white balance on everything lit, before tone mapping (so on both ways lit mode is drawn).
 // warmth 1 is roughly daylight seen as 5000 K, -1 as 8000 K; 0 leaves the colours as they are.
 for (const id of ['standard', 'physical']) {
@@ -3173,7 +3187,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
-window.__v = {get shadows() { return shadows; }, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
+window.__v = {get shadows() { return shadows; }, LAMPS, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
   toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH};
 applyLighting();
 const clock = new THREE.Clock();
@@ -3312,6 +3326,7 @@ const kindOf = l => l.isSpotLight ? 'spot' : l.isPointLight ? 'point' : l.isRect
 // nearest first, at most MAX_LAMPS. Lamps far beyond their reach from the camera fade out gently with distance
 // (14 m past their reach they're gone), so moving around never makes a lamp pop.
 const _lampW = new THREE.Vector3(), _lampT = new THREE.Vector3(), _lampM = new THREE.Matrix3();
+const _lampFr = new THREE.Frustum(), _lampPV = new THREE.Matrix4(), _lampS = new THREE.Sphere();
 // The game's ceiling lights light one floor: from the underside of the floor under them up to the floor of the level
 // above, so upstairs lights don't light downstairs and the other way round, and in between both do (a clean line on
 // a wall at the stairs, in game). Each light's floor: the first floor surface straight below it.
@@ -3345,12 +3360,18 @@ function lampsStep() {
   }
   for (; k < 4; k++) { FLOOR_CLIP['v' + k].set(1e9, 0, 0); FLOOR_CLIP['b' + k].set(-1e9, 1e9); }
   const list = [];
+  // Lamps whose reach doesn't touch the view light no pixel in it: left out, every pixel loops over fewer lamps.
+  // Windows (rect lights) always stay in.
+  cam.updateMatrixWorld();
+  _lampFr.setFromProjectionMatrix(_lampPV.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
   if (lit) for (const l of gameLights) {
     if (!(l.isPointLight || l.isSpotLight || l.isRectAreaLight)) continue;
     if (l.castShadow) { l.visible = true; l.intensity = l.userData.level ?? l.userData.baseIntensity; continue; }
     l.visible = false;
     const past = l.getWorldPosition(_lampW).distanceTo(cam.position) - l.distance;
-    if (past < 14) list.push([past, l, _lampW.clone()]);
+    if (past >= 14) continue;
+    if (!l.isRectAreaLight && !_lampFr.intersectsSphere(_lampS.set(_lampW, l.distance))) continue;
+    list.push([past, l, _lampW.clone()]);
   } else for (const l of gameLights) if (l.isLight) l.visible = false;
   list.sort((a, b) => a[0] - b[0]);
   const n = Math.min(list.length, MAX_LAMPS);

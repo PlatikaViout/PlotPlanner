@@ -422,7 +422,7 @@ const turnView = (dx, dy) => { fly.yaw -= dx * 0.004; fly.pitch = THREE.MathUtil
 renderer.domElement.addEventListener('mousedown', e => {
   if (e.button === 1) { e.preventDefault(); return toggleAutorun(); }  // and no autoscroll
   if (e.button === 2) { if (!drag) { fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; } lockPointer(); }
-  else if (leftLook(e)) { fly.sync(); lookDrag = {x: e.clientX, y: e.clientY, moved: 0}; lookUsed = false; lockPointer(); }
+  else if (leftLook(e)) { fly.sync(); lookDrag = {x: e.clientX, y: e.clientY, moved: 0, at: performance.now()}; lookUsed = false; lockPointer(); }
 });
 renderer.domElement.addEventListener('pointerdown', e => {  // keeps the moves coming outside the canvas if the lock fails
   // Not while locked: the browser refuses capture then (and throws), and the lock keeps the moves coming anyway.
@@ -430,15 +430,22 @@ renderer.domElement.addEventListener('pointerdown', e => {  // keeps the moves c
 });
 document.addEventListener('mouseup', e => {
   if (e.button === 2) drag = null;
-  else if (e.button === 0) lookDrag = null;
+  else if (e.button === 0) {
+    // A short press that hardly moved is a click (selects), whatever the lock reported.
+    if (lookDrag && performance.now() - lookDrag.at < 250 && lookDrag.moved < 25) lookUsed = false;
+    lookDrag = null;
+  }
   else return;
   unlockPointer();  // once neither button is held
 });
 renderer.domElement.addEventListener('pointermove', e => {
   if (drag) return turnView(...mouseDelta(e, drag));  // walk mode looks the same way
   if (!lookDrag) return;
+  // As the lock engages the browser may report one jump of movement that the hand never made: moves in the first
+  // moments of a press, or a single implausibly large one, don't count, or every click would read as a look.
+  if (performance.now() - lookDrag.at < 80 || Math.abs(e.movementX) + Math.abs(e.movementY) > 300) { lookDrag.x = e.clientX; lookDrag.y = e.clientY; return; }
   const [dx, dy] = mouseDelta(e, lookDrag);
-  if (lookDrag.moved < 5) return;  // a click's own jitter
+  if (lookDrag.moved < 6) return;  // a click's own jitter
   lookUsed = true; turnView(dx, dy);
 });
 // Left and right buttons together move forward, the way the camera faces (turning with the mouse steers), as in the

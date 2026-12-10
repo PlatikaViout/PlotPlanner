@@ -580,9 +580,9 @@ if (!THREE.ShaderChunk.lights_pars_begin.includes('gameFalloff(')) console.warn(
 const MAX_LAMPS = 128, LAMP_TEXELS = 6;
 const lampData = new Float32Array(4 * LAMP_TEXELS * MAX_LAMPS);
 const lampTex = new THREE.DataTexture(lampData, LAMP_TEXELS, MAX_LAMPS, THREE.RGBAFormat, THREE.FloatType); lampTex.needsUpdate = true;
-const LAMPS = {count: 0, tex: lampTex, warmth: 0};  // shared by every material (a plain object is not copied per material)
+const LAMPS = {count: 0, tex: lampTex, warmth: 0, charaFill: new THREE.Color(0, 0, 0)};  // shared by every material (a plain object is not copied per material)
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.lamps = {value: LAMPS};
-THREE.ShaderChunk.lights_pars_begin += '\nstruct LampTable { int count; sampler2D tex; float warmth; };\nuniform LampTable lamps;\n';
+THREE.ShaderChunk.lights_pars_begin += '\nstruct LampTable { int count; sampler2D tex; float warmth; vec3 charaFill; };\nuniform LampTable lamps;\n';
 // The Warmth slider: a white balance on everything lit, before tone mapping (so on both ways lit mode is drawn).
 // warmth 1 is roughly daylight seen as 5000 K, -1 as 8000 K; 0 leaves the colours as they are.
 for (const id of ['standard', 'physical']) {
@@ -621,6 +621,10 @@ for ( int i = 0; i < ${MAX_LAMPS}; i ++ ) {
 	RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 }
 #endif
+#ifdef CHARA_FILL
+// The character's camera light (see CHARA_FILL): soft light from the viewer's side, on characters only.
+reflectedLight.indirectDiffuse += lamps.charaFill * BRDF_Lambert( material.diffuseColor ) * ( 0.5 + 0.5 * saturate( dot( geometryNormal, geometryViewDir ) ) );
+#endif
 `;
 const LIGHT_SCALE = {point: 4, spot: 7, plane: 2.5, line: 2};  // plane: see planeLights
 const RANGE_SCALE = 9;  // metres of reach per game "range" unit; limits light leaking through floors
@@ -638,6 +642,10 @@ const GAME_LIGHT = 2;
 // Reflections are dimmed where little light falls, as the game's final shading pass does (bg_composite.shpk: the
 // reflection times 0.35 + 0.65 × the direct light there); here by the light level as a whole. One exposure for
 // everything keeps the lights' ratios as the game has them.
+// The game lights characters with a light of their own from the camera's side (the engine's CameraLight), so a face
+// stays readable under a ceiling light or in a dark room, where the room's own ambient light is weak. Light model
+// Game only (Classic's stronger ambient light does that job); the strength is matched by eye.
+const CHARA_FILL = 0.35;
 const GAME_AMBIENT = 0.1, GAME_REFLECT = 0.4, GAME_EXPOSURE = 3.5;  // matched to in-game screenshots of a kitchen at night, both light levels
 let lightModel = localStorage.getItem('lightModel') === 'classic' ? 'classic' : 'game';
 // Time of day (Light model Game): the windows' lights follow the time in game (the engine's TimeAdjusted lights):
@@ -675,6 +683,7 @@ function applyLighting() {
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
   renderer.toneMappingExposure = lit ? (gm ? - GAME_EXPOSURE : EXPOSURE) : 1;  // negative: the game's tone curve
   LAMPS.warmth = lit ? +$('warmLvl').value : 0;
+  LAMPS.charaFill.setScalar(lit && gm ? CHARA_FILL : 0);
   $('lit').classList.toggle('on', lit); $('expoRow').hidden = !lit;
 }
 function setupGameLight(l, room) {
@@ -1846,6 +1855,7 @@ function loadCharacter() {
     if (key !== JSON.stringify(charaSpec())) return;  // changed while loading
     gltf.scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });  // skinned: the rest-pose bounds don't follow the animation; shadows are redrawn only when furniture moves
     maskCharacter(gltf.scene);
+    gltf.scene.traverse(o => { if (o.isMesh && o.material?.isMeshStandardMaterial) { o.material.defines = {...o.material.defines, CHARA_FILL: ''}; o.material.needsUpdate = true; } });  // the camera light
     chara.root = gltf.scene; chara.mixer = new THREE.AnimationMixer(gltf.scene); chara.actions = {}; chara.cur = null;
     for (const clip of gltf.animations) chara.actions[clip.name] = chara.mixer.clipAction(clip);
     for (const name of ['jumpAir', 'jumpLand', 'blink']) {  // played once; a long fall holds the last frame
@@ -2958,7 +2968,7 @@ function shadowsStep(now) {
       for (const l of want) if (!l.castShadow) {
         l.castShadow = true;
         Object.assign(l.shadow, {bias: -0.0005, normalBias: 0.03, radius: 3});
-        l.shadow.mapSize.set(512, 512);
+        l.shadow.mapSize.set(1024, 1024);  // the ceiling lights are the main light in Light model Game: 512 showed as blotches on faces
         l.shadow.camera.near = SHADOW_NEAR; l.shadow.camera.far = Math.max(l.distance, 5); l.shadow.camera.updateProjectionMatrix();
       }
       shadows.casters = want; shadows.dirty = true;

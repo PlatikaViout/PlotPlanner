@@ -1542,7 +1542,7 @@ let walking = false;
 // right button is held), and moving with the right button held turns her to where the camera looks. Legacy: she
 // runs the way the keys point, relative to the camera, and turns to face it.
 let moveType = localStorage.getItem('moveType') === 'legacy' ? 'legacy' : 'standard';
-const TURN_RATE = Math.PI;  // rad/s, A and D in Standard: by eye
+const TURN_RATE = 2 * Math.PI / 3;  // rad/s (120°/s), A and D in Standard: by eye
 const _mf = new THREE.Vector3(), _mr = new THREE.Vector3();
 addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
@@ -1658,6 +1658,9 @@ function walkStep(dt) {
     if (ahead) wish.add(f); if (back) wish.sub(f);
     if (side) wish.addScaledVector(r, side);
     if (back) speed = WALK;  // backing up is a walk, as in the game
+    // On a diagonal her body turns with it: forward ones she runs facing the way she goes, backward ones she backs
+    // up along. Straight to the side she strafes, facing ahead.
+    player.body = (ahead || back) && side ? Math.atan2(back ? -wish.x : wish.x, back ? -wish.z : wish.z) : player.heading;
   } else {
     const fwd = cam.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
     const right = new THREE.Vector3().crossVectors(fwd, UP);
@@ -1761,7 +1764,7 @@ const charaSpec = () => DEFAULT_CHARA;
 function moveAnim(moved, speed) {
   const fast = speed > (RUN + WALK) / 2;
   if (moveType === 'standard') {
-    const fx = Math.sin(player.heading), fz = Math.cos(player.heading), len = moved.length();
+    const b = player.body ?? player.heading, fx = Math.sin(b), fz = Math.cos(b), len = moved.length();
     const ahead = (moved.x * fx + moved.z * fz) / len, side = (moved.z * fx - moved.x * fz) / len;  // + right
     if (ahead < -0.5) return 'walkBack';
     if (Math.abs(side) > 0.8) return side > 0 ? (fast ? 'runRight' : 'strafeRight') : (fast ? 'runLeft' : 'strafeLeft');
@@ -1783,7 +1786,7 @@ function thirdPerson(dt) {
   chara.last.copy(player.feet);
   // Face where it moves, and finish the turn after the keys are let go (a short tap of S still turns it fully
   // around to face the camera, as in the game).
-  if (moveType === 'standard') chara.faceYaw = player.heading;  // her own way: the keys turn her
+  if (moveType === 'standard') chara.faceYaw = player.body ?? player.heading;  // her own way: the keys turn her
   else if (player.facing !== null) chara.faceYaw = player.facing;  // in the air: where the keys point
   else if (speed > 0.3 && player.grounded) chara.faceYaw = Math.atan2(moved.x, moved.z);
   if (chara.faceYaw !== undefined) {

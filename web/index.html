@@ -1058,7 +1058,7 @@ $('bright').oninput = () => {
 };
 $('lightReset').onclick = () => { for (const id of [...Object.keys(LIGHT_DARK), ...Object.keys(LIGHT_DEFAULTS)]) $(id).ondblclick(); };
 $('lightMore').onclick = e => { e.currentTarget.blur(); showSettings(true); setTab('light'); };
-function toggleLit() { lit = !lit; localStorage.setItem('lit', lit ? '1' : '0'); applyLighting(); }
+function toggleLit() { lit = !lit; localStorage.setItem('lit', lit ? '1' : '0'); applyLighting(); tintStrength(); }
 
 // MakePlace saves use Unreal axes (Z up, left-handed). three.js is Y up, right-handed.
 const toThreePos = l => new THREE.Vector3(l[0], l[2], l[1]);
@@ -2409,8 +2409,14 @@ function tint(o, color) {
   }
   for (const [m] of tinted) for (const mat of [].concat(m.material)) {
     if (!mat.emissive) continue;
-    mat.emissive.copy(color); mat.emissiveMap = NEUTRAL.whiteSrgb; mat.emissiveIntensity = 0.5; mat.needsUpdate = true;
+    mat.emissive.copy(color); mat.emissiveMap = NEUTRAL.whiteSrgb; mat.needsUpdate = true;
   }
+  tintStrength();
+}
+/** The tint is a glow over the item, and lit rooms are far darker than that glow: 0.5, right for the unlit view,
+ *  covered the item there in solid colour. 0.06 lets its own colour show through the same way. */
+function tintStrength() {
+  if (tinted) for (const [m] of tinted) for (const mat of [].concat(m.material)) if (mat.emissive) mat.emissiveIntensity = lit ? 0.06 : 0.5;
 }
 /** A copy of a material to tint. The dye shader comes along and keeps reading the original's dye colour. */
 function tintCopy(mat) {

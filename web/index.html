@@ -362,6 +362,7 @@ function lightAt(l, at) {
   return a * (l.userData.level ?? l.userData.baseIntensity ?? l.intensity) * Math.max(l.color.r, l.color.g, l.color.b);
 }
 function charaShadowStep() {
+  cam.updateMatrixWorld();  // this frame's view: three.js refreshes it only inside render, after this runs
   for (let k = 0; k < CHARA_SLOTS; k++) CHARA_SH['on' + k] = 0;
   if (!lit || !chara.root?.visible || charaShadow.off) return;
   const at = chara.root.getWorldPosition(charaShadow.at); at.y += 0.9;  // the body's middle
@@ -679,6 +680,15 @@ const lampData = new Float32Array(4 * LAMP_TEXELS * MAX_LAMPS);
 const lampTex = new THREE.DataTexture(lampData, LAMP_TEXELS, MAX_LAMPS, THREE.RGBAFormat, THREE.FloatType); lampTex.needsUpdate = true;
 const LAMPS = {count: 0, tex: lampTex, warmth: 0, charaFill: new THREE.Color(0, 0, 0)};  // shared by every material (a plain object is not copied per material)
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.lamps = {value: LAMPS};
+// Cut-out furniture (needles, leaves, lace) keeps its own normal on both sides, as the game shades it: three.js
+// turns a back face's normal toward the viewer, so a lamp inside a tree lit the half of its needle cards that face
+// inward and the tree glowed from within; with the game's outward normals the tree takes the light in instead.
+{
+  const sig = 'float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;';
+  if (!THREE.ShaderChunk.normal_fragment_begin.includes(sig)) console.warn('three.js normal chunk changed: cut-out faces keep turning');
+  THREE.ShaderChunk.normal_fragment_begin = THREE.ShaderChunk.normal_fragment_begin.replace(sig,
+    `#if defined( USE_ALPHATEST ) && defined( STANDARD ) && ! defined( CHARA_FILL )\n\tfloat faceDirection = 1.0;\n#else\n\t${sig}\n#endif`);
+}
 THREE.ShaderChunk.lights_pars_begin += '\nstruct LampTable { int count; sampler2D tex; float warmth; vec3 charaFill; };\nuniform LampTable lamps;\n';
 // The character's shadows (charaShadowStep), on everything lit: the character itself and the room around it. Its
 // light is matched by place; the point is pushed 12 mm out along the normal, so surfaces at a grazing angle to the
@@ -705,10 +715,10 @@ float charaShadowAt( sampler2D map, vec2 tile, mat4 m, vec2 nf, vec3 pos, vec3 n
 	return lit / 25.0;
 }
 #define CHARA_SHADE_VIEW( light, place ) \\
-	if ( charaSh.on0 > 0.5 && distance( place, charaSh.v0 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.0, 0.0 ), charaSh.m0, charaSh.nf0, geometryPosition, geometryNormal ); \\
-	if ( charaSh.on1 > 0.5 && distance( place, charaSh.v1 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.5, 0.0 ), charaSh.m1, charaSh.nf1, geometryPosition, geometryNormal ); \\
-	if ( charaSh.on2 > 0.5 && distance( place, charaSh.v2 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.0, 0.5 ), charaSh.m2, charaSh.nf2, geometryPosition, geometryNormal ); \\
-	if ( charaSh.on3 > 0.5 && distance( place, charaSh.v3 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.5, 0.5 ), charaSh.m3, charaSh.nf3, geometryPosition, geometryNormal );
+	if ( charaSh.on0 > 0.5 && distance( worldPoint( place ), charaSh.w0 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.0, 0.0 ), charaSh.m0, charaSh.nf0, geometryPosition, geometryNormal ); \\
+	if ( charaSh.on1 > 0.5 && distance( worldPoint( place ), charaSh.w1 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.5, 0.0 ), charaSh.m1, charaSh.nf1, geometryPosition, geometryNormal ); \\
+	if ( charaSh.on2 > 0.5 && distance( worldPoint( place ), charaSh.w2 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.0, 0.5 ), charaSh.m2, charaSh.nf2, geometryPosition, geometryNormal ); \\
+	if ( charaSh.on3 > 0.5 && distance( worldPoint( place ), charaSh.w3 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.5, 0.5 ), charaSh.m3, charaSh.nf3, geometryPosition, geometryNormal );
 #define CHARA_SHADE_WORLD( light, place ) \\
 	if ( charaSh.on0 > 0.5 && distance( place, charaSh.w0 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.0, 0.0 ), charaSh.m0, charaSh.nf0, geometryPosition, geometryNormal ); \\
 	if ( charaSh.on1 > 0.5 && distance( place, charaSh.w1 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.5, 0.0 ), charaSh.m1, charaSh.nf1, geometryPosition, geometryNormal ); \\
@@ -720,16 +730,18 @@ float charaShadowAt( sampler2D map, vec2 tile, mat4 m, vec2 nf, vec3 pos, vec3 n
 #endif
 #ifdef STANDARD
 // Each floor's ceiling lights reach a band of heights, as in game: from 0.75 m below their own floor up to the floor
-// above (floorBands). The shadow lamps' bands, matched by place (view space); the lamp table carries its own.
+// above (floorBands). The shadow lamps' bands, matched by place in the world (not the view: from the camera's last
+// frame the match missed while it moved, and those lights lit and shadowed below the line); the lamp table carries its own.
 struct FloorClip { vec3 v0; vec2 b0; vec3 v1; vec2 b1; vec3 v2; vec2 b2; vec3 v3; vec2 b3; };
 uniform FloorClip floorClip;
-float worldHeight( vec3 viewPos ) { return ( transpose( mat3( viewMatrix ) ) * ( viewPos - viewMatrix[ 3 ].xyz ) ).y; }
+vec3 worldPoint( vec3 viewPos ) { return transpose( mat3( viewMatrix ) ) * ( viewPos - viewMatrix[ 3 ].xyz ); }
+float worldHeight( vec3 viewPos ) { return worldPoint( viewPos ).y; }
 float inBand( vec2 band, float y ) { return smoothstep( band.x - 0.01, band.x + 0.01, y ) * ( 1.0 - smoothstep( band.y - 0.01, band.y + 0.01, y ) ); }
 #define FLOOR_CLIP_VIEW( light, place ) \\
-	if ( distance( place, floorClip.v0 ) < 0.05 ) light.color *= inBand( floorClip.b0, worldHeight( geometryPosition ) ); \\
-	else if ( distance( place, floorClip.v1 ) < 0.05 ) light.color *= inBand( floorClip.b1, worldHeight( geometryPosition ) ); \\
-	else if ( distance( place, floorClip.v2 ) < 0.05 ) light.color *= inBand( floorClip.b2, worldHeight( geometryPosition ) ); \\
-	else if ( distance( place, floorClip.v3 ) < 0.05 ) light.color *= inBand( floorClip.b3, worldHeight( geometryPosition ) );
+	if ( distance( worldPoint( place ), floorClip.v0 ) < 0.05 ) light.color *= inBand( floorClip.b0, worldHeight( geometryPosition ) ); \\
+	else if ( distance( worldPoint( place ), floorClip.v1 ) < 0.05 ) light.color *= inBand( floorClip.b1, worldHeight( geometryPosition ) ); \\
+	else if ( distance( worldPoint( place ), floorClip.v2 ) < 0.05 ) light.color *= inBand( floorClip.b2, worldHeight( geometryPosition ) ); \\
+	else if ( distance( worldPoint( place ), floorClip.v3 ) < 0.05 ) light.color *= inBand( floorClip.b3, worldHeight( geometryPosition ) );
 #else
 #define FLOOR_CLIP_VIEW( light, place )
 #endif
@@ -3188,7 +3200,7 @@ function shadowsStep(now) {
       for (const l of want) if (!l.castShadow) {
         l.castShadow = true;
         // Small offsets: 3 cm along the normal plus a depth bias left a lit gap between an item's base and its shadow.
-        Object.assign(l.shadow, {bias: 0, normalBias: 0.01, radius: 3});
+        Object.assign(l.shadow, {bias: 0, normalBias: 0.005, radius: 3});
         l.shadow.mapSize.set(1024, 1024);  // the ceiling lights are the main light in Light model Game: 512 showed as blotches on faces
         l.shadow.camera.near = SHADOW_NEAR; l.shadow.camera.far = Math.max(l.distance, 5); l.shadow.camera.updateProjectionMatrix();
       }
@@ -3246,7 +3258,7 @@ function lampsStep() {
   floorBands();
   let k = 0;
   for (const l of gameLights) if (l.castShadow && l.isPointLight && k < 4) {
-    FLOOR_CLIP['v' + k].copy(l.getWorldPosition(_lampW)).applyMatrix4(cam.matrixWorldInverse);
+    FLOOR_CLIP['v' + k].copy(l.getWorldPosition(_lampW));  // world: matched in the shader by the light's world place
     const band = l.userData.band; FLOOR_CLIP['b' + k].set(band ? band[0] : -1e9, band ? band[1] : 1e9); k++;
   }
   for (; k < 4; k++) { FLOOR_CLIP['v' + k].set(1e9, 0, 0); FLOOR_CLIP['b' + k].set(-1e9, 1e9); }

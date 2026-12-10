@@ -55,7 +55,7 @@ export class GlbBuilder {
     this.chunks = []; this.binLength = 0;
     this.views = []; this.accs = []; this.meshes = []; this.nodes = []; this.mats = []; this.meshCache = new Map();
     this.images = []; this.textures = []; this.texIndex = new Map(); this.warnings = [];
-    this.lights = []; this.ext = new Set();
+    this.lights = []; this.ext = new Set(); this.emptyMasks = new Map();
   }
 
   _append(bytes) {
@@ -86,7 +86,7 @@ export class GlbBuilder {
     const data = await this.repo.read(path), info = parseMdl(data), lod = info.lods[0];
     const matbase = this.mats.length;
     for (const name of info.materials) this.mats.push(await this.material(name));
-    const prims = [];
+    const prims = [], brightened = new Set();
     for (const i of lodMeshes(info)) {
       const m = info.meshes[i];
       const extras = m.mat < info.materials.length ? this.mats[matbase + m.mat].extras ?? {} : {};
@@ -111,6 +111,10 @@ export class GlbBuilder {
         for (let v = 0; v < w.length; v++) w[v] = col[v * 4 + 3];
         attributes._BLEND = this._add(w, 5126, 'SCALAR', 34962);
       }
+      // A glowWhole material glows only in a model whose vertex colours brighten it somewhere (above the neutral 0.5):
+      // the Glade Lantern's paper panel is white there, while the Masonwork Stove, all 0.5 and darker, glowed orange
+      // from end to end. (The glow mask is empty in both, the shader keys the same.)
+      if (col && extras.glowWhole) for (let v = 0; v < col.length; v += 4) if (Math.max(col[v], col[v + 1], col[v + 2]) > 0.55) { brightened.add(m.mat); break; }
       if (col && extras.vertexTint) {
         // Vertex colour tints the diffuse; 0.5 (127) is neutral. It is a gamma-encoded colour like a texture's, so it
         // is decoded (sRGB) before it multiplies, and divided by the decoded 0.5. Raw, a red gift box's tint came out
@@ -123,6 +127,12 @@ export class GlbBuilder {
       const prim = {attributes, indices: this._add(idx, 5123, 'SCALAR', 34963)};
       if (m.mat < info.materials.length) prim.material = matbase + m.mat;
       prims.push(prim);
+    }
+    for (let k = 0; k < info.materials.length; k++) {
+      const mat = this.mats[matbase + k];
+      if (!mat?.extras?.glowWhole || brightened.has(k)) continue;
+      delete mat.emissiveTexture; delete mat.emissiveFactor; delete mat.extras.emissive; delete mat.extras.glowWhole;
+      if (mat.extensions) { delete mat.extensions.KHR_materials_emissive_strength; if (!Object.keys(mat.extensions).length) delete mat.extensions; }
     }
     let index = null;
     if (prims.length) {  // else nothing visible (e.g. only light-shaft geometry)
@@ -165,7 +175,17 @@ export class GlbBuilder {
 
   /** Glow texture: the diffuse colour where the specular map's mask channel is set. null if nothing glows. In the
    *  newer layout (blue mask) an empty mask glows everywhere: the Glade Lantern's channels hold nothing that marks its
-   *  paper panel, yet it glows in game (22 housing materials have a glow colour and an empty blue channel). */
+   *  paper panel, yet it glows in game (22 housing materials have a glow colour and an empty blue channel). Such a
+   *  material is marked glowWhole, and mesh() keeps its glow only where the model brightens it (see there). */
+  async maskEmpty(specular, channel) {
+    const key = `${specular}|${channel}`;
+    if (!this.emptyMasks.has(key)) this.emptyMasks.set(key, (async () => {
+      const mask = decodeTex(await this.repo.read(specular), EMISSIVE_MAP_SIZE);
+      for (let i = channel; i < mask.data.length; i += 4) if (mask.data[i] >= 8) return false;
+      return true;
+    })());
+    return this.emptyMasks.get(key);
+  }
   emissiveImage(diffuse, specular, channel) {
     return this._texture(`${diffuse}|${specular}|emissive${channel}`, async () => {
       const mask = decodeTex(await this.repo.read(specular), EMISSIVE_MAP_SIZE);
@@ -260,6 +280,7 @@ export class GlbBuilder {
         const ti = await this.emissiveImage(m.diffuse, m.specular, emissiveMaskChannel(m));
         if (ti !== null) {
           mat.emissiveTexture = {index: ti};
+          if (emissiveMaskChannel(m) === 2 && await this.maskEmpty(m.specular, 2)) mat.extras.glowWhole = true;
           // Up to 1 the colour carries the strength itself; above, glTF needs it as a separate strength. (Scaled to 1
           // regardless, a weak glow such as the Stuffed Alpha's 0.01 shone at full colour.)
           mat.emissiveFactor = m.emissive.map(c => r4(strength > 1 ? c / strength : c));

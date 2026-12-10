@@ -730,7 +730,7 @@ float charaShadowAt( sampler2D map, vec2 tile, mat4 m, vec2 nf, vec3 pos, vec3 n
 #define CHARA_SHADE_WORLD( light, place )
 #endif
 #ifdef STANDARD
-// Each floor's ceiling lights reach a band of heights, as in game: from 0.75 m below their own floor up to the floor
+// Each floor's ceiling lights reach a band of heights, as in game: from the underside of their own floor up to the floor
 // above (floorBands). The shadow lamps' bands, matched by place in the world (not the view: from the camera's last
 // frame the match missed while it moved, and those lights lit and shadowed below the line); the lamp table carries its own.
 struct FloorClip { vec3 v0; vec2 b0; vec3 v1; vec2 b1; vec3 v2; vec2 b2; vec3 v3; vec2 b3; };
@@ -3239,7 +3239,7 @@ const kindOf = l => l.isSpotLight ? 'spot' : l.isPointLight ? 'point' : l.isRect
 // nearest first, at most MAX_LAMPS. Lamps far beyond their reach from the camera fade out gently with distance
 // (14 m past their reach they're gone), so moving around never makes a lamp pop.
 const _lampW = new THREE.Vector3(), _lampT = new THREE.Vector3(), _lampM = new THREE.Matrix3();
-// The game's ceiling lights light one floor: from 0.75 m below the floor under them up to the floor of the level
+// The game's ceiling lights light one floor: from the underside of the floor under them up to the floor of the level
 // above, so upstairs lights don't light downstairs and the other way round, and in between both do (a clean line on
 // a wall at the stairs, in game). Each light's floor: the first floor surface straight below it.
 const floorsAt = {seen: -1};
@@ -3254,9 +3254,13 @@ function floorBands() {
     if (hit) rooms.push([l, hit.point.y]);
   }
   const floors = [...new Set(rooms.map(([, y]) => Math.round(y * 10) / 10))].sort((a, b) => a - b);
+  const house = new Set(colliders.filter(c => isIn(c.m, shell)).map(c => c.m)), under = new Map();
   for (const [l, y] of rooms) {
+    // The bottom: the underside of this floor, the ceiling of the room below (the game's clean line at the bottom of
+    // the floor's edge on a stairs wall), or 0.5 m down where there is no room below.
+    if (!under.has(y)) { const hit = castFirst(_lampT.set(l.getWorldPosition(_lampW).x, y - 0.03, _lampW.z), DOWN, 1.5, 0, null, house); under.set(y, hit ? hit.point.y : y - 0.5); }
     const above = floors.find(f => f > y + 1);
-    l.userData.band = [y - 0.75, above ?? 1e9];
+    l.userData.band = [under.get(y), above ?? 1e9];
   }
 }
 function lampsStep() {

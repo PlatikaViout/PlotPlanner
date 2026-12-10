@@ -386,8 +386,8 @@ const CHARA_SLOTS = 4;
 // Shared by every lit material, as the lamp table is (a plain object is not copied per material): each slot's depth
 // map, the matrix from view space into it, its near and far planes, and its light's place (world and view space) to
 // match the light by.
-const CHARA_SH = Object.fromEntries([...Array(CHARA_SLOTS).keys()].flatMap(k => [[`map${k}`, null], [`m${k}`, new THREE.Matrix4()],
-  [`nf${k}`, new THREE.Vector2(0.1, 10)], [`w${k}`, new THREE.Vector3()], [`v${k}`, new THREE.Vector3()], [`on${k}`, 0]]));
+const CHARA_SH = Object.fromEntries([['map', null], ...[...Array(CHARA_SLOTS).keys()].flatMap(k => [[`m${k}`, new THREE.Matrix4()],
+  [`nf${k}`, new THREE.Vector2(0.1, 10)], [`w${k}`, new THREE.Vector3()], [`v${k}`, new THREE.Vector3()], [`on${k}`, 0]])]);
 const charaShadow = {slots: [...Array(CHARA_SLOTS).keys()].map(() => ({target: null, cam: new THREE.PerspectiveCamera(30, 1, 0.1, 10)})), depthMats: new Map(),
   held: new Set(),  at: new THREE.Vector3(), lp: new THREE.Vector3(), td: new THREE.Vector3()};
 /** How much of a light reaches `at` (its strength times its falloff and spot cone), for picking the lights to shadow. */
@@ -429,26 +429,31 @@ function charaShadowStep() {
     if (!dm) charaShadow.depthMats.set(key, dm = new THREE.MeshDepthMaterial({map: m.alphaTest > 0 ? m.map : null, alphaTest: m.alphaTest || 0, side: THREE.DoubleSide}));
     swapped.push([o, m]); o.material = dm;
   });
-  const rt = renderer.getRenderTarget(), ac = renderer.autoClear;
+  const rt = renderer.getRenderTarget(), ac = renderer.autoClear, vp = renderer.getViewport(new THREE.Vector4()), st = renderer.getScissorTest();
   try {
-    renderer.autoClear = true;
+    // One texture for all four maps (2048 px tiles of a 4096 px atlas, about 1 mm per pixel around the character):
+    // a shader may use only 16 textures, and furniture with all its maps plus the room's shadows is at that already.
+    if (!charaShadow.atlas) {
+      charaShadow.atlas = new THREE.WebGLRenderTarget(4096, 4096);
+      charaShadow.atlas.depthTexture = new THREE.DepthTexture(4096, 4096, THREE.FloatType);
+    }
+    renderer.setRenderTarget(charaShadow.atlas); renderer.setScissorTest(false); renderer.clear(); renderer.autoClear = false;
+    renderer.setScissorTest(true);
     picks.slice(0, CHARA_SLOTS).forEach(([, l], k) => {
-      const slot = charaShadow.slots[k], sc = slot.cam;
-      if (!slot.target) {  // high resolution: it covers only the character (about 1 mm per pixel)
-        slot.target = new THREE.WebGLRenderTarget(2048, 2048);
-        slot.target.depthTexture = new THREE.DepthTexture(2048, 2048, THREE.FloatType);
-      }
+      const sc = charaShadow.slots[k].cam, tx = (k % 2) * 2048, ty = (k >> 1) * 2048;
       const lp = l.getWorldPosition(charaShadow.lp), d = lp.distanceTo(at);
       sc.position.copy(lp); sc.lookAt(at);
-      sc.near = Math.max(0.05, d - 1.4); sc.far = d + 12;  // far: its shadow on the floor and walls behind it sc.fov = THREE.MathUtils.radToDeg(2 * Math.atan(1.25 / Math.max(d, 0.6))); sc.updateProjectionMatrix(); sc.updateMatrixWorld();
-      renderer.setRenderTarget(slot.target); renderer.render(chara.root, sc);
-      CHARA_SH['map' + k] = slot.target.depthTexture;
+      sc.near = Math.max(0.05, d - 1.4); sc.far = d + 12;  // far: its shadow on the floor and walls behind it
+      sc.fov = THREE.MathUtils.radToDeg(2 * Math.atan(1.25 / Math.max(d, 0.6))); sc.updateProjectionMatrix(); sc.updateMatrixWorld();
+      renderer.setViewport(tx, ty, 2048, 2048); renderer.setScissor(tx, ty, 2048, 2048);
+      renderer.render(chara.root, sc);
       CHARA_SH['m' + k].multiplyMatrices(sc.projectionMatrix, sc.matrixWorldInverse).multiply(cam.matrixWorld);  // from view space
       CHARA_SH['w' + k].copy(lp); CHARA_SH['v' + k].copy(lp).applyMatrix4(cam.matrixWorldInverse);  // where three.js puts the light: view space
       CHARA_SH['nf' + k].set(sc.near, sc.far); CHARA_SH['on' + k] = 1;
     });
+    CHARA_SH.map = charaShadow.atlas.depthTexture;
   } finally {
-    renderer.setRenderTarget(rt); renderer.autoClear = ac;
+    renderer.setRenderTarget(rt); renderer.autoClear = ac; renderer.setViewport(vp); renderer.setScissorTest(st);
     for (const [o, m] of swapped) { if (m) o.material = m; else o.visible = true; }
   }
 }
@@ -472,6 +477,7 @@ function maskCharacter(root) {
     }
   });
 }
+const isChara = o => { for (let p = o; p; p = p.parent) if (p === chara.root) return true; return false; };
 const gtaoRenderOverride = gtao.renderOverride.bind(gtao);
 gtao.renderOverride = (r, override, target, clearColor, clearAlpha) => {
   if (override !== gtao.normalMaterial) return gtaoRenderOverride(r, override, target, clearColor, clearAlpha);
@@ -483,7 +489,7 @@ gtao.renderOverride = (r, override, target, clearColor, clearAlpha) => {
   try {
     scene.traverse(o => {
       if (!o.isMesh || Array.isArray(o.material)) return;
-      if (o.userData.vfx) { if (o.visible) { o.visible = false; hidden.push(o); } return; }  // effects are light: no occlusion
+      if (o.userData.vfx || (chara.root && o.parent && isChara(o))) { if (o.visible) { o.visible = false; hidden.push(o); } return; }  // effects are light, and the character has real shadows: no occlusion
       swapped.push([o, o.material]); o.material = aoNormalFor(o.material);
     });
     r.setRenderTarget(target); r.autoClear = false;
@@ -729,32 +735,32 @@ THREE.ShaderChunk.lights_pars_begin += '\nstruct LampTable { int count; sampler2
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.charaSh = {value: CHARA_SH};
 THREE.ShaderChunk.lights_pars_begin += `
 #ifdef STANDARD
-struct CharaShadows { sampler2D map0; mat4 m0; vec2 nf0; vec3 w0; vec3 v0; float on0; sampler2D map1; mat4 m1; vec2 nf1; vec3 w1; vec3 v1; float on1; sampler2D map2; mat4 m2; vec2 nf2; vec3 w2; vec3 v2; float on2; sampler2D map3; mat4 m3; vec2 nf3; vec3 w3; vec3 v3; float on3; };
+struct CharaShadows { sampler2D map; mat4 m0; vec2 nf0; vec3 w0; vec3 v0; float on0; mat4 m1; vec2 nf1; vec3 w1; vec3 v1; float on1; mat4 m2; vec2 nf2; vec3 w2; vec3 v2; float on2; mat4 m3; vec2 nf3; vec3 w3; vec3 v3; float on3; };
 uniform CharaShadows charaSh;
 // Compared by distance (metres from the light along its view), not the depth buffer's curve: a surface a few
 // centimetres behind the character (a counter under its hand) is still told apart.
-float charaShadowAt( sampler2D map, mat4 m, vec2 nf, vec3 pos, vec3 n ) {
+float charaShadowAt( sampler2D map, vec2 tile, mat4 m, vec2 nf, vec3 pos, vec3 n ) {  // tile: its corner in the atlas
 	vec4 c = m * vec4( pos + n * 0.012, 1.0 );
 	vec3 p = c.xyz / c.w * 0.5 + 0.5;
 	if ( c.w <= 0.0 || any( lessThan( p.xy, vec2( 0.0 ) ) ) || any( greaterThan( p.xy, vec2( 1.0 ) ) ) || c.w > nf.y ) return 1.0;
-	vec2 t = 2.5 / vec2( textureSize( map, 0 ) );
+	vec2 t = 2.5 / vec2( textureSize( map, 0 ) ), half_ = 0.5 / vec2( textureSize( map, 0 ) );
 	float lit = 0.0;
 	for ( int x = - 2; x <= 2; x ++ ) for ( int y = - 2; y <= 2; y ++ ) {
-		float z = textureLod( map, p.xy + vec2( x, y ) * t, 0.0 ).r;
+		float z = textureLod( map, tile + clamp( p.xy * 0.5 + vec2( x, y ) * t, half_, vec2( 0.5 ) - half_ ), 0.0 ).r;  // within its tile
 		lit += step( c.w - 0.01, nf.x * nf.y / ( nf.y - z * ( nf.y - nf.x ) ) );
 	}
 	return lit / 25.0;
 }
 #define CHARA_SHADE_VIEW( light, place ) \\
-	if ( charaSh.on0 > 0.5 && distance( place, charaSh.v0 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map0, charaSh.m0, charaSh.nf0, geometryPosition, geometryNormal ); \\
-	if ( charaSh.on1 > 0.5 && distance( place, charaSh.v1 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map1, charaSh.m1, charaSh.nf1, geometryPosition, geometryNormal ); \\
-	if ( charaSh.on2 > 0.5 && distance( place, charaSh.v2 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map2, charaSh.m2, charaSh.nf2, geometryPosition, geometryNormal ); \\
-	if ( charaSh.on3 > 0.5 && distance( place, charaSh.v3 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map3, charaSh.m3, charaSh.nf3, geometryPosition, geometryNormal );
+	if ( charaSh.on0 > 0.5 && distance( place, charaSh.v0 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.0, 0.0 ), charaSh.m0, charaSh.nf0, geometryPosition, geometryNormal ); \\
+	if ( charaSh.on1 > 0.5 && distance( place, charaSh.v1 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.5, 0.0 ), charaSh.m1, charaSh.nf1, geometryPosition, geometryNormal ); \\
+	if ( charaSh.on2 > 0.5 && distance( place, charaSh.v2 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.0, 0.5 ), charaSh.m2, charaSh.nf2, geometryPosition, geometryNormal ); \\
+	if ( charaSh.on3 > 0.5 && distance( place, charaSh.v3 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.5, 0.5 ), charaSh.m3, charaSh.nf3, geometryPosition, geometryNormal );
 #define CHARA_SHADE_WORLD( light, place ) \\
-	if ( charaSh.on0 > 0.5 && distance( place, charaSh.w0 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map0, charaSh.m0, charaSh.nf0, geometryPosition, geometryNormal ); \\
-	if ( charaSh.on1 > 0.5 && distance( place, charaSh.w1 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map1, charaSh.m1, charaSh.nf1, geometryPosition, geometryNormal ); \\
-	if ( charaSh.on2 > 0.5 && distance( place, charaSh.w2 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map2, charaSh.m2, charaSh.nf2, geometryPosition, geometryNormal ); \\
-	if ( charaSh.on3 > 0.5 && distance( place, charaSh.w3 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map3, charaSh.m3, charaSh.nf3, geometryPosition, geometryNormal );
+	if ( charaSh.on0 > 0.5 && distance( place, charaSh.w0 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.0, 0.0 ), charaSh.m0, charaSh.nf0, geometryPosition, geometryNormal ); \\
+	if ( charaSh.on1 > 0.5 && distance( place, charaSh.w1 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.5, 0.0 ), charaSh.m1, charaSh.nf1, geometryPosition, geometryNormal ); \\
+	if ( charaSh.on2 > 0.5 && distance( place, charaSh.w2 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.0, 0.5 ), charaSh.m2, charaSh.nf2, geometryPosition, geometryNormal ); \\
+	if ( charaSh.on3 > 0.5 && distance( place, charaSh.w3 ) < 0.05 ) light.color *= charaShadowAt( charaSh.map, vec2( 0.5, 0.5 ), charaSh.m3, charaSh.nf3, geometryPosition, geometryNormal );
 #else
 #define CHARA_SHADE_VIEW( light, place )
 #define CHARA_SHADE_WORLD( light, place )

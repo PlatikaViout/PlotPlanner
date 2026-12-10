@@ -1674,12 +1674,14 @@ function walkStep(dt) {
     const ahead = fwdKey && !keys.KeyS, back = keys.KeyS && !fwdKey;  // both at once cancel out, as in the game
     let side = (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0);
     player.turning = 0;
+    // In first person the camera is her eyes: she always faces where it looks, whichever button turned it.
+    if (view === 'first') player.heading = fly.yaw + Math.PI;
     if (steering) side += (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
     else {
       player.turning = (keys.KeyA ? 1 : 0) - (keys.KeyD ? 1 : 0);
       if (player.turning) {
         const a = player.turning * TURN_RATE * dt; player.heading += a;
-        if (!lookDrag) { fly.yaw += a; fly.apply(); }  // the left button held keeps the camera still
+        if (!lookDrag || view === 'first') { fly.yaw += a; fly.apply(); }  // the left button held keeps the camera still (third person)
       }
     }
     if (steering && (ahead || back || side)) player.heading = fly.yaw + Math.PI;

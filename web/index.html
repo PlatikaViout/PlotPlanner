@@ -206,11 +206,28 @@ import {computeBoundsTree} from 'three-mesh-bvh';
   const sig = 'vec3 ACESFilmicToneMapping( vec3 color ) {';
   const chunk = THREE.ShaderChunk.tonemapping_pars_fragment;
   if (chunk.includes(sig)) THREE.ShaderChunk.tonemapping_pars_fragment = chunk.replace(sig, 'vec3 ACESFilmicCurve( vec3 color ) {') + `
+vec3 GameToneMapping( vec3 color, float exposure );
 vec3 ACESFilmicToneMapping( vec3 color ) {
+	if ( toneMappingExposure < 0.0 ) return GameToneMapping( color, - toneMappingExposure );  // Light model Game (below)
 	return max( ACESFilmicCurve( color ), min( color * toneMappingExposure, vec3( 0.1133 ) ) );
 }`;
   else console.warn('three.js tone mapping chunk changed: dark tones keep the ACES toe');
 }
+// Light model "Game": the game's own tone mapping (shader/sm5/posteffect ToneMapping, ToneMapLut, ToneAdjust). It maps
+// brightness, not each channel: luma L (the game's weights) goes through an exponential roll-off, 1 - e^-L, blended
+// in at a strength, and the colour is scaled by f(L) / L, so a brightly lit face keeps its colour instead of burning
+// orange as with ACES. Its output is gamma 2 (a square root), then a small gamma adjustment. Strength and gamma are
+// set at run time in game; these were fitted to in-game screenshots. (No colour tint: the screenshots' warm cast
+// came from a ReShade preset, not the game.) three.js's OutputPass has no custom tone mapping, so the ACES slot
+// carries it: a negative exposure selects it.
+THREE.ShaderChunk.tonemapping_pars_fragment += `
+vec3 GameToneMapping( vec3 color, float exposure ) {
+	vec3 c = max( color, 0.0 ) * exposure;
+	float L = max( dot( c, vec3( 0.29891, 0.58661, 0.11448 ) ), 1e-4 );
+	float f = max( 1.0 - exp( - L ), 1e-3 );
+	vec3 o = pow( sqrt( clamp( c * ( 1.0 + 0.72 * ( f / L - 1.0 ) ), 0.0, 1.0 ) ), vec3( 1.089 ) );
+	return mix( o / 12.92, pow( ( o + 0.055 ) / 1.055, vec3( 2.4 ) ), step( 0.04045, o ) );  // sRGB is encoded after this
+}`;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 
 const $ = id => document.getElementById(id);
@@ -621,7 +638,7 @@ const GAME_LIGHT = 2;
 // Reflections are dimmed where little light falls, as the game's final shading pass does (bg_composite.shpk: the
 // reflection times 0.35 + 0.65 × the direct light there); here by the light level as a whole. One exposure for
 // everything keeps the lights' ratios as the game has them.
-const GAME_AMBIENT = 0.1, GAME_REFLECT = 0.4, GAME_EXPOSURE = 2.2;  // matched to in-game screenshots of a kitchen at night, both light levels
+const GAME_AMBIENT = 0.1, GAME_REFLECT = 0.4, GAME_EXPOSURE = 3.5;  // matched to in-game screenshots of a kitchen at night, both light levels
 let lightModel = localStorage.getItem('lightModel') === 'classic' ? 'classic' : 'game';
 // Time of day (Light model Game): the windows' lights follow the time in game (the engine's TimeAdjusted lights):
 // daylight by day, nothing at night.
@@ -656,7 +673,7 @@ function applyLighting() {
   scene.environmentIntensity = roomEnv ? (!lit ? 1 : gm ? (0.35 + 0.65 * Math.min(room, 1)) * GAME_REFLECT : room) * ENV_SCALE : 0.5;
   $('lightModel').value = lightModel; $('timeOfDay').value = night ? 'night' : 'day'; $('timeRow').hidden = !gm;
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
-  renderer.toneMappingExposure = lit ? (gm ? GAME_EXPOSURE : EXPOSURE) : 1;
+  renderer.toneMappingExposure = lit ? (gm ? - GAME_EXPOSURE : EXPOSURE) : 1;  // negative: the game's tone curve
   LAMPS.warmth = lit ? +$('warmLvl').value : 0;
   $('lit').classList.toggle('on', lit); $('expoRow').hidden = !lit;
 }

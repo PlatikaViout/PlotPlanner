@@ -257,7 +257,9 @@ export class GlbBuilder {
         const ti = await this.emissiveImage(m.diffuse, m.specular, emissiveMaskChannel(m));
         if (ti !== null) {
           mat.emissiveTexture = {index: ti};
-          mat.emissiveFactor = m.emissive.map(c => r4(c / strength));
+          // Up to 1 the colour carries the strength itself; above, glTF needs it as a separate strength. (Scaled to 1
+          // regardless, a weak glow such as the Stuffed Alpha's 0.01 shone at full colour.)
+          mat.emissiveFactor = m.emissive.map(c => r4(strength > 1 ? c / strength : c));
           if (strength > 1) {
             mat.extensions = {KHR_materials_emissive_strength: {emissiveStrength: r3(strength)}};
             this.ext.add('KHR_materials_emissive_strength');

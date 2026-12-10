@@ -3405,7 +3405,11 @@ function lightingShape() {
     const k = kindOf(l); if (k) n[k]++;
     if (l.castShadow) { if (k === 'spot') ss++; else if (k === 'point') ps++; }
   }
-  return `${n.point} ${n.spot} ${ps} ${ss} ${n.rect} ${!!scene.environment} ${renderer.toneMapping}`;
+  // The reflection map's size too: the room's own (arriving after the house) differs from the stand-in, and every
+  // shader changes with it.
+  // And the sun (with its shadow), the fill light and the light probe, which Lighting switches: shaders built while
+  // a house loaded unlit were all built again, while drawing, once it was lit.
+  return `${n.point} ${n.spot} ${ps} ${ss} ${n.rect} ${!!scene.environment} ${scene.environment?.image?.height ?? 0} ${renderer.toneMapping} ${sun.visible} ${hemi.visible} ${probe.visible}`;
 }
 // Items added after that (a house still loading, placing furniture) bring materials the lighting was never
 // prepared for; drawn as they are, the frame that first shows one (or the first shadow drawing, which sees the
@@ -3421,7 +3425,18 @@ function compileAdded() {
     // are gathered when the call starts, so the object leaves the scene for that moment (quietly: no events).
     const kids = o.parent.children, i = kids.indexOf(o);
     kids.splice(i, 1);
-    try { renderer.compileAsync(o, cam, scene).catch(() => {}); } finally { kids.splice(i, 0, o); }
+    // A furniture item stays hidden until its shaders are ready: drawn at once, the frame waited for them, and while a
+    // house was opening the page froze for many seconds.
+    // The house shell's meshes too, but not its ceiling lights: they shape every shader.
+    const hidden = [];
+    if (o.userData.isItem || o === shell) o.traverse(m => { if ((m.isMesh || m.isPoints) && m.visible && !m.userData.vfx) { m.visible = false; hidden.push(m); } });
+    let job;
+    try { job = renderer.compileAsync(o, cam, scene); } finally { kids.splice(i, 0, o); }
+    // three.js's background compile never settles if a material is thrown away meanwhile: shown after 8 s at most.
+    Promise.race([job, new Promise(r => setTimeout(r, 8000))]).catch(() => {}).finally(() => {
+      for (const m of hidden) m.visible = true;
+      if (hidden.length) shadows.dirty = true;  // its shadows: the shadow maps were drawn without it
+    });
   }
   renderer.setRenderTarget(null);
 }

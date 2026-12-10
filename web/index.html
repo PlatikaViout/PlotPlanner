@@ -681,6 +681,16 @@ const lampData = new Float32Array(4 * LAMP_TEXELS * MAX_LAMPS);
 const lampTex = new THREE.DataTexture(lampData, LAMP_TEXELS, MAX_LAMPS, THREE.RGBAFormat, THREE.FloatType); lampTex.needsUpdate = true;
 const LAMPS = {count: 0, tex: lampTex, warmth: 0, charaFill: new THREE.Color(0, 0, 0)};  // shared by every material (a plain object is not copied per material)
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.lamps = {value: LAMPS};
+// Environment reflection stops growing past a moderate angle: three.js's Fresnel lets a semi-gloss surface seen
+// edge-on mirror most of the room (the game's Dawntrail specular maps give paint and plaster roughness around 0.4),
+// so walls, partitions and mats washed out pale at a slant; the game keeps them their colour. Head-on reflections
+// are unchanged.
+{
+  const sig = 'vec2 DFGApprox( const in vec3 normal, const in vec3 viewDir, const in float roughness ) {\n\tfloat dotNV = saturate( dot( normal, viewDir ) );';
+  if (!THREE.ShaderChunk.lights_physical_pars_fragment.includes(sig)) console.warn('three.js DFGApprox changed: slanted surfaces keep washing out');
+  THREE.ShaderChunk.lights_physical_pars_fragment = THREE.ShaderChunk.lights_physical_pars_fragment.replace(sig,
+    'vec2 DFGApprox( const in vec3 normal, const in vec3 viewDir, const in float roughness ) {\n\tfloat dotNV = max( saturate( dot( normal, viewDir ) ), 0.5 );');
+}
 // Cut-out furniture (needles, leaves, lace) keeps its own normal on both sides, as the game shades it: three.js
 // turns a back face's normal toward the viewer, so a lamp inside a tree lit the half of its needle cards that face
 // inward and the tree glowed from within; with the game's outward normals the tree takes the light in instead.

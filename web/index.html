@@ -400,7 +400,7 @@ const fly = {
 let drag = null;  // {x, y, moved} while the right button is held
 // The left-button look, as in the game: {x, y, moved} while held (not on the gizmo). lookUsed: it turned the view, so
 // its release is no click.
-let lookDrag = null, lookUsed = false;
+let lookDrag = null, lookUsed = false, leftPicked = false;
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
 // The right button turns the camera, in fly and walk mode alike; so does a left drag, which in walk mode doesn't turn
 // her: while it is held, A and D turn her but leave the camera where it is (third person). A left click still selects,
@@ -422,7 +422,7 @@ const turnView = (dx, dy) => { fly.yaw -= dx * 0.004; fly.pitch = THREE.MathUtil
 renderer.domElement.addEventListener('mousedown', e => {
   if (e.button === 1) { e.preventDefault(); return toggleAutorun(); }  // and no autoscroll
   if (e.button === 2) { if (!drag) { fly.sync(); drag = {x: e.clientX, y: e.clientY, moved: 0}; } lockPointer(); }
-  else if (leftLook(e)) { fly.sync(); lookDrag = {x: e.clientX, y: e.clientY, moved: 0, at: performance.now()}; lookUsed = false; lockPointer(); }
+  else if (leftLook(e)) { fly.sync(); lookDrag = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: 0, at: performance.now()}; lookUsed = leftPicked = false; lockPointer(); }
 });
 renderer.domElement.addEventListener('pointerdown', e => {  // keeps the moves coming outside the canvas if the lock fails
   // Not while locked: the browser refuses capture then (and throws), and the lock keeps the moves coming anyway.
@@ -431,8 +431,11 @@ renderer.domElement.addEventListener('pointerdown', e => {  // keeps the moves c
 document.addEventListener('mouseup', e => {
   if (e.button === 2) drag = null;
   else if (e.button === 0) {
-    // A short press that hardly moved is a click (selects), whatever the lock reported.
+    // A press that wasn't a look is a click: it selects here, at the point it was pressed. The browser's own click
+    // event can't be relied on once the press has locked the pointer (it may never come); if it does come, it is
+    // skipped (leftPicked). A short press that hardly moved is a click whatever the lock reported.
     if (lookDrag && performance.now() - lookDrag.at < 250 && lookDrag.moved < 25) lookUsed = false;
+    if (lookDrag && !lookUsed && !chordUsed) { pickAt(lookDrag.x0, lookDrag.y0); leftPicked = true; }
     lookDrag = null;
   }
   else return;
@@ -1949,7 +1952,12 @@ renderer.domElement.addEventListener('click', e => {
   if (gizmoUsed) { gizmoUsed = false; return; }  // the end of a gizmo drag, not a click
   if (chordUsed) return;  // the left button of a walk with both buttons, not a click
   if (lookUsed) { lookUsed = false; return; }  // the end of a left-button look around
-  mouse.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); ray.setFromCamera(mouse, cam);
+  if (leftPicked) { leftPicked = false; return; }  // already picked on release (see the left-button look)
+  pickAt(e.clientX, e.clientY);
+});
+/** Select the item under a point of the window (or nothing). */
+function pickAt(x, y) {
+  mouse.set(x / innerWidth * 2 - 1, -y / innerHeight * 2 + 1); ray.setFromCamera(mouse, cam);
   // A water surface lets the click through (to the pond's bottom, or a lily pad under it).
   let hit = ray.intersectObjects(objs.filter(o => o.visible), true).find(h => !h.object.material.userData?.water);
   // The house's floors and walls are in the way (no picking basement items through the floor): only surfaces you
@@ -1959,7 +1967,7 @@ renderer.domElement.addEventListener('click', e => {
   if (wall && wall.distance < hit.distance - 0.05) hit = null;  // 5 cm: rugs lie almost on the floor
   let o = hit?.object; while (o && !o.userData.isItem) o = o.parent;
   select(o || null);
-});
+}
 
 // ---------- Editing: select, move/rotate, snap, undo/redo, delete, duplicate, save ----------
 const tc = new TransformControls(cam, renderer.domElement);

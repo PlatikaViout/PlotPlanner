@@ -52,12 +52,18 @@ export function lights(data) {
     if (v.getUint32(p, true) !== 3) continue;
     const t = floats(v, p + 12, 9);
     if (!t.slice(6).every(s => Math.abs(s) > 0.01 && Math.abs(s) < 100) || t.slice(0, 6).some(x => Math.abs(x) > 500)) continue;
+    // +52 the falloff exponent (2 quadratic, 3 cubic), +56 the falloff factor F (kept as `range` for older code: light
+    // at distance d is strength / (F · d^exponent), capped at full), +64 the spot cone's soft edge in degrees, +68 the
+    // cone angle: checked against the engine's live lights (FFXIVClientStructs Render.Light FalloffType, FalloffFactor,
+    // AngularFalloffDegrees, SpotLightAngleDegrees).
     const ltype = v.getUint32(p + 48, true), att = v.getFloat32(p + 52, true), rng = v.getFloat32(p + 56, true), cone = v.getFloat32(p + 68, true);
+    const soft = v.getFloat32(p + 64, true);
     if (!(ltype in LIGHT_TYPES)) continue;
     const intensity = v.getFloat32(p + 80, true);
     if (!(att >= 0 && att < 100 && rng >= 0 && rng < 100 && cone >= 0 && cone <= 180 && intensity >= 0 && intensity < 1000)) continue;
     out.push({type: LIGHT_TYPES[ltype], t: t.slice(0, 3), r: t.slice(3, 6), s: t.slice(6, 9),
-              color: [data[p + 76] / 255, data[p + 77] / 255, data[p + 78] / 255], intensity, range: rng, attenuation: att, cone});
+              color: [data[p + 76] / 255, data[p + 77] / 255, data[p + 78] / 255], intensity, range: rng, attenuation: att, cone,
+              soft: soft >= 0 && soft <= 180 ? soft : 0.5});
   }
   return out;
 }

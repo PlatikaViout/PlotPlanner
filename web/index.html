@@ -122,7 +122,9 @@ canvas{display:block}
 <label for="hFloor">Floor</label><select id="hFloor" class="form-select form-select-sm"></select>
 <label for="hLight">Lights</label><select id="hLight" class="form-select form-select-sm" title="Ceiling lights on this floor"></select></div>
 <div id="houseStat" class="small text-body-secondary mt-1"></div></section>
-<section id="expoRow" hidden><h6><i class="fa-regular fa-lightbulb"></i>Lighting</h6><label title="House lights and ambient light, like the in-game light level"><span>Room</span><input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
+<section id="expoRow" hidden><h6><i class="fa-regular fa-lightbulb"></i>Lighting</h6><label title="The house's ceiling lights, like the in-game light level (Light model Classic: house lights and ambient light)"><span>Room</span><input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
+<label title="Game: lights as the game's engine has them: strength (colour × intensity)², each light's own falloff, and Room works as the in-game light level (it switches the ceiling lights only). Classic: the earlier look, every lamp fading over a fixed reach."><span>Light model</span><select id="lightModel" class="form-select form-select-sm"><option value="game">Game</option><option value="classic">Classic</option></select></label>
+<label id="timeRow" title="Window light: daylight by day, none at night, as the windows follow the time of day in game"><span>Time of day</span><select id="timeOfDay" class="form-select form-select-sm"><option value="day">Day</option><option value="night">Night</option></select></label>
 <label title="Lamps and glowing parts of furniture"><span>Furniture</span><input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
 <label title="Colour of the light: right is warmer (more golden), left cooler (bluer). The middle is the game's own colours. Double-click to reset."><span>Warmth</span><input id="warmLvl" class="form-range" type="range" min="-1" max="1" step="0.05" value="0"></label></section>
 <section id="dyeRow" hidden><h6><i class="fa-solid fa-palette"></i>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
@@ -536,7 +538,16 @@ async function setEnvMap(path) {
 // burnt a bright spot onto it. Every light with a reach is a game light, so the shader's falloff is replaced.
 THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace(
   'float distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );',
-  'if ( cutoffDistance > 0.0 ) return pow( saturate( 1.0 - lightDistance / cutoffDistance ), decayExponent );\n\tfloat distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );');
+  'if ( cutoffDistance > 0.0 ) return decayExponent < 0.0 ? gameFalloff( lightDistance, cutoffDistance, - decayExponent ) : pow( saturate( 1.0 - lightDistance / cutoffDistance ), decayExponent );\n\tfloat distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );');
+// Light model "Game": the falloff of the game's point and spot light shaders (pointlighting.shpk: m_Attenuation),
+// with each light's own values from its scene file, checked against the engine's live lights (LightDump):
+// strength / (F · distance ^ n), capped at full strength, n the falloff exponent (2 or 3) and F the falloff factor.
+// The light ends where that is 1/51 of the strength (the reach the engine computes); the game fades it out there
+// with a small texture, (1 - (d / reach)^4)^2 stands in. Packed into one number, as three.js has a single decay:
+// -(n · 1000 + F).
+THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace('float getDistanceAttenuation(',
+  'float gameFalloff( float d, float reach, float packed ) { float n = floor( packed / 1000.0 ); return min( 1.0, 1.0 / ( max( packed - n * 1000.0, 1e-3 ) * pow( max( d, 1e-3 ), n ) ) ) * pow2( saturate( 1.0 - pow2( pow2( d / reach ) ) ) ); }\nfloat getDistanceAttenuation(');
+if (!THREE.ShaderChunk.lights_pars_begin.includes('gameFalloff(')) console.warn('game light falloff: three.js changed, not applied');
 // Lamps (every lamp but the few shadow lamps): not three.js lights but rows of a small table (a float texture) that
 // every shader loops over. three.js writes each of its lights into every shader, so with dozens of lamps the
 // shaders grew huge: seconds to build (and Firefox builds them while the page waits), and built again whenever the
@@ -587,7 +598,7 @@ for ( int i = 0; i < ${MAX_LAMPS}; i ++ ) {
 	if ( ld >= lpA.w ) continue;
 	vec4 lpB = texelFetch( lamps.tex, ivec2( 1, i ), 0 );
 	lampLight.direction = lv / max( ld, 1e-4 );
-	la *= pow( saturate( 1.0 - ld / lpA.w ), lpB.w );
+	la *= lpB.w < 0.0 ? gameFalloff( ld, lpA.w, - lpB.w ) : pow( saturate( 1.0 - ld / lpA.w ), lpB.w );
 	if ( lpC.w > - 1.5 ) la *= smoothstep( lpC.w, texelFetch( lamps.tex, ivec2( 3, i ), 0 ).x, dot( lampLight.direction, normalize( ( viewMatrix * vec4( lpC.xyz, 0.0 ) ).xyz ) ) );
 	lampLight.color = lpB.rgb * la;
 	RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
@@ -600,6 +611,21 @@ const AMBIENT_SCALE = 4.8, ENV_SCALE = 0.35;
 // The house fixtures' lights (windows, ceiling lamps) read too directional at full strength next to the game,
 // which looks flatter: they get half strength, and the ambient probe makes up the difference.
 const ROOM_DIRECT = 0.5;
+// Light model "Game": light strength as the engine has it, (colour × intensity)² (a white window of intensity 10 is
+// 100, a lantern of intensity 0.75 is 0.56), times one scale to three.js units. The Room level then works as the
+// game's light level: it switches only the house's ceiling lights (one big light per floor); ambient light and
+// windows stay as they are. "Classic" is the earlier tuning (every lamp fading over a fixed reach).
+const GAME_LIGHT = 2;
+// With the lights at the game's strengths, the room's ambient light (its probe) is much weaker than the earlier
+// tuning had it: in game, at the darkest light level and at night, a room is lit almost only by its lamps.
+// Reflections are dimmed where little light falls, as the game's final shading pass does (bg_composite.shpk: the
+// reflection times 0.35 + 0.65 × the direct light there); here by the light level as a whole. One exposure for
+// everything keeps the lights' ratios as the game has them.
+const GAME_AMBIENT = 0.1, GAME_REFLECT = 0.4, GAME_EXPOSURE = 2.2;  // matched to in-game screenshots of a kitchen at night, both light levels
+let lightModel = localStorage.getItem('lightModel') === 'classic' ? 'classic' : 'game';
+// Time of day (Light model Game): the windows' lights follow the time in game (the engine's TimeAdjusted lights):
+// daylight by day, nothing at night.
+let night = localStorage.getItem('night') === '1';
 // Placed lamps: at full strength their light swamped the room long before their shades and bulbs looked as bright as
 // in game. Their light gets a quarter of their glow (0.15 against 0.6).
 const FURN_DIRECT = 0.15;
@@ -612,18 +638,25 @@ let lit = localStorage.getItem('lit') === '1';
 const EXPOSURE = 1.0;
 for (const id of ['roomLvl', 'furnLvl', 'warmLvl']) $(id).value = localStorage.getItem(LVL_KEY[id]) ?? (id === 'warmLvl' ? 0 : 1);
 function applyLighting() {
-  const room = +$('roomLvl').value, furn = +$('furnLvl').value;
-  for (const l of gameLights) l.userData.level = l.userData.baseIntensity * (l.userData.room ? room * ROOM_DIRECT : furn * FURN_DIRECT);  // lampsStep puts it in the lamp table
+  const room = +$('roomLvl').value, furn = +$('furnLvl').value, gm = lightModel === 'game';
+  for (const l of gameLights) {
+    useLightModel(l);
+    const u = l.userData;
+    u.level = u.baseIntensity * (gm && !l.isRectAreaLight ? (u.room ? room : furn)
+      : gm ? (night ? 0 : ROOM_DIRECT)  // windows: not part of the light level, but of the time of day
+      : u.room ? room * ROOM_DIRECT : furn * FURN_DIRECT);  // lampsStep puts it in the lamp table
+  }
   for (const m of glowMats) m.emissiveIntensity = lit ? m.userData.glow * GLOW_SCALE * furn : 0;
-  probe.visible = lit && hasProbe; probe.intensity = AMBIENT_SCALE * room;
+  probe.visible = lit && hasProbe; probe.intensity = gm ? GAME_AMBIENT : AMBIENT_SCALE * room;  // the game's light level leaves the ambient light alone
   hemi.visible = !lit || !hasProbe;  // no probe (no shell): fall back to a neutral fill
   hemi.intensity = lit ? 0.6 * room : 1.8;
   hemi.color.set(lit ? 0xfff2e0 : 0xffffff); hemi.groundColor.set(lit ? 0x3a3530 : 0x555560);
   sun.visible = !lit;
   scene.environment = roomEnv ?? neutralEnv;
-  scene.environmentIntensity = roomEnv ? (lit ? room : 1) * ENV_SCALE : 0.5;
+  scene.environmentIntensity = roomEnv ? (!lit ? 1 : gm ? (0.35 + 0.65 * Math.min(room, 1)) * GAME_REFLECT : room) * ENV_SCALE : 0.5;
+  $('lightModel').value = lightModel; $('timeOfDay').value = night ? 'night' : 'day'; $('timeRow').hidden = !gm;
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
-  renderer.toneMappingExposure = lit ? EXPOSURE : 1;
+  renderer.toneMappingExposure = lit ? (gm ? GAME_EXPOSURE : EXPOSURE) : 1;
   LAMPS.warmth = lit ? +$('warmLvl').value : 0;
   $('lit').classList.toggle('on', lit); $('expoRow').hidden = !lit;
 }
@@ -639,13 +672,41 @@ function setupGameLight(l, room) {
     * (l.isRectAreaLight ? 0.7 / Math.max(l.width * l.height, 0.01) : 1);
   l.distance = Math.max(2, (g.range || 1) * RANGE_SCALE);
   l.decay = g.attenuation || 2;  // the game's attenuation exponent (see the falloff above)
+  // A copy of a light works both models out again, from the light's own colour and cone as loaded (kept in userData,
+  // which copies carry along; the light itself may be showing the other model).
+  delete l.userData.classic; delete l.userData.gameModel;
+  if (l.userData.srcColor) l.color.fromArray(l.userData.srcColor); else l.userData.srcColor = l.color.toArray();
+  if (l.isSpotLight) { if (l.userData.srcAngle) l.angle = l.userData.srcAngle; else l.userData.srcAngle = l.angle; }
   if (l.isSpotLight) {  // after cloning, point the light at its own (cloned) target child again
     let t = l.children.find(c => !c.isLight);
     if (!t) { t = new THREE.Object3D(); t.position.set(0, 0, -1); l.add(t); }
     l.target = t; l.penumbra = 0.5;
   }
   gameLights.push(l);
+  useLightModel(l);
 }
+/** Put a game light into the chosen light model (see GAME_LIGHT): its strength, colour, reach and falloff. */
+function useLightModel(l) {
+  const u = l.userData, g = u.game || {};
+  if (!u.classic) u.classic = {intensity: u.baseIntensity, color: l.color.clone(), distance: l.distance, decay: l.decay,
+                               angle: l.angle, penumbra: l.penumbra};
+  if (!u.gameModel && !l.isRectAreaLight) {
+    // The game's colour is in gamma 2 (the glb's is sRGB-linear): back to the file's colour, then squared.
+    const c = u.classic.color.clone().convertLinearToSRGB(), I = g.intensity ?? 1, F = Math.max(g.range || 1, 1e-3), n = g.attenuation || 2;
+    const color = new THREE.Color(c.r * c.r, c.g * c.g, c.b * c.b), peak = Math.max(color.r, color.g, color.b, 1e-4);
+    color.multiplyScalar(1 / peak);  // strength carries the brightness, so the shadow lamps' colour stays 0–1
+    const S = I * I * peak;
+    u.gameModel = {intensity: S * GAME_LIGHT, color, distance: Math.max(0.5, Math.pow(S * 51 / F, 1 / n)), decay: -(n * 1000 + Math.min(F, 999)),
+      angle: THREE.MathUtils.degToRad(THREE.MathUtils.clamp(g.cone ?? 45, 1, 89)),
+      penumbra: THREE.MathUtils.clamp((g.soft ?? 0.5) / Math.max(g.cone ?? 45, 1), 0, 1)};
+  }
+  const m = lightModel === 'game' && u.gameModel ? u.gameModel : u.classic;
+  u.baseIntensity = m.intensity; l.color.copy(m.color); l.distance = m.distance; l.decay = m.decay;
+  if (l.isSpotLight) { l.angle = m.angle; l.penumbra = m.penumbra; }
+  if (l.castShadow) { l.shadow.camera.far = Math.max(l.distance, 5); l.shadow.camera.updateProjectionMatrix(); }
+}
+$('timeOfDay').onchange = e => { night = e.target.value === 'night'; localStorage.setItem('night', night ? '1' : '0'); applyLighting(); };
+$('lightModel').onchange = e => { lightModel = e.target.value; localStorage.setItem('lightModel', lightModel); shadows.dirty = true; applyLighting(); };
 $('lit').onclick = e => { e.currentTarget.blur(); toggleLit(); };
 for (const id of ['roomLvl', 'furnLvl', 'warmLvl']) $(id).oninput = () => { localStorage.setItem(LVL_KEY[id], $(id).value); applyLighting(); };
 $('warmLvl').ondblclick = () => { $('warmLvl').value = 0; $('warmLvl').oninput(); };

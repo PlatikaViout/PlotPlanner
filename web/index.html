@@ -386,46 +386,64 @@ void RE_Direct_Physical(`).replace(
 	#endif`);
 // Shadows on characters: the game filters its light shadows with many taps, and its skin blur softens them further,
 // so a strand's shadow on a face is a soft shade, not a hard band. Characters sample the shadow at three widths.
-const charaShadows = () => 'float charaSelf = charaSelfShadow();\n' + THREE.ShaderChunk.lights_fragment_begin.replace('getPointLightInfo( pointLight, geometryPosition, directLight );', 'getPointLightInfo( pointLight, geometryPosition, directLight );\n\t\tif ( distance( pointLight.position, charaShadowLight ) < 0.05 ) directLight.color *= charaSelf;').replaceAll('getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar )',
+const charaShadows = () => CHARA_SELF.map((_, i) => `float charaSelf${i} = charaSelfShadow( charaShadowMap${i}, vCharaShadow${i}, charaShadowOn${i} );\n`).join('') + THREE.ShaderChunk.lights_fragment_begin
+  .replace('getPointLightInfo( pointLight, geometryPosition, directLight );', 'getPointLightInfo( pointLight, geometryPosition, directLight );\n\t\t' + charaSelfLines('pointLight.position', 'View'))
+  .replace('lampLight.color = lpB.rgb * la;', 'lampLight.color = lpB.rgb * la;\n\t' + charaSelfLines('lpA.xyz', 'World')).replaceAll('getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar )',
   '( getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar ) + getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius * 2.5, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar ) + getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius * 5.0, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar ) ) / 3.0');
 const HAIR_TANGENT = 'anisotropyB';  // the strand's direction on the game's hair (its textures run along v)
-// The character's own shadows: the game's ceiling lights shadow characters (their CharacterShadows flag), so the
-// head shades the chest and the hair the face. The house's shadow maps are redrawn only when furniture moves, so the
-// character gets its own small one, redrawn each frame: its depth seen from the strongest shadow light near it, used
-// on the character's materials for that light (charaShadowStep).
-const CHARA_SELF = {map: {value: null}, matrix: {value: new THREE.Matrix4()}, light: {value: new THREE.Vector3()}, on: {value: 0}};
-const CHARA_SELF_VS = `uniform mat4 charaShadowMatrix; varying vec4 vCharaShadow;\n`;
-const CHARA_SELF_FS = `uniform sampler2D charaShadowMap; uniform mat4 charaShadowMatrix; uniform vec3 charaShadowLight; uniform float charaShadowOn; varying vec4 vCharaShadow;
-float charaSelfShadow() {
-	if ( charaShadowOn < 0.5 ) return 1.0;
-	vec3 p = vCharaShadow.xyz / vCharaShadow.w * 0.5 + 0.5;
+// The character's own shadows: the game's ceiling lights and many lamps shadow characters (their CharacterShadows
+// flag: the kitchen's pendant spots too), so the head shades the chest and the hair the face. The house's shadow
+// maps are redrawn only when furniture moves, so the character gets its own small ones, redrawn each frame: its
+// depth seen from the two lights that light it most, used on the character's materials for those lights.
+const CHARA_SLOTS = 2;
+const CHARA_SELF = Array.from({length: CHARA_SLOTS}, () => ({map: {value: null}, matrix: {value: new THREE.Matrix4()},
+  view: {value: new THREE.Vector3()}, world: {value: new THREE.Vector3()}, on: {value: 0}}));
+const charaSelfUniforms = () => Object.fromEntries(CHARA_SELF.flatMap((u, k) => [[`charaShadowMap${k}`, u.map], [`charaShadowMatrix${k}`, u.matrix],
+  [`charaShadowView${k}`, u.view], [`charaShadowWorld${k}`, u.world], [`charaShadowOn${k}`, u.on]]));
+const CHARA_SELF_VS = CHARA_SELF.map((_, k) => `uniform mat4 charaShadowMatrix${k}; varying vec4 vCharaShadow${k};\n`).join('');
+const CHARA_SELF_VERT = CHARA_SELF.map((_, k) => `vCharaShadow${k} = charaShadowMatrix${k} * charaShadowAt;`).join('\n');
+const CHARA_SELF_FS = CHARA_SELF.map((_, k) => `uniform sampler2D charaShadowMap${k}; uniform vec3 charaShadowView${k}, charaShadowWorld${k}; uniform float charaShadowOn${k}; varying vec4 vCharaShadow${k};\n`).join('') + `
+float charaSelfShadow( sampler2D map, vec4 coord, float on ) {
+	if ( on < 0.5 ) return 1.0;
+	vec3 p = coord.xyz / coord.w * 0.5 + 0.5;
 	if ( any( lessThan( p, vec3( 0.0 ) ) ) || any( greaterThan( p, vec3( 1.0 ) ) ) ) return 1.0;
-	vec2 t = 1.5 / vec2( textureSize( charaShadowMap, 0 ) );
+	vec2 t = 2.5 / vec2( textureSize( map, 0 ) );
 	float lit = 0.0;
-	for ( int x = - 2; x <= 2; x ++ ) for ( int y = - 2; y <= 2; y ++ ) lit += step( p.z - 0.002, textureLod( charaShadowMap, p.xy + vec2( x, y ) * t, 0.0 ).r );
+	for ( int x = - 2; x <= 2; x ++ ) for ( int y = - 2; y <= 2; y ++ ) lit += step( p.z - 0.002, textureLod( map, p.xy + vec2( x, y ) * t, 0.0 ).r );
 	return lit / 25.0;
 }
 `;
-const charaShadow = {target: null, cam: new THREE.PerspectiveCamera(30, 1, 0.1, 10), depthMats: new Map(), at: new THREE.Vector3(), lp: new THREE.Vector3()};
+const charaSelfLines = (pos, k) => CHARA_SELF.map((_, i) => `if ( distance( ${pos}, charaShadow${k}${i} ) < 0.05 ) ${k === 'View' ? 'directLight' : 'lampLight'}.color *= charaSelf${i};`).join('\n\t\t');
+const charaShadow = {slots: CHARA_SELF.map(() => ({target: null, cam: new THREE.PerspectiveCamera(30, 1, 0.1, 10)})), depthMats: new Map(),
+  at: new THREE.Vector3(), lp: new THREE.Vector3(), td: new THREE.Vector3()};
+/** How much of a light reaches `at` (its strength times its falloff and spot cone), for picking the lights to shadow. */
+function lightAt(l, at) {
+  const p = l.getWorldPosition(charaShadow.lp), d = Math.max(p.distanceTo(at), 0.05);
+  if (d >= l.distance) return 0;
+  let a;
+  if (l.decay < 0) { const pk = -l.decay, n = Math.floor(pk / 1000), F = Math.max(pk - n * 1000, 1e-3);
+    a = Math.min(1, 1 / (F * d ** n)) * (1 - (d / l.distance) ** 4) ** 2; }
+  else a = Math.max(0, 1 - d / l.distance) ** l.decay;
+  if (l.isSpotLight) {
+    const dir = charaShadow.td.copy(at).sub(p).normalize(), axis = l.target.getWorldPosition(new THREE.Vector3()).sub(p).normalize();
+    a *= THREE.MathUtils.smoothstep(dir.dot(axis), Math.cos(l.angle), Math.cos(l.angle * (1 - l.penumbra)));
+  }
+  return a * (l.userData.level ?? l.userData.baseIntensity ?? l.intensity) * Math.max(l.color.r, l.color.g, l.color.b);
+}
 function charaShadowStep() {
-  CHARA_SELF.on.value = 0;
+  for (const u of CHARA_SELF) u.on.value = 0;
   if (!lit || !chara.root?.visible || charaShadow.off) return;
   const at = chara.root.getWorldPosition(charaShadow.at); at.y += 0.9;  // the body's middle
-  let best = null, bestD = Infinity;
-  for (const l of shadows.casters) {
-    if (!l.castShadow || !l.visible || !(l.intensity > 0)) continue;
-    if (l.getWorldPosition(charaShadow.lp).y < at.y + 1) continue;  // above her head: the floor below's light is closer to her middle, but behind the floor
-    const d = charaShadow.lp.distanceTo(at);
-    if (d < bestD && d < l.distance) { bestD = d; best = l; }
+  const floorY = chara.root.position.y + 0.2, picks = [];
+  for (const l of gameLights) {
+    if (l.isRectAreaLight || !(l.isPointLight || l.isSpotLight)) continue;  // windows don't shadow characters
+    if (l.castShadow ? !l.visible : false) continue;
+    if (l.getWorldPosition(charaShadow.lp).y < floorY) continue;  // a lower floor's light: behind the floor
+    const s = lightAt(l, at);
+    if (s > 0.02) picks.push([s, l]);
   }
-  if (!best) return;
-  const lp = best.getWorldPosition(charaShadow.lp), sc = charaShadow.cam;
-  if (!charaShadow.target) {
-    charaShadow.target = new THREE.WebGLRenderTarget(2048, 2048);  // high resolution: it covers only the character (about 1 mm per pixel)
-    charaShadow.target.depthTexture = new THREE.DepthTexture(2048, 2048, THREE.FloatType);
-  }
-  sc.position.copy(lp); sc.lookAt(at);
-  sc.near = Math.max(0.05, bestD - 1.4); sc.far = bestD + 1.4; sc.fov = THREE.MathUtils.radToDeg(2 * Math.atan(1.25 / bestD)); sc.updateProjectionMatrix(); sc.updateMatrixWorld();
+  picks.sort((a, b) => b[0] - a[0]);
+  cam.updateMatrixWorld();
   const swapped = [];
   chara.root.traverse(o => {
     if (!o.isMesh) return;
@@ -436,15 +454,27 @@ function charaShadowStep() {
     swapped.push([o, m]); o.material = dm;
   });
   const rt = renderer.getRenderTarget(), ac = renderer.autoClear;
-  try { renderer.setRenderTarget(charaShadow.target); renderer.autoClear = true; renderer.render(chara.root, sc); }
-  finally {
+  try {
+    renderer.autoClear = true;
+    picks.slice(0, CHARA_SLOTS).forEach(([, l], k) => {
+      const slot = charaShadow.slots[k], u = CHARA_SELF[k], sc = slot.cam;
+      if (!slot.target) {  // high resolution: it covers only the character (about 1 mm per pixel)
+        slot.target = new THREE.WebGLRenderTarget(2048, 2048);
+        slot.target.depthTexture = new THREE.DepthTexture(2048, 2048, THREE.FloatType);
+      }
+      const lp = l.getWorldPosition(charaShadow.lp), d = lp.distanceTo(at);
+      sc.position.copy(lp); sc.lookAt(at);
+      sc.near = Math.max(0.05, d - 1.4); sc.far = d + 1.4; sc.fov = THREE.MathUtils.radToDeg(2 * Math.atan(1.25 / Math.max(d, 0.6))); sc.updateProjectionMatrix(); sc.updateMatrixWorld();
+      renderer.setRenderTarget(slot.target); renderer.render(chara.root, sc);
+      u.map.value = slot.target.depthTexture;
+      u.matrix.value.multiplyMatrices(sc.projectionMatrix, sc.matrixWorldInverse);
+      u.world.value.copy(lp); u.view.value.copy(lp).applyMatrix4(cam.matrixWorldInverse);  // where three.js puts the light: view space
+      u.on.value = 1;
+    });
+  } finally {
     renderer.setRenderTarget(rt); renderer.autoClear = ac;
     for (const [o, m] of swapped) { if (m) o.material = m; else o.visible = true; }
   }
-  CHARA_SELF.map.value = charaShadow.target.depthTexture;
-  CHARA_SELF.matrix.value.multiplyMatrices(sc.projectionMatrix, sc.matrixWorldInverse);
-  cam.updateMatrixWorld(); CHARA_SELF.light.value.copy(lp).applyMatrix4(cam.matrixWorldInverse);  // where three.js puts the light: view space
-  CHARA_SELF.on.value = 1;
 }
 function maskCharacter(root) {
   root.traverse(m => {
@@ -458,13 +488,14 @@ function maskCharacter(root) {
       mat.onBeforeCompile = (sh, r) => {
         before.call(mat, sh, r);
         sh.uniforms.charaMask = CHARA_MASK;
-        Object.assign(sh.uniforms, {charaShadowMap: CHARA_SELF.map, charaShadowMatrix: CHARA_SELF.matrix, charaShadowLight: CHARA_SELF.light, charaShadowOn: CHARA_SELF.on});
-        sh.vertexShader = CHARA_SELF_VS + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n\tvCharaShadow = charaShadowMatrix * ( modelMatrix * vec4( transformed, 1.0 ) + vec4( normalize( mat3( modelMatrix ) * objectNormal ) * 0.012, 0.0 ) );');  // pushed out 12 mm along the normal: surfaces at a grazing angle to the light don\'t shadow themselves
+        Object.assign(sh.uniforms, charaSelfUniforms());
+        // Pushed out 12 mm along the normal: surfaces at a grazing angle to the light don't shadow themselves.
+        sh.vertexShader = CHARA_SELF_VS + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n\tvec4 charaShadowAt = modelMatrix * vec4( transformed, 1.0 ) + vec4( normalize( mat3( modelMatrix ) * objectNormal ) * 0.012, 0.0 );\n' + CHARA_SELF_VERT);
         sh.fragmentShader = CHARA_SELF_FS + sh.fragmentShader;
         sh.fragmentShader = 'uniform float charaMask;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;' + (soft ? '\n if ( charaMask == 0.0 ) gl_FragColor.a = - 1.0;  // skin, for the skin blur (SSS)' : ''))
           .replace('#include <lights_physical_pars_fragment>', charaShading()).replace('#include <lights_fragment_begin>', charaShadows());  // built now: the lamp table and camera light are patched in after this point
       };
-      mat.customProgramCacheKey = () => 'charaMask3' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + key.call(mat);
+      mat.customProgramCacheKey = () => 'charaMask4' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + key.call(mat);
       mat.needsUpdate = true;
     }
   });

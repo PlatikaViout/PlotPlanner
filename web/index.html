@@ -29,7 +29,7 @@ canvas{display:block}
 .form-select,.form-control{background-color:var(--chrome-2);border-color:var(--line)}
 .form-select:focus,.form-control:focus{border-color:var(--accent);box-shadow:none}
 #hLevels{display:flex;margin:.6rem 0 .5rem} #hLevels .btn{flex:1;border-color:var(--line);white-space:nowrap;--bs-btn-padding-x:.3rem}
-#expoRow label{display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%} #expoRow .form-range{flex:1} #expoRow label>span{flex:none;width:4.8rem}
+#expoRow label{display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%} #expoRow .form-range{flex:1} #expoRow label>span{flex:none;width:6.2rem} #lightMore{color:var(--accent);text-decoration:none} #lightMore:hover{text-decoration:underline}
 .form-range::-webkit-slider-thumb{background:var(--accent)} .form-range::-moz-range-thumb{background:var(--accent)}
 #dyeNow{display:inline-block;width:.9rem;height:.9rem;vertical-align:-.15rem;margin-right:.35rem;box-shadow:0 0 0 1px #000}
 #dyeRow .btn-tool{border-color:var(--line)}
@@ -78,6 +78,11 @@ canvas{display:block}
 #gameDlg .btn-tool{border-color:var(--line)}
 #settings{position:fixed;top:calc(var(--top) + 4px);right:.5rem;width:300px;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);
   padding:.7rem .8rem .8rem;z-index:8;box-shadow:0 8px 24px #0008}
+#setTabs{display:flex;border-bottom:1px solid var(--line);margin:-.2rem -.8rem .7rem}
+#setTabs .tab{flex:1;border:0;background:none;color:var(--bs-secondary-color);padding:.35rem 0;font-size:.82rem;border-bottom:2px solid transparent}
+#setTabs .tab.on{color:var(--bs-body-color);border-bottom-color:var(--accent)}
+#setBody{max-height:calc(100vh - var(--top) - 5rem);overflow:auto;margin-right:-.4rem;padding-right:.4rem}
+#settings label:has(.form-range){display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%;font-size:.8rem} #settings .form-range{flex:1} #settings label:has(.form-range)>span{flex:none;width:6.2rem}
 #settings h6{font-size:.85rem;font-weight:600;margin:0 0 .55rem} #settings .set-label{font-size:.78rem;color:var(--bs-secondary-color);margin:.6rem 0 .3rem} #settings h6+.set-label{margin-top:0} #settings h6 i{color:var(--accent);width:1.2em;margin-right:.3rem;text-align:center}
 #themes{display:grid;grid-template-columns:repeat(4,1fr);gap:.35rem}
 #themes button{border:1px solid transparent;background:none;color:var(--bs-secondary-color);font-size:.72rem;padding:.35rem .1rem .25rem;border-radius:2px;line-height:1.2}
@@ -122,18 +127,9 @@ canvas{display:block}
 <label for="hFloor">Floor</label><select id="hFloor" class="form-select form-select-sm"></select>
 <label for="hLight">Lights</label><select id="hLight" class="form-select form-select-sm" title="Ceiling lights on this floor"></select></div>
 <div id="houseStat" class="small text-body-secondary mt-1"></div></section>
-<section id="expoRow" hidden><h6><i class="fa-regular fa-lightbulb"></i>Lighting</h6><label title="The house's ceiling lights, like the in-game light level (Light model Classic: house lights and ambient light)"><span>Room</span><input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
-<label title="Game: lights as the game's engine has them: strength (colour × intensity)², each light's own falloff, and Room works as the in-game light level (it switches the ceiling lights only). Classic: the earlier look, every lamp fading over a fixed reach."><span>Light model</span><select id="lightModel" class="form-select form-select-sm"><option value="game">Game</option><option value="classic">Classic</option></select></label>
+<section id="expoRow" hidden><h6><i class="fa-regular fa-lightbulb"></i>Lighting</h6><label title="Light level, as the game's setting: 0 is the house lights off, 5 a brightly lit room. It sets Room, Ambient and Contrast under Settings → Lighting, where everything can be fine-tuned."><span>Brightness <b id="brightV"></b></span><input id="bright" class="form-range" type="range" min="0" max="5" step="1" value="3"></label>
 <label id="timeRow" title="Window light: daylight by day, none at night, as the windows follow the time of day in game"><span>Time of day</span><select id="timeOfDay" class="form-select form-select-sm"><option value="day">Day</option><option value="night">Night</option></select></label>
-<label title="Lamps and glowing parts of furniture"><span>Furniture</span><input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
-<label title="Ambient light: the room's even fill, which stands in for light bouncing around. It follows the Room level (a little stays with the room lights off); this scales it. Raising it brightens shadows and dark corners while lit surfaces barely change. The middle is the game's level; double-click to reset."><span>Ambient</span><input id="ambLvl" class="form-range" type="range" min="0" max="3" step="0.05" value="1"></label>
-<label title="Colour of the light: right is warmer (more golden), left cooler (bluer). The middle is the game's own colours. Double-click to reset."><span>Warmth</span><input id="warmLvl" class="form-range" type="range" min="-1" max="1" step="0.05" value="0"></label>
-<div id="toneBox" class="small text-body-secondary mt-1" title="Fine-tuning of the picture, Light model Game. The middle is the fitted value; double-click a slider to reset it.">Tone</div>
-<label title="Exposure: overall brightness, in stops (each doubles or halves the light)"><span>Exposure <b id="toneExpoV"></b></span><input id="toneExpo" class="form-range" type="range" min="-2" max="2" step="0.05" value="0"></label>
-<label title="Contrast: spread between darks and brights, about middle grey"><span>Contrast <b id="toneConV"></b></span><input id="toneCon" class="form-range" type="range" min="-0.5" max="0.5" step="0.02" value="0"></label>
-<label title="Saturation: strength of colour; left toward grey"><span>Saturation <b id="toneSatV"></b></span><input id="toneSat" class="form-range" type="range" min="-1" max="1" step="0.02" value="0"></label>
-<label title="Gamma: lifts or deepens the darks and mid-tones, leaving black and white in place; right is darker"><span>Gamma <b id="toneGamV"></b></span><input id="toneGam" class="form-range" type="range" min="-0.4" max="0.4" step="0.01" value="0"></label>
-<label title="Highlight roll-off: how much bright light is compressed before it reaches white. Left (none) keeps the most dynamic range, as the game's screenshots have; right compresses the brights for a flatter picture"><span>Highlights <b id="toneHlV"></b></span><input id="toneHl" class="form-range" type="range" min="0" max="1" step="0.02" value="0"></label></section>
+<button id="lightMore" class="btn btn-link btn-sm p-0 small" title="Room, furniture, ambient and colour levels, and the tone of the picture">Fine-tune in Settings…</button></section>
 <section id="dyeRow" hidden><h6><i class="fa-solid fa-palette"></i>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
 <div id="dyes" hidden></div></section>
 <section id="fxRow" hidden><h6><i class="fa-solid fa-fire"></i>Effect</h6><div class="form-check form-switch small"><input id="fxItem" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxItem" title="This item's flames, steam, glows or screen. Off: not drawn. Effects the game lets you switch (steam on a meal, a lamp's glow) start off.">Show this item's effect</label></div></section>
@@ -156,7 +152,7 @@ canvas{display:block}
   <button id="pvPlace" class="btn btn-tool btn-sm" title="Place it in the house (Enter)"><i class="fa-solid fa-plus"></i> Place</button>
   <button id="pvClose" class="btn btn-tool btn-sm" title="Back to the house (Esc)"><i class="fa-solid fa-xmark"></i></button></div></div>
 <footer id="foot"><span id="stat">Loading…</span><span id="pick">Click an item to select it.</span><span id="fps" title="Frames per second. &quot;Idle&quot;: nothing is happening, so the view is only drawn a few times a second">– fps</span><span>Game version <span id="gameVer">–</span> · <button id="gameBtn" title="Use a different game folder">change folder</button></span></footer>
-<div id="settings" hidden><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div>
+<div id="settings" hidden><div id="setTabs"><button class="tab on" data-tab="general">General</button><button class="tab" data-tab="gfx">Graphics</button><button class="tab" data-tab="light">Lighting</button></div><div id="setBody"><div class="set-pane" data-pane="general"><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div>
 <h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
 <div class="set-label">View</div>
 <div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
@@ -164,7 +160,7 @@ canvas{display:block}
 <div class="btn-group w-100"><button id="moveStd" class="btn btn-tool btn-sm" title="The game's default: W and S run forward and back up, A and D turn (or strafe while you hold the right mouse button), Q and E strafe. Holding the right button while moving turns her to where the camera looks; dragging with the left button looks around without turning her.">Standard</button><button id="moveLegacy" class="btn btn-tool btn-sm" title="She runs the way you press, relative to the camera, and turns to face it: S runs toward the camera, A and D run across the screen.">Legacy</button></div>
 <div class="form-check form-switch mt-2 small"><input id="keepIn" class="form-check-input" type="checkbox"><label class="form-check-label" for="keepIn" title="Walking, jumping or falling out of the house puts you back inside. Turn it off to walk on items built outside the walls (nightclubs and other out-of-bounds builds).">Keep me inside the house</label></div>
 <div class="form-check form-switch mt-1 small"><input id="autorunKeys" class="form-check-input" type="checkbox"><label class="form-check-label" for="autorunKeys" title="As in the game: the middle mouse button or Num Lock keeps you running forward until you press it again (or W or S). Turn it off if you click the middle button by accident.">Autorun (middle mouse button, Num Lock)</label></div>
-<h6 class="mt-3"><i class="fa-solid fa-gauge-high"></i>Frame rate limit</h6>
+</div><div class="set-pane" data-pane="gfx" hidden><h6><i class="fa-solid fa-gauge-high"></i>Frame rate limit</h6>
 <div id="fpsCaps" class="btn-group w-100" title="Fewer frames per second keep the computer cooler and quieter"></div>
 <div class="form-check form-switch mt-2 small"><input id="autoRes" class="form-check-input" type="checkbox"><label class="form-check-label" for="autoRes" title="When the graphics card can't keep up with the frame rate limit, the 3D view is drawn at a lower resolution (down to half), and back up when there's room. Menus and text stay sharp.">Dynamic resolution</label></div>
 <h6 class="mt-3"><i class="fa-regular fa-image"></i>Textures</h6>
@@ -175,7 +171,18 @@ canvas{display:block}
 <h6 class="mt-3"><i class="fa-solid fa-circle-half-stroke"></i>Shadows</h6>
 <div class="form-check form-switch small"><input id="shadowsOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="shadowsOn" title="With Lighting on, the strongest lamps near you cast shadows, as in the game. Turn it off on a slower computer.">Lamps cast shadows</label></div>
 <h6 class="mt-3"><i class="fa-solid fa-fire"></i>Effects</h6>
-<div class="form-check form-switch small"><input id="fxOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxOn" title="Flames on candles and fireplaces, running water on waterfalls and fountains, glows: the game's effects, animated. Off: the view can rest when nothing happens.">Flames, water and glows</label></div></div>
+<div class="form-check form-switch small"><input id="fxOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxOn" title="Flames on candles and fireplaces, running water on waterfalls and fountains, glows: the game's effects, animated. Off: the view can rest when nothing happens.">Flames, water and glows</label></div></div><div class="set-pane" data-pane="light" hidden><h6><i class="fa-regular fa-lightbulb"></i>Light levels</h6>
+<label title="The house's ceiling lights, like the in-game light level. Brightness sets it; double-click to go back to that."><span>Room <b id="roomLvlV"></b></span><input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
+<label title="Lamps and glowing parts of furniture. Double-click to reset."><span>Furniture <b id="furnLvlV"></b></span><input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
+<label title="Ambient light: the room's even fill, which stands in for light bouncing around. It follows the Room level (a little stays with the room lights off); this scales it. Raising it brightens shadows and dark corners while lit surfaces barely change. Brightness sets it; double-click to go back to that."><span>Ambient <b id="ambLvlV"></b></span><input id="ambLvl" class="form-range" type="range" min="0" max="4" step="0.05" value="1"></label>
+<label title="Colour of the light: right is warmer (more golden), left cooler (bluer). 0 is the game's own colours. Double-click to reset."><span>Warmth <b id="warmLvlV"></b></span><input id="warmLvl" class="form-range" type="range" min="-1" max="1" step="0.05" value="0"></label>
+<h6 class="mt-3"><i class="fa-solid fa-sliders"></i>Tone</h6>
+<label title="Exposure: overall brightness, in stops (each doubles or halves the light)"><span>Exposure <b id="toneExpoV"></b></span><input id="toneExpo" class="form-range" type="range" min="-2" max="2" step="0.05" value="0"></label>
+<label title="Contrast: spread between darks and brights, about middle grey"><span>Contrast <b id="toneConV"></b></span><input id="toneCon" class="form-range" type="range" min="-0.5" max="0.5" step="0.01" value="0"></label>
+<label title="Saturation: strength of colour; left toward grey"><span>Saturation <b id="toneSatV"></b></span><input id="toneSat" class="form-range" type="range" min="-1" max="1" step="0.02" value="0"></label>
+<label title="Gamma: lifts or deepens the darks and mid-tones, leaving black and white in place; right is darker"><span>Gamma <b id="toneGamV"></b></span><input id="toneGam" class="form-range" type="range" min="-0.4" max="0.4" step="0.01" value="0"></label>
+<label title="Highlight roll-off: how much bright light is compressed before it reaches white. Left (none) keeps the most dynamic range, as the game's screenshots have; right compresses the brights for a flatter picture"><span>Highlights <b id="toneHlV"></b></span><input id="toneHl" class="form-range" type="range" min="0" max="1" step="0.02" value="0"></label>
+<button id="lightReset" class="btn btn-tool btn-sm w-100 mt-2" title="Every value here back to what Brightness and the defaults give">Reset to defaults</button></div></div></div>
 <div id="drop">Drop a MakePlace save to open it</div>
 <div id="busy" hidden role="status" aria-live="polite"><span class="spinner-border"></span><span id="busyText"></span></div>
 <div id="gameDlg" hidden><div class="box">
@@ -889,7 +896,15 @@ const GAME_AMBIENT = 0.1, GAME_REFLECT = 0.4, GAME_EXPOSURE = 2.95 * 2 ** 0.7;  
 // Light model Game, tuned by eye against the game: Room and Furniture at their middle (1) give these shares of the
 // lights, and the light's colour is this much cooler (Warmth) than the game's own values.
 const GAME_ROOM = 0.55, GAME_FURN = 0.35, GAME_WARMTH = -0.35;
-let lightModel = localStorage.getItem('lightModel') === 'classic' ? 'classic' : 'game';
+const lightModel = 'game';  // the earlier Classic model is gone from the menu; its code paths stay for now
+// Brightness (the Lighting panel, 0-5 like the game's light level) blends between a dark room (0: the house lights
+// off) and a brightly lit one (5), both set up by eye against the game. It sets Room, Ambient and Contrast; everything
+// else starts from LIGHT_DEFAULTS. All of them can be fine-tuned under Settings -> Lighting.
+const LIGHT_DARK = {roomLvl: 0, ambLvl: 2.25, toneCon: 0.06}, LIGHT_BRIGHT = {roomLvl: 1.6, ambLvl: 3, toneCon: 0.04};
+const LIGHT_DEFAULTS = {furnLvl: 1.05, warmLvl: -0.65, toneExpo: 0, toneSat: 0.12, toneGam: 0.18, toneHl: 0.9};
+const BRIGHT_DEFAULT = 3;
+const brightAt = (id, b = +$('bright').value) => +(LIGHT_DARK[id] + (LIGHT_BRIGHT[id] - LIGHT_DARK[id]) * b / 5).toFixed(3);
+const lightDefault = id => id in LIGHT_DARK ? brightAt(id) : LIGHT_DEFAULTS[id];
 // Time of day (Light model Game): the windows' lights follow the time in game (the engine's TimeAdjusted lights):
 // daylight by day, nothing at night.
 let night = localStorage.getItem('night') === '1';
@@ -898,18 +913,20 @@ let night = localStorage.getItem('night') === '1';
 const FURN_DIRECT = 0.15;
 // Saved levels; the furniture level under a new key, as its 100% now means the new balance.
 const LVL_KEY = {roomLvl: 'roomLvl2', furnLvl: 'furnLvl3', warmLvl: 'warmLvl2', ambLvl: 'ambLvl'};  // new keys when their middle changed
+$('bright').value = localStorage.getItem('bright') ?? BRIGHT_DEFAULT; $('brightV').textContent = $('bright').value;
 // The Tone sliders: shared by every lit material (a plain object, so not copied per material) and the output pass.
 for (const [id, k] of [['toneExpo', 'expo'], ['toneCon', 'con'], ['toneSat', 'sat'], ['toneGam', 'gam'], ['toneHl', 'hl']]) {
   const el = $(id), show = () => { TONE[k] = +el.value; $(id + 'V').textContent = (+el.value > 0 ? '+' : '') + (+el.value).toFixed(2); };
-  el.value = localStorage.getItem(id + '2') ?? 0; show();  // '2': offsets from the tuned values (the earlier ones are built in)
+  el.value = localStorage.getItem(id + '2') ?? lightDefault(id); show();  // '2': offsets from the tuned values (the earlier ones are built in)
   el.oninput = () => { localStorage.setItem(id + '2', el.value); show(); };
-  el.ondblclick = () => { el.value = 0; el.oninput(); };
+  el.ondblclick = () => { el.value = lightDefault(id); el.oninput(); };
 }
 let lit = localStorage.getItem('lit') === '1';
 // Two levels, as in game: the room level (house fixtures + ambient; the game's lighting-level setting) and the
 // furniture level (placed lamps and glowing parts, which the game's setting leaves alone).
 const EXPOSURE = 1.0;
-for (const id of ['roomLvl', 'furnLvl', 'warmLvl', 'ambLvl']) $(id).value = localStorage.getItem(LVL_KEY[id]) ?? (id === 'warmLvl' ? 0 : 1);
+const showLvl = id => { $(id + 'V').textContent = (+$(id).value).toFixed(2); };
+for (const id of ['roomLvl', 'furnLvl', 'warmLvl', 'ambLvl']) { $(id).value = localStorage.getItem(LVL_KEY[id]) ?? lightDefault(id); showLvl(id); }
 function applyLighting() {
   const gm = lightModel === 'game', room = +$('roomLvl').value * (gm ? GAME_ROOM : 1), furn = +$('furnLvl').value * (gm ? GAME_FURN : 1);
   for (const l of gameLights) {
@@ -930,7 +947,7 @@ function applyLighting() {
   sun.visible = !lit;
   scene.environment = roomEnv ?? neutralEnv;
   scene.environmentIntensity = roomEnv ? (!lit ? 1 : gm ? (0.35 + 0.65 * Math.min(room, 1)) * GAME_REFLECT : room) * ENV_SCALE : 0.5;
-  $('lightModel').value = lightModel; $('timeOfDay').value = night ? 'night' : 'day'; $('timeRow').hidden = !gm;
+  $('timeOfDay').value = night ? 'night' : 'day'; $('timeRow').hidden = !gm;
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
   renderer.toneMappingExposure = lit ? (gm ? - GAME_EXPOSURE : EXPOSURE) : 1;  // negative: the game's tone curve
   LAMPS.warmth = lit ? +$('warmLvl').value + (lightModel === 'game' ? GAME_WARMTH : 0) : 0;
@@ -987,11 +1004,18 @@ function useLightModel(l) {
   if (l.castShadow) { l.shadow.camera.far = Math.max(l.distance, 5); l.shadow.camera.updateProjectionMatrix(); }
 }
 $('timeOfDay').onchange = e => { night = e.target.value === 'night'; localStorage.setItem('night', night ? '1' : '0'); applyLighting(); };
-$('lightModel').onchange = e => { lightModel = e.target.value; localStorage.setItem('lightModel', lightModel); shadows.dirty = true; applyLighting(); };
 $('lit').onclick = e => { e.currentTarget.blur(); toggleLit(); };
-for (const id of ['roomLvl', 'furnLvl', 'warmLvl', 'ambLvl']) $(id).oninput = () => { localStorage.setItem(LVL_KEY[id], $(id).value); applyLighting(); };
-$('ambLvl').ondblclick = () => { $('ambLvl').value = 1; $('ambLvl').oninput(); };
-$('warmLvl').ondblclick = () => { $('warmLvl').value = 0; $('warmLvl').oninput(); };
+for (const id of ['roomLvl', 'furnLvl', 'warmLvl', 'ambLvl']) {
+  $(id).oninput = () => { localStorage.setItem(LVL_KEY[id], $(id).value); showLvl(id); applyLighting(); };
+  $(id).ondblclick = () => { $(id).value = lightDefault(id); $(id).oninput(); };
+}
+// Brightness sets the values it blends (Room, Ambient, Contrast); fine-tuning them afterwards keeps the step.
+$('bright').oninput = () => {
+  localStorage.setItem('bright', $('bright').value); $('brightV').textContent = $('bright').value;
+  for (const id of Object.keys(LIGHT_DARK)) { $(id).value = brightAt(id); $(id).oninput(); }
+};
+$('lightReset').onclick = () => { for (const id of [...Object.keys(LIGHT_DARK), ...Object.keys(LIGHT_DEFAULTS)]) $(id).ondblclick(); };
+$('lightMore').onclick = e => { e.currentTarget.blur(); showSettings(true); setTab('light'); };
 function toggleLit() { lit = !lit; localStorage.setItem('lit', lit ? '1' : '0'); applyLighting(); }
 
 // MakePlace saves use Unreal axes (Z up, left-handed). three.js is Y up, right-handed.
@@ -3025,6 +3049,13 @@ for (const t of THEMES) {
 }
 { const now = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toLowerCase();
   for (const b of $('themes').children) b.classList.toggle('on', b.dataset.color === now); }
+function setTab(tab) {
+  document.querySelectorAll('#setTabs .tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  document.querySelectorAll('#settings .set-pane').forEach(p => { p.hidden = p.dataset.pane !== tab; });
+  localStorage.setItem('setTab', tab);
+}
+document.querySelectorAll('#setTabs .tab').forEach(b => { b.onclick = () => setTab(b.dataset.tab); });
+setTab(localStorage.getItem('setTab') ?? 'general');
 function showSettings(open) { $('settings').hidden = !open; $('setBtn').classList.toggle('on', open); }
 $('setBtn').onclick = e => { e.currentTarget.blur(); showSettings($('settings').hidden); };
 addEventListener('pointerdown', e => { if (!$('settings').hidden && !$('settings').contains(e.target) && !$('setBtn').contains(e.target)) showSettings(false); }, true);

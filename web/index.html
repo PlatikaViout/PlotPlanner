@@ -339,26 +339,71 @@ void main() {
 /** The character's mask (see above): its opaque materials write alpha 0, but only while the occlusion pass draws.
  *  Drawn straight to the screen (Flat mode) they write 1: some browsers show a zero alpha there as a see-through hole. */
 const CHARA_MASK = {value: 1};
-// Skin is lit through (the game's subsurface, its mask's blue): light wraps past the shadow's edge, red the
-// furthest, so faces and limbs shade softly instead of cutting off like plastic.
-const SOFT_SKIN = THREE.ShaderChunk.lights_physical_pars_fragment.replace(
+// Character shading, from the game's light passes (shader/sm5/shpk pointlighting, directionallighting: they light
+// characters from the G-buffer by shader type, in the same form as Unreal's character shading):
+// - Skin: two specular lobes, 85% at the skin's roughness and 15% much sharper (roughness squared), the soft sheen
+//   on cheeks and nose. Its diffuse light is plain, softened afterwards by a screen-space blur (its "subsurface
+//   kernel") that we don't have: light wrapping past the shadow's edge, red the furthest, stands in for it.
+// - Hair: the Marschner strand model (shift 0.035, lobe widths from the roughness, the same constants): a white
+//   shine (R), light passing through the strand, tinted by the hair colour (TT), and a second, coloured shine
+//   further down the strand (TRT). three.js's stretched highlight stood in for it before.
+const charaShading = () => THREE.ShaderChunk.lights_physical_pars_fragment.replace('void RE_Direct_Physical(', `
+float hairG( float B, float t ) { return exp( - 0.5 * t * t / ( B * B ) ) / ( 2.5066283 * B ); }
+float hairF( float c ) { float x = 1.0 - c, x2 = x * x; return 0.046521 + 0.953479 * x2 * x2 * x; }
+vec3 hairMarschner( vec3 L, vec3 V, vec3 T, vec3 colour, float rough, float spec ) {
+	float r2 = pow2( clamp( rough, 1.0 / 255.0, 1.0 ) ), shift = 0.035;
+	float sinL = clamp( dot( T, L ), - 1.0, 1.0 ), sinV = clamp( dot( T, V ), - 1.0, 1.0 );
+	float cosThetaD = max( cos( 0.5 * abs( asin( sinV ) - asin( sinL ) ) ), 1e-3 );
+	vec3 Lp = L - sinL * T, Vp = V - sinV * T;
+	float cosPhi = dot( Lp, Vp ) * inversesqrt( dot( Lp, Lp ) * dot( Vp, Vp ) + 1e-4 );
+	float cosHalfPhi = sqrt( saturate( 0.5 + 0.5 * cosPhi ) );
+	float thetaH = sinL + sinV, a = 1.0 / ( 1.19 / cosThetaD + 0.36 * cosThetaD );
+	vec3 c = max( colour, vec3( 1e-4 ) );
+	float R = hairG( r2 * 1.4142136 * cosHalfPhi, thetaH + 2.0 * shift ) * 0.25 * cosHalfPhi * hairF( sqrt( saturate( 0.5 + 0.5 * dot( V, L ) ) ) ) * spec * 2.0;
+	float h = cosHalfPhi * ( 1.0 + a * ( 0.6 - 0.8 * cosPhi ) ), f = hairF( cosThetaD * sqrt( saturate( 1.0 - h * h ) ) );
+	vec3 TT = hairG( r2 * 0.5, thetaH - shift ) * exp( - 3.65 * cosPhi - 3.98 ) * pow2( 1.0 - f ) * pow( c, vec3( 0.5 * sqrt( saturate( 1.0 - pow2( h * a ) ) ) / cosThetaD ) );
+	f = hairF( cosThetaD * 0.5 );
+	vec3 TRT = hairG( r2 * 2.0, thetaH - 4.0 * shift ) * exp( 17.0 * cosPhi - 16.78 ) * pow2( 1.0 - f ) * f * pow( c, vec3( 0.8 / cosThetaD ) );
+	return max( vec3( R ) + TT + TRT, 0.0 );
+}
+void RE_Direct_Physical(`).replace(
+  'reflectedLight.directSpecular += irradiance * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material );',
+  `#if defined( CHARA_HAIR ) && defined( USE_ANISOTROPY )
+	reflectedLight.directSpecular += irradiance * hairMarschner( directLight.direction, geometryViewDir, normalize( material.CHARA_HAIR ), material.diffuseColor, material.roughness, saturate( material.specularColor.g * 12.5 ) );
+	#elif defined( CHARA_SKIN )
+	PhysicalMaterial sharp = material; sharp.roughness = max( pow2( material.roughness ), 0.0525 );
+	reflectedLight.directSpecular += irradiance * ( 0.85 * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material ) + 0.15 * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, sharp ) );
+	#else
+	reflectedLight.directSpecular += irradiance * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material );
+	#endif`).replace(
   'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
-  `vec3 wrapW = vec3( 0.3, 0.16, 0.12 );
-	vec3 softIrradiance = clamp( ( dot( geometryNormal, directLight.direction ) + wrapW ) / ( 1.0 + wrapW ), 0.0, 1.0 ) * directLight.color;
-	reflectedLight.directDiffuse += softIrradiance * BRDF_Lambert( material.diffuseColor );`);
+  `#ifdef CHARA_SKIN
+	vec3 wrapW = vec3( 0.3, 0.16, 0.12 );
+	reflectedLight.directDiffuse += clamp( ( dot( geometryNormal, directLight.direction ) + wrapW ) / ( 1.0 + wrapW ), 0.0, 1.0 ) * directLight.color * BRDF_Lambert( material.diffuseColor );
+	#else
+	reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
+	#endif`);
+// Shadows on characters: the game filters its light shadows with many taps, and its skin blur softens them further,
+// so a strand's shadow on a face is a soft shade, not a hard band. Characters sample the shadow at three widths.
+const charaShadows = () => THREE.ShaderChunk.lights_fragment_begin.replaceAll('getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar )',
+  '( getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar ) + getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius * 2.5, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar ) + getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius * 5.0, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar ) ) / 3.0');
+const HAIR_TANGENT = 'anisotropyB';  // the strand's direction on the game's hair (its textures run along v)
 function maskCharacter(root) {
   root.traverse(m => {
     if (!m.isMesh) return;
     for (const mat of [m.material].flat()) {
       if (mat.transparent) continue;
       const before = mat.onBeforeCompile, key = mat.customProgramCacheKey, soft = !!mat.userData.soft;
+      const hair = mat.userData.shader === 'hair.shpk' && mat.anisotropy > 0;
+      if (soft) mat.defines = {...mat.defines, CHARA_SKIN: ''};
+      if (hair) mat.defines = {...mat.defines, CHARA_HAIR: HAIR_TANGENT};
       mat.onBeforeCompile = (sh, r) => {
         before.call(mat, sh, r);
         sh.uniforms.charaMask = CHARA_MASK;
-        sh.fragmentShader = 'uniform float charaMask;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;');
-        if (soft) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_physical_pars_fragment>', SOFT_SKIN);
+        sh.fragmentShader = 'uniform float charaMask;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;')
+          .replace('#include <lights_physical_pars_fragment>', charaShading()).replace('#include <lights_fragment_begin>', charaShadows());  // built now: the lamp table and camera light are patched in after this point
       };
-      mat.customProgramCacheKey = () => 'charaMask' + (soft ? 'Soft' : '') + key.call(mat);
+      mat.customProgramCacheKey = () => 'charaMask2' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + key.call(mat);
       mat.needsUpdate = true;
     }
   });

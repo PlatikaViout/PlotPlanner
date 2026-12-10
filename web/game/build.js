@@ -289,7 +289,9 @@ export class GlbBuilder {
     let flip = null;
     if (L.type === 'spot' || L.type === 'plane') {
       // Game spots/plane lights shine along local +Z; glTF spots along -Z: turn the light 180° about Y.
-      const cone = Math.min(Math.max(L.cone, 1), 179) * Math.PI / 180 / 2;
+      // A spot's cone is its half angle (the game's spot shader fades between an outer and inner angle; the pools under
+      // pendant lamps in game are as wide as a half angle gives). Plane lights keep the full-angle reading.
+      const cone = Math.min(Math.max(L.cone, 1), 179) * Math.PI / 180 / (L.type === 'spot' ? 1 : 2);
       light.type = 'spot';
       light.spot = {innerConeAngle: r4(cone * 0.6), outerConeAngle: r4(Math.min(cone, Math.PI / 2 - 0.01))};
       flip = [0, 1, 0, 0];

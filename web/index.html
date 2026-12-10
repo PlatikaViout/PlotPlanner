@@ -783,7 +783,7 @@ const vec2 POISSON16[ 16 ] = vec2[]( vec2( - 0.94201624, - 0.39906216 ), vec2( 0
 	vec2( 0.14383161, - 0.14100790 ) );
 #define SHADOW_LIGHT_SIZE 0.15
 #define SHADOW_SLOPE 3.0
-float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord, float shadowCameraNear, float shadowCameraFar ) {
+float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord, float shadowCameraNear, float shadowCameraFar, float nDotL ) {
 	vec3 lp = shadowCoord.xyz;
 	float len = length( lp );
 	if ( len > shadowCameraFar || len < shadowCameraNear ) return 1.0;
@@ -799,8 +799,11 @@ float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowI
 	// With one width everywhere the edge was blurred right up to the item, and its shadow seemed to start late.
 	// Receiver slope: a sample taken off to the side reads the same surface further along, nearer the light where the
 	// light grazes it (walls beside a ceiling light). Each sample compares that much further out, by how far off it is,
-	// or the surface shadows itself in a fine checker (the per-pixel turn of the pattern).
-	float slope = len * SHADOW_SLOPE / ( shadowCameraFar - shadowCameraNear );
+	// or the surface shadows itself in a fine checker (the per-pixel turn of the pattern). By the surface's slope to the
+	// light (tan of the angle; at 76 degrees SHADOW_SLOPE): the same amount everywhere also pushed a floor's shadows
+	// away from the items standing on it, where the light comes from above and nothing needs it.
+	float c = clamp( abs( nDotL ), 0.05, 1.0 );
+	float slope = len * SHADOW_SLOPE * min( sqrt( 1.0 - c * c ) / c * 0.25, 1.5 ) / ( shadowCameraFar - shadowCameraNear );
 	// SHADOW_TAPS (16) comes from a uniform, so the compiler can't unroll the loops (three shadow lamps, two loops each:
 	// unrolled, the shaders took far longer to compile).
 	int SHADOW_TAPS = 16 + min( int( shadowCameraNear ), 0 );
@@ -824,7 +827,7 @@ float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowI
 {
   const call = 'getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar )';
   const chunk = THREE.ShaderChunk.lights_fragment_begin;
-  if (chunk.includes(call)) THREE.ShaderChunk.lights_fragment_begin = chunk.replace(call, call.replace('getPointShadow(', 'getPointShadowSoft('))
+  if (chunk.includes(call)) THREE.ShaderChunk.lights_fragment_begin = chunk.replace(call, call.replace('getPointShadow(', 'getPointShadowSoft(').replace(/ \)$/, ', dot( geometryNormal, directLight.direction ) )'))
     .replace('getPointLightInfo( pointLight, geometryPosition, directLight );', 'getPointLightInfo( pointLight, geometryPosition, directLight );\n\t\tCHARA_SHADE_VIEW( directLight, pointLight.position )\n\t\tFLOOR_CLIP_VIEW( directLight, pointLight.position )');
   else console.warn('three.js light chunk changed: point shadows are not softened, the character casts no shadow');
 }
@@ -3191,7 +3194,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
-window.__v = {get shadows() { return shadows; }, LAMPS, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
+window.__v = {get shadows() { return shadows; }, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
   toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH};
 applyLighting();
 const clock = new THREE.Clock();

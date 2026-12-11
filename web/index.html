@@ -2114,7 +2114,7 @@ function walkStep(dt) {
         if (!lookDrag || view === 'first') { fly.yaw += a; fly.apply(); }  // the left button held keeps the camera still (third person)
       }
     }
-    if (steering && (ahead || back || side)) player.heading = fly.yaw + Math.PI;
+    if (steering) player.heading = fly.yaw + Math.PI;  // the right button held: she faces the way the camera looks, standing too
     const f = _mf.set(Math.sin(player.heading), 0, Math.cos(player.heading)), r = _mr.crossVectors(f, UP);
     if (ahead) wish.add(f); if (back) wish.sub(f);
     if (side) wish.addScaledVector(r, side);

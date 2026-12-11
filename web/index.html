@@ -2218,9 +2218,10 @@ function loadCharacter() {
 // The default character: Moon, a Miqo'te (Keeper of the Moon) from the character creator's appearance bytes, in
 // hairstyle 195 and her glamour ([item, first dye, second dye]: Far Eastern Schoolgirl's Hair Ribbon, Chocobo Pajama
 // Shirt, Isle Vacationer's Wrist Torques, Scion Healer's Halftights, Calfskin Rider's Shoes; dyes 101 Pure White,
-// 2 Ash Grey, 1 Snow White). Her own colours, as the creator saved them (FFXIV_CHARA_23.dat): hair, highlights, eyes, lips.
+// 2 Ash Grey, 1 Snow White). Neutral colours rather than her own: white hair and tail, no highlights, silver-grey eyes.
 const DEFAULT_CHARA = {customize: [4, 1, 1, 0, 8, 4, 102, 128, 3, 129, 68, 0, 8, 174, 3, 129, 3, 0, 1, 130, 171, 0, 3, 0, 0, 0],
-                       hair: 195, gear: [[24602, 101, 2], [40413, 101, 2], [39254, 2, 1], [15943], [32802, 2, 1]]};
+                       hair: 195, gear: [[24602, 101, 2], [40413, 101, 2], [39254, 2, 1], [15943], [32802, 2, 1]],
+                       colors: {hair: [0.93, 0.92, 0.9], highlights: null, eyes: [0.68, 0.7, 0.72]}};
 const charaSpec = () => DEFAULT_CHARA;
 /** The move animation for a step `moved` at `speed`: in Standard, backing up and strafing have their own. */
 function moveAnim(moved, speed) {
@@ -3323,7 +3324,7 @@ function shadowsStep(now) {
       for (const l of want) if (!l.castShadow) {
         l.castShadow = true;
         // Small offsets: 3 cm along the normal plus a depth bias left a lit gap between an item's base and its shadow.
-        Object.assign(l.shadow, {bias: 0, normalBias: 0.005, radius: 3});  // 5 mm: the slope offset (getPointShadowSoft) keeps surfaces from striping; at 1 cm a cushion's shadow began a little away from it
+        Object.assign(l.shadow, {bias: 0, normalBias: 0.0075, radius: 3});  // 7.5 mm: at 5 mm the stairwell's wall band, edge-on to the ceiling light, dotted; at 1 cm a cushion's shadow began a little away from it
         l.shadow.mapSize.set(1024, 1024);  // the ceiling lights are the main light in Light model Game: 512 showed as blotches on faces
         l.shadow.camera.near = SHADOW_NEAR; l.shadow.camera.far = Math.max(l.distance, 5); l.shadow.camera.updateProjectionMatrix();
       }

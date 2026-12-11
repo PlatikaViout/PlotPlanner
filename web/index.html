@@ -167,7 +167,7 @@ canvas{display:block}
 <div class="set-label">Character</div>
 <div class="btn-group w-100"><button data-chara="miqote" class="btn btn-tool btn-sm" title="Moon, a Miqo'te. Unless you pick one, you're her in your own house and the Au Ra in a friend's (Together), so you look different.">Miqo'te</button><button data-chara="aura" class="btn btn-tool btn-sm" title="An Au Ra. Unless you pick one, you're her in a friend's house (Together) and the Miqo'te in your own, so you look different.">Au Ra</button></div>
 <div class="set-label">Outfit</div>
-<div class="btn-group w-100"><button data-outfit="pyjamas" class="btn btn-tool btn-sm" title="Chocobo pyjama shirt and a hair ribbon. Unless you pick one, the Miqo'te wears these.">Pyjamas</button><button data-outfit="casual" class="btn btn-tool btn-sm" title="A white jacket over a black top, shorts and sneakers. Unless you pick one, the Au Ra wears these.">Casual</button><button data-outfit="formal" class="btn btn-tool btn-sm" title="A black dress with a beret, gloves, stockings and boots.">Formal</button></div>
+<div class="btn-group w-100"><button data-outfit="pyjamas" class="btn btn-tool btn-sm" title="Chocobo pyjama shirt and a hair ribbon. Unless you pick one, the Miqo'te wears these.">Pyjamas</button><button data-outfit="casual" class="btn btn-tool btn-sm" title="A white jacket over a black top, shorts and sneakers. Unless you pick one, the Au Ra wears these.">Casual</button></div>
 <div class="set-label">Movement type</div>
 <div class="btn-group w-100"><button id="moveStd" class="btn btn-tool btn-sm" title="The game's default: W and S run forward and back up, A and D turn (or strafe while you hold the right mouse button), Q and E strafe. Holding the right button while moving turns her to where the camera looks; dragging with the left button looks around without turning her.">Standard</button><button id="moveLegacy" class="btn btn-tool btn-sm" title="She runs the way you press, relative to the camera, and turns to face it: S runs toward the camera, A and D run across the screen.">Legacy</button></div>
 <div class="form-check form-switch mt-2 small"><input id="keepIn" class="form-check-input" type="checkbox"><label class="form-check-label" for="keepIn" title="Walking, jumping or falling out of the house puts you back inside. Turn it off to walk on items built outside the walls (nightclubs and other out-of-bounds builds).">Keep me inside the house</label></div>
@@ -372,7 +372,8 @@ class CutAO extends GTAOPass {
     }
   }
 }
-const aoPass = new CutAO(scene, cam, innerWidth, innerHeight, undefined, {radius: 0.5, distanceExponent: 1, thickness: 1, scale: 1.5, samples: 16});
+const aoPass = new CutAO(scene, cam, innerWidth, innerHeight, undefined, {radius: 0.4, distanceExponent: 1, thickness: 1, scale: 1.5, samples: 32},
+  {radius: 8, rings: 2, samples: 32});  // more samples and a wider denoise: at 16 and 4 it showed as a speckled grain up close
 aoPass.blendIntensity = 0.85;
 aoPass.enabled = localStorage.getItem('ssao') !== '0';
 composer.addPass(aoPass);
@@ -558,10 +559,10 @@ function maskCharacter(root) {
       mat.onBeforeCompile = (sh, r) => {
         before.call(mat, sh, r);
         sh.uniforms.charaMask = CHARA_MASK;
-        sh.fragmentShader = 'uniform float charaMask;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;' + (soft ? '\n if ( charaMask == 0.0 ) gl_FragColor.a = - 1.0;  // skin, for the skin blur (SSS)' : ''))
+        sh.fragmentShader = 'uniform float charaMask;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;' + (soft ? '\n#ifdef USE_MAP\n if ( charaMask == 0.0 ) gl_FragColor.a = - texture2D( map, vMapUv ).a;  // skin, for the skin blur (SSS): the map\'s alpha says how much (not the scales or horns)\n#else\n if ( charaMask == 0.0 ) gl_FragColor.a = - 1.0;\n#endif' : ''))
           .replace('#include <lights_physical_pars_fragment>', charaShading());  // built now: the lamp table and camera light are patched in after this point
       };
-      mat.customProgramCacheKey = () => 'charaMask5' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + key.call(mat);
+      mat.customProgramCacheKey = () => 'charaMask6' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + key.call(mat);
       mat.needsUpdate = true;
     }
   });
@@ -2363,10 +2364,11 @@ const DEFAULT_CHARA = {customize: [4, 1, 1, 0, 8, 4, 102, 128, 3, 129, 68, 0, 8,
 const AURA_CHARA = {customize: [6, 1, 1, 0, 11, 1, 8, 0, 73, 3, 39, 0, 25, 36, 0, 3, 131, 0, 1, 0, 172, 0, 4, 0, 4, 172]};
 const CHARAS = {miqote: DEFAULT_CHARA, aura: AURA_CHARA};
 // Outfits, worn by either ([item, first dye, second dye]). Pyjamas: Moon's own. Casual: Hannya Jacket, Hands of the
-// Fighter's Wristguards dyed 6, shorts dyed 102, Calfskin Rider's Shoes dyed 101. Formal: the Au Ra's design in black, the flat cap's glasses without their lenses
-// (its material b: white, where the game's are clear glass).
-const OUTFITS = {pyjamas: DEFAULT_CHARA.gear, casual: [[27947], [36828, 6], [29455, 102], [32802, 101]],
-                 formal: [[36837, 6, {hide: ['_met_b.mtrl']}], [33563], [36828], [47277, 6], [44675, 0, 6]]};
+// Fighter's Wristguards dyed 6, shorts dyed 102, Calfskin Rider's Shoes dyed 101. (Formal, taken out for now: the Au
+// Ra's design in black, [[36837, 6, {hide: ['_met_b.mtrl']}], [33563], [36828], [47277, 6], [44675, 0, 6]], the flat
+// cap's glasses without their lenses: its material b is white, where the game's are clear glass. A saved pick of it
+// falls back to the character's own outfit.)
+const OUTFITS = {pyjamas: DEFAULT_CHARA.gear, casual: [[27947], [36828, 6], [29455, 102], [32802, 101]]};
 const OWN_OUTFIT = {miqote: 'pyjamas', aura: 'casual'};
 const picked = (key, list) => list[localStorage.getItem(key)] ? localStorage.getItem(key) : null;
 // Picked in Settings; never picked, Moon at home and the Au Ra in someone else's house (Together), so the two of you

@@ -210,7 +210,7 @@ class CharaBuilder extends GlbBuilder {
       // the texture's own colour, as in the game; and on the face the lip colour where its alpha says, as strongly as the colour's own alpha.
       const lips = path.includes('/obj/face/') ? this.colors.lips : null;
       if (base && norm && (this.colors.skinPalette || lips)) {
-        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}`, async () => {
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|a`, async () => {
           const img = opaque(await tex(base)), d = img.data, nm = await fit(norm, img.width, img.height);
           // Lips recoloured, not painted over: the skin there (its detail, the creases of the lips) times the lip colour
           // over the skin colour. Painted flat, the lips came out as a hard block of colour.
@@ -218,11 +218,13 @@ class CharaBuilder extends GlbBuilder {
           for (let i = 0; i < d.length; i += 4) {
             // Skin is the blue at full (255); the horns are at half (128), and only that band keeps its own colour
             // (lower, a Miqo'te's cheek marks, is skin coloured too; read literally, the in-betweens came out sallow).
-            const s = this.colors.skinPalette ? Math.min(1, Math.abs(nm[i + 2] - 128) / 40) : 1, t = lips ? nm[i + 3] / 255 * lips[3] : 0;
+            const own = this.colors.skinPalette ? Math.min(1, Math.abs(nm[i + 2] - 128) / 40) : 1, t = lips ? nm[i + 3] / 255 * lips[3] : 0;
+            const s = own;  // scales keep the texture's own colour: Raen faces are white, Xaela faces (101 on) navy
             for (let c = 0; c < 3; c++) {
               const skin = srgb(d[i + c] / 255) * (1 - s + s * f[c]);
               d[i + c] = toSrgb(t ? skin * (1 - t) + Math.min(1, skin * lc[c] / Math.max(sk[c], 1e-3)) * t : skin);
             }
+            d[i + 3] = Math.round(255 * own);  // alpha: how much is skin, for the skin blur (scales and horns stay sharp)
           }
           return img;
         }, 'png')};

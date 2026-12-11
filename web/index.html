@@ -762,6 +762,7 @@ THREE.ShaderChunk.lights_pars_begin += '\nstruct LampTable { int count; sampler2
 // light don't shadow themselves. A soft edge (25 taps), and nothing outside the map's view.
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.charaSh = {value: CHARA_SH};
 const FLOOR_CLIP = Object.fromEntries([0, 1, 2, 3].flatMap(k => [[`v${k}`, new THREE.Vector3(1e9, 0, 0)], [`b${k}`, new THREE.Vector2(-1e9, 1e9)]]));
+FLOOR_CLIP.spec = new THREE.Vector4(1, 1, 1, 1);  // the shadow lamps' "specular highlights" switch (lampsStep)
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.floorClip = {value: FLOOR_CLIP};
 THREE.ShaderChunk.lights_pars_begin += `
 #ifdef STANDARD
@@ -799,7 +800,7 @@ float charaShadowAt( sampler2D map, vec2 tile, mat4 m, vec2 nf, vec3 pos, vec3 n
 // Each floor's ceiling lights reach a band of heights, as in game: from the underside of their own floor up to the floor
 // above (floorBands). The shadow lamps' bands, matched by place in the world (not the view: from the camera's last
 // frame the match missed while it moved, and those lights lit and shadowed below the line); the lamp table carries its own.
-struct FloorClip { vec3 v0; vec2 b0; vec3 v1; vec2 b1; vec3 v2; vec2 b2; vec3 v3; vec2 b3; };
+struct FloorClip { vec3 v0; vec2 b0; vec3 v1; vec2 b1; vec3 v2; vec2 b2; vec3 v3; vec2 b3; vec4 spec; };
 uniform FloorClip floorClip;
 vec3 worldPoint( vec3 viewPos ) { return transpose( mat3( viewMatrix ) ) * ( viewPos - viewMatrix[ 3 ].xyz ); }
 float worldHeight( vec3 viewPos ) { return worldPoint( viewPos ).y; }
@@ -809,8 +810,11 @@ float inBand( vec2 band, float y ) { return smoothstep( band.x - 0.01, band.x + 
 	else if ( distance( worldPoint( place ), floorClip.v1 ) < 0.05 ) light.color *= inBand( floorClip.b1, worldHeight( geometryPosition ) ); \\
 	else if ( distance( worldPoint( place ), floorClip.v2 ) < 0.05 ) light.color *= inBand( floorClip.b2, worldHeight( geometryPosition ) ); \\
 	else if ( distance( worldPoint( place ), floorClip.v3 ) < 0.05 ) light.color *= inBand( floorClip.b3, worldHeight( geometryPosition ) );
+// Whether a shadow lamp makes highlights (the game's per-light switch; most placed lamps don't).
+#define FLOOR_SPEC( place ) ( distance( worldPoint( place ), floorClip.v0 ) < 0.05 ? floorClip.spec.x : distance( worldPoint( place ), floorClip.v1 ) < 0.05 ? floorClip.spec.y : distance( worldPoint( place ), floorClip.v2 ) < 0.05 ? floorClip.spec.z : distance( worldPoint( place ), floorClip.v3 ) < 0.05 ? floorClip.spec.w : 1.0 )
 #else
 #define FLOOR_CLIP_VIEW( light, place )
+#define FLOOR_SPEC( place ) 1.0
 #endif
 `;
 // Softer shadows from the house's shadow lamps. three.js samples a point shadow on a fixed 3 × 3 grid, which shows its
@@ -872,6 +876,12 @@ float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowI
   if (chunk.includes(call)) THREE.ShaderChunk.lights_fragment_begin = chunk.replace(call, call.replace('getPointShadow(', 'getPointShadowSoft(').replace(/ \)$/, ', dot( geometryNormal, directLight.direction ) )'))
     .replace('getPointLightInfo( pointLight, geometryPosition, directLight );', 'getPointLightInfo( pointLight, geometryPosition, directLight );\n\t\tCHARA_SHADE_VIEW( directLight, pointLight.position )\n\t\tFLOOR_CLIP_VIEW( directLight, pointLight.position )');
   else console.warn('three.js light chunk changed: point shadows are not softened, the character casts no shadow');
+  // Lights without the game's "specular highlights" switch light, but put no shine on anything (skin, hair, furniture).
+  const c = THREE.ShaderChunk.lights_fragment_begin, a = c.indexOf('getPointLightInfo( pointLight'), r = c.indexOf('RE_Direct(', a), e = c.indexOf(';', r) + 1;
+  // A block of its own: the loop is unrolled, and its copies share one scope.
+  if (a >= 0 && r > a) THREE.ShaderChunk.lights_fragment_begin = c.slice(0, r) + '{ vec3 spec0 = reflectedLight.directSpecular;\n\t\t' + c.slice(r, e)
+    + '\n\t\tif ( FLOOR_SPEC( pointLight.position ) < 0.5 ) reflectedLight.directSpecular = spec0; }' + c.slice(e);
+  else console.warn('three.js light chunk changed: every shadow lamp makes highlights');
 }
 // A shadow lamp's shadow is looked up only where the lamp can light: not where the floor cut (FLOOR_CLIP_VIEW) left it
 // nothing, nor on surfaces turned away from it (no light falls there either way). Characters always: their skin and
@@ -927,7 +937,9 @@ for ( int i = 0; i < min( lamps.count, ${MAX_LAMPS} ); i ++ ) {
 	la *= inBand( lpD.yz, lampY );
 	lampLight.color = lpB.rgb * la;
 	CHARA_SHADE_WORLD( lampLight, lpA.xyz )
+	vec3 spec0 = reflectedLight.directSpecular;
 	RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+	if ( lpD.w < 0.5 ) reflectedLight.directSpecular = spec0;  // the light's "specular highlights" switch off: light, no shine
 }
 #endif
 #ifdef CHARA_FILL
@@ -3493,9 +3505,10 @@ function lampsStep() {
   let k = 0;
   for (const l of gameLights) if (l.castShadow && l.isPointLight && k < 4) {
     FLOOR_CLIP['v' + k].copy(l.getWorldPosition(_lampW));  // world: matched in the shader by the light's world place
-    const band = l.userData.band; FLOOR_CLIP['b' + k].set(band ? band[0] : -1e9, band ? band[1] : 1e9); k++;
+    const band = l.userData.band; FLOOR_CLIP['b' + k].set(band ? band[0] : -1e9, band ? band[1] : 1e9);
+    FLOOR_CLIP.spec.setComponent(k, l.userData.game?.specular === false ? 0 : 1); k++;
   }
-  for (; k < 4; k++) { FLOOR_CLIP['v' + k].set(1e9, 0, 0); FLOOR_CLIP['b' + k].set(-1e9, 1e9); }
+  for (; k < 4; k++) { FLOOR_CLIP['v' + k].set(1e9, 0, 0); FLOOR_CLIP['b' + k].set(-1e9, 1e9); FLOOR_CLIP.spec.setComponent(k, 1); }
   const list = [];
   // Lamps whose reach doesn't touch the view light no pixel in it: left out, every pixel loops over fewer lamps.
   // Windows (rect lights) always stay in.
@@ -3518,6 +3531,7 @@ function lampsStep() {
     lampData[o + 4] = l.color.r * f; lampData[o + 5] = l.color.g * f; lampData[o + 6] = l.color.b * f;
     lampData[o + 7] = l.isRectAreaLight ? 1 : l.decay;  // a window already fades with the square of the distance
     const band = l.userData.band; lampData[o + 13] = band ? band[0] : -1e9; lampData[o + 14] = band ? band[1] : 1e9;
+    lampData[o + 15] = l.userData.game?.specular === false ? 0 : 1;  // the game's "specular highlights" switch
     if (l.isRectAreaLight) {  // facing its -Z; width along its X, height along its Y
       const e = l.matrixWorld.elements, ax = (c, len) => _lampT.set(e[c], e[c + 1], e[c + 2]).normalize().multiplyScalar(len);
       const nz = ax(8, -1); lampData[o + 8] = nz.x; lampData[o + 9] = nz.y; lampData[o + 10] = nz.z; lampData[o + 11] = -3;

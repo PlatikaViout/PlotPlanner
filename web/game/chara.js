@@ -136,7 +136,7 @@ class CharaBuilder extends GlbBuilder {
     return this._texture(`${path}|${mode}|full`, async () => {
       const img = decodeTex(await this.repo.read(path), CHARA_TEX_SIZE);
       return mode === 'normal' ? normalMap(img, CHARA_TEX_SIZE) : mode === 'rgb' ? opaque(img) : img;
-    }, mode === 'rgb' ? 'jpg' : 'png');
+    }, mode === 'rgb' ? 'png' : 'png');
   }
 
   /** Character shaders, as the game's materials describe them: colours from the character's settings and the gear's
@@ -167,8 +167,8 @@ class CharaBuilder extends GlbBuilder {
       let baked;
       const get = () => (baked ??= make());
       return Promise.all([
-        this._texture(`${key}|orm`, async () => (await get()).orm, 'jpg'),
-        this._texture(`${key}|spec`, async () => (await get()).spec, 'jpg'),
+        this._texture(`${key}|orm`, async () => (await get()).orm, 'png'),
+        this._texture(`${key}|spec`, async () => (await get()).spec, 'png'),
       ]).then(([orm, spec]) => {
         if (orm !== null) {
           mat.pbrMetallicRoughness.metallicRoughnessTexture = {index: orm};
@@ -225,7 +225,7 @@ class CharaBuilder extends GlbBuilder {
             }
           }
           return img;
-        }, 'jpg')};
+        }, 'png')};
       } else {
         if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgb')};
         mat.pbrMetallicRoughness.baseColorFactor = f;
@@ -274,7 +274,7 @@ class CharaBuilder extends GlbBuilder {
           for (let c = 0; c < 3; c++) d[i + c] = Math.round(d[i + c] * (1 - t) + 255 * lum * eye[c] * t);
         }
         return img;
-      }, 'jpg')};
+      }, 'png')};
       mat.pbrMetallicRoughness.roughnessFactor = 0.08;
       this.extend(mat, 'KHR_materials_specular', {specularFactor: 1, specularColorFactor: [2, 2, 2]});
     } else if (m.shader.startsWith('character') && (table = colorTable(raw)) && (find('_id.tex') || norm)) {
@@ -327,11 +327,11 @@ class CharaBuilder extends GlbBuilder {
         return {base: {width: w, height: h, data: out}, orm: half({width: w, height: h, data: orm}),
                 spec: half({width: w, height: h, data: spec}), emit: emit && half({width: w, height: h, data: emit})};
       })());
-      mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(key, async () => (await bake()).base, cut ? 'png' : 'jpg')};
+      mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(key, async () => (await bake()).base, cut ? 'png' : 'png')};
       if (cut) { mat.alphaMode = 'MASK'; mat.alphaCutoff = Math.min(0.9, m.alpha); }
       await maps(key, async () => { const {orm, spec} = await bake(); return {orm, spec}; });
       if (glow > 0) {
-        mat.emissiveTexture = {index: await this._texture(`${key}|emit`, async () => (await bake()).emit, 'jpg')};
+        mat.emissiveTexture = {index: await this._texture(`${key}|emit`, async () => (await bake()).emit, 'png')};
         mat.emissiveFactor = [1, 1, 1];
         if (glow > 1) this.extend(mat, 'KHR_materials_emissive_strength', {emissiveStrength: glow});
       }

@@ -343,7 +343,10 @@ const CHARA_MASK = {value: 1};
 //   reaches past the edge where it turns away.
 const CHARA_WRAP = 0.6;
 const charaShading = () => THREE.ShaderChunk.lights_physical_pars_fragment.replace('vec3 irradiance = dotNL * directLight.color;',
-  `vec3 irradiance = saturate( ( dot( geometryNormal, directLight.direction ) + ${CHARA_WRAP.toFixed(2)} ) / ${(1 + CHARA_WRAP).toFixed(2)} ) * directLight.color;  // soft falloff (CHARA_WRAP)`).replace('void RE_Direct_Physical(', `
+  `vec3 irradiance = dotNL * directLight.color;
+	vec3 irradianceSoft = saturate( ( dot( geometryNormal, directLight.direction ) + ${CHARA_WRAP.toFixed(2)} ) / ${(1 + CHARA_WRAP).toFixed(2)} ) * directLight.color;  // soft falloff (CHARA_WRAP): the diffuse light only`)
+  // Only the matte light wraps: shine from a light behind the surface blew up at grazing angles (bright specks on the nose and along the jaw).
+  .replace('reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );', 'reflectedLight.directDiffuse += irradianceSoft * BRDF_Lambert( material.diffuseColor );').replace('void RE_Direct_Physical(', `
 float hairG( float B, float t ) { return exp( - 0.5 * t * t / ( B * B ) ) / ( 2.5066283 * B ); }
 float hairF( float c ) { float x = 1.0 - c, x2 = x * x; return 0.046521 + 0.953479 * x2 * x2 * x; }
 vec3 hairMarschner( vec3 L, vec3 V, vec3 T, vec3 colour, float rough, float spec ) {

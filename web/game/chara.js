@@ -126,6 +126,7 @@ const shown = (attributes, features, imcMask = 0x3FF) => attributes.every(a => {
   const m = /^atr_[a-z]{3}_([a-j])$/.exec(a);
   return !m || !!(imcMask >> (m[1].charCodeAt(0) - 97) & 1);
 });
+const SKIN_GAIN = 2.4;  // see the skin bake (skin.shpk)
 const toSrgb = c => Math.round(255 * Math.min(1, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
 
 class CharaBuilder extends GlbBuilder {
@@ -198,13 +199,17 @@ class CharaBuilder extends GlbBuilder {
       const f = [...sq(this.colors.skin), 1];
       const lips = path.includes('/obj/face/') ? this.colors.lips : null;
       if (base && norm) {
-        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|game2`, async () => {
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|${SKIN_GAIN}`, async () => {
           const img = opaque(await tex(base)), d = img.data, nm = await fit(norm, img.width, img.height);
           const lc = lips ? sq(lips) : null;
+          // One overall lift, the same for every skin texture and colour (face and body alike: no seam at the neck):
+          // the game's own numbers alone came out far too dark under our lighting. The game's ratios between skin,
+          // scales and horns stay as they are. SKIN_GAIN: about what brings plain skin to the skin colour.
+          const gain = SKIN_GAIN;
           for (let i = 0; i < d.length; i += 4) {
             const nb = nm[i + 2] / 255, t = lips ? nm[i + 3] / 255 * lips[3] : 0;
             for (let c = 0; c < 3; c++) {
-              const b = d[i + c] / 255, skin = b * b * (1 + nb * (f[c] - 1));
+              const b = d[i + c] / 255, skin = gain * b * b * (1 + nb * (f[c] - 1));
               d[i + c] = toSrgb(skin + (t ? (lc[c] - skin) * t : 0));
             }
             d[i + 3] = Math.round(255 * Math.max(0, 2 * nb - 1));  // alpha: how much is skin, for the skin blur (scales and horns stay sharp)

@@ -938,7 +938,7 @@ const lightModel = 'game';  // the earlier Classic model is gone from the menu; 
 // off) and a brightly lit one (5), both set up by eye against the game. It sets Room, Ambient and Contrast; everything
 // else starts from LIGHT_DEFAULTS. All of them can be fine-tuned under Settings -> Lighting.
 const LIGHT_DARK = {roomLvl: 0, ambLvl: 2.25, toneCon: 0.06}, LIGHT_BRIGHT = {roomLvl: 1.6, ambLvl: 3, toneCon: 0.04};
-const LIGHT_DEFAULTS = {furnLvl: 1.05, warmLvl: -0.65, toneExpo: 0, toneSat: 0.12, toneGam: 0.18, toneHl: 0.9};
+const LIGHT_DEFAULTS = {furnLvl: 1.05, warmLvl: -0.65, toneExpo: 0, toneSat: -0.12, toneGam: 0.18, toneHl: 0.9};
 const BRIGHT_DEFAULT = 3;
 // Room climbs in even steps; Ambient and Contrast ease out (1 - (1 - t)^2): the biggest change from 0 to 1, the
 // smallest from 4 to 5 (shares 0, 0.36, 0.64, 0.84, 0.96, 1).
@@ -1871,10 +1871,10 @@ const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 const _ray = new THREE.Ray(), _lr = new THREE.Ray(), _p = new THREE.Vector3();
 /** Nearest hit along a world ray between `near` and `far` metres: {dist, point, normal, obj} or null.
  *  `near` skips surfaces we are already touching, so the player can never get stuck inside geometry. */
-function castFirst(origin, dir, far, near = 0, skip = null, only = null) {
+function castFirst(origin, dir, far, near = 0, skip = null, only = null, list = colliders) {
   _ray.set(origin, dir);
   let best = null;
-  for (const c of colliders) {
+  for (const c of list) {
     if (skip?.has(c.m) || (only && !only.has(c.m))) continue;
     const inside = c.wb.containsPoint(origin);
     if (!inside && (!_ray.intersectBox(c.wb, _p) || _p.distanceTo(origin) > far)) continue;
@@ -1976,9 +1976,11 @@ function findFloor(from) {
 
 // ---------- First-person walk mode ----------
 // A jump about 1.5 m high and 0.67 s long; the game's jump animation (jumpAir, 0.97 s) is sped up to fit it.
-const EYE = 1.55, RADIUS = 0.3, STEP = 0.45, GRAVITY = 27, JUMP = 9;
+const EYE = 1.55, RADIUS = 0.3, STEP = 0.55, GRAVITY = 27, JUMP = 9;
 // The feet stand on a disc, not a point: the floor is looked for under the middle and a ring around it, and the
 // highest floor found is stood on, so small gaps (between floor tiles, furniture, stair parts) aren't fallen into.
+// Ground steeper than about 50 degrees can't be walked up (the cosine of that angle; stair treads are flat).
+const MAX_SLOPE = Math.cos(THREE.MathUtils.degToRad(50)), MAX_CLIMB = Math.tan(THREE.MathUtils.degToRad(50));
 const FOOT = 0.25, FOOT_RING = Array.from({length: 8}, (_, i) => [Math.cos(i * Math.PI / 4) * FOOT, Math.sin(i * Math.PI / 4) * FOOT]);
 function findGround(feet, len) {
   let best = null;
@@ -2079,20 +2081,39 @@ function toggleWalk() {
  *  thin overhang (a bar counter's top, a shelf) can't slip between them. */
 const BODY_HEIGHTS = [];
 for (let h = STEP + 0.05; h <= 1.75; h += 0.08) BODY_HEIGHTS.push(h);
+/** And across her width: lines through the middle and to either side, at most 10 cm apart, so posts and the slats of
+ *  a lattice can't slip between them. Each reaches as far ahead as the round body does at that offset. */
+const BODY_SIDES = [0, 0.1, -0.1, 0.2, -0.2, 0.28, -0.28].map(o => [o, Math.sqrt(RADIUS * RADIUS - o * o)]);
+const _sweep = new THREE.Box3(), _side = new THREE.Vector3(), _o = new THREE.Vector3();
 /** Slide a horizontal move vector `d` along anything the body hits, from the knees to the head. */
 function collideHorizontal(d) {
+  // Only what the move could reach is looked at.
+  const reach = d.length() + RADIUS + 0.05, f = player.feet;
+  _sweep.min.set(f.x - reach, f.y + BODY_HEIGHTS[0], f.z - reach);
+  _sweep.max.set(f.x + reach, f.y + BODY_HEIGHTS[BODY_HEIGHTS.length - 1], f.z + reach);
+  const near = colliders.filter(c => c.wb.intersectsBox(_sweep));
+  if (!near.length) return d;
   for (let iter = 0; iter < 3; iter++) {
     const len = d.length(); if (len < 1e-6) return d;
     const dir = d.clone().divideScalar(len);
-    let hit = null;
-    for (const h of BODY_HEIGHTS) {
-      const r = castFirst(player.feet.clone().setY(player.feet.y + h), dir, len + RADIUS, 0.05);
-      if (r && (!hit || r.dist < hit.dist)) hit = r;
+    _side.set(-dir.z, 0, dir.x);
+    let hit = null, gap = Infinity, mid = Infinity;
+    for (const [o, front] of BODY_SIDES) for (const h of BODY_HEIGHTS) {
+      _o.copy(player.feet).addScaledVector(_side, o); _o.y += h;
+      const r = castFirst(_o, dir, len + front, 0.05, null, null, near);
+      if (r && o === 0) mid = Math.min(mid, r.dist - front);
+      if (r && r.dist - front < gap) { hit = r; gap = r.dist - front; }
     }
     if (!hit) return d;
-    const n = hit.normal.setY(0); if (n.lengthSq() < 1e-6) return d.set(0, 0, 0);
+    let n = hit.normal.setY(0); if (n.lengthSq() < 1e-6) return d.set(0, 0, 0);
     n.normalize(); if (n.dot(dir) > 0) n.negate();       // geometry may be double-sided: face the mover
-    const allowed = Math.max(0, hit.dist - RADIUS);       // move up to the wall…
+    // Only her side caught on something (a corner, a post, the end of a wall) that faces her head-on: she slides
+    // around it as a round body would, pushed off from where it touches her, rather than stopping dead.
+    if (mid > gap + 0.05 && -n.dot(dir) > 0.9) {
+      const away = _o.copy(player.feet).sub(hit.point).setY(0);
+      if (away.lengthSq() > 1e-6) n = away.normalize().clone();
+    }
+    const allowed = Math.max(0, gap);                     // move up to what's in the way…
     const rest = d.clone().multiplyScalar(1 - allowed / len);
     player.feet.addScaledVector(dir, allowed);
     d = rest.addScaledVector(n, -rest.dot(n));            // …then slide along it
@@ -2138,6 +2159,7 @@ function walkStep(dt) {
   player.facing = !player.grounded && wish.lengthSq() ? Math.atan2(wish.x, wish.z) : null;
   if (player.grounded) player.air.copy(wish).divideScalar(Math.max(dt, 1e-4));
   else wish.copy(player.air).multiplyScalar(dt);
+  const before = player.feet.clone();
   player.feet.add(collideHorizontal(wish));
 
   // Gravity, step-up and floors (stairs are just many small steps).
@@ -2152,7 +2174,16 @@ function walkStep(dt) {
   // Walking off a step down stays on the ground: from the ground, the floor is looked for up to a step below.
   const below = wasGrounded && player.vy <= 0 ? STEP : 0;
   const ground = findGround(player.feet, STEP + Math.max(0, -dy) + below + 0.02);
-  if (ground && player.vy <= 0) {
+  // Climbing: a step up to STEP high (a sofa's seat), but each one only after enough ground since the last that the
+  // climb stays under MAX_SLOPE (stairs are fine; shelves and a model's steps packed closer than that are not), and
+  // no ground steeper than MAX_SLOPE (a slanted roof, a model's ramp). Too steep: she stays where she was, as against
+  // a wall.
+  const rise = ground ? ground.point.y - before.y : 0;
+  const run = (player.sinceUp ?? Infinity) + Math.hypot(player.feet.x - before.x, player.feet.z - before.z);
+  if (ground && player.vy <= 0 && wasGrounded && rise > 0.02 && (Math.abs(ground.normal.y) < MAX_SLOPE || run < rise / MAX_CLIMB)) {
+    player.feet.copy(before); player.vy = 0; player.grounded = true;  // a blocked move covers no ground
+  } else if (ground && player.vy <= 0) {
+    player.sinceUp = !wasGrounded ? Infinity : rise > 0.02 ? 0 : run;  // a landing starts afresh
     player.feet.y = ground.point.y; player.vy = 0; player.grounded = true; player.jumped = false;
   } else {
     player.feet.y += dy; player.grounded = false;

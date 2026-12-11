@@ -338,7 +338,12 @@ const CHARA_MASK = {value: 1};
 // - Hair: the Marschner strand model (shift 0.035, lobe widths from the roughness, the same constants): a white
 //   shine (R), light passing through the strand, tinted by the hair colour (TT), and a second, coloured shine
 //   further down the strand (TRT). three.js's stretched highlight stood in for it before.
-const charaShading = () => THREE.ShaderChunk.lights_physical_pars_fragment.replace('void RE_Direct_Physical(', `
+// - Soft falloff: the game's light wraps round a character's forms (a lamp can't carve a face into hard planes there,
+//   however it's placed); plain physical light falls off sharply and sculpted cheeks into a V. CHARA_WRAP of the light
+//   reaches past the edge where it turns away.
+const CHARA_WRAP = 0.6;
+const charaShading = () => THREE.ShaderChunk.lights_physical_pars_fragment.replace('vec3 irradiance = dotNL * directLight.color;',
+  `vec3 irradiance = saturate( ( dot( geometryNormal, directLight.direction ) + ${CHARA_WRAP.toFixed(2)} ) / ${(1 + CHARA_WRAP).toFixed(2)} ) * directLight.color;  // soft falloff (CHARA_WRAP)`).replace('void RE_Direct_Physical(', `
 float hairG( float B, float t ) { return exp( - 0.5 * t * t / ( B * B ) ) / ( 2.5066283 * B ); }
 float hairF( float c ) { float x = 1.0 - c, x2 = x * x; return 0.046521 + 0.953479 * x2 * x2 * x; }
 vec3 hairMarschner( vec3 L, vec3 V, vec3 T, vec3 colour, float rough, float spec ) {
@@ -967,7 +972,7 @@ const GAME_LIGHT = 2;
 // stays readable under a ceiling light or in a dark room, where the room's own ambient light is weak. Light model
 // Game only (Classic's stronger ambient light does that job); the strength is matched by eye, then halved: at 0.35 the face
 // was lit so evenly from the front that it looked flat.
-const CHARA_FILL = 0.175;
+const CHARA_FILL = 0.3;
 const GAME_AMBIENT = 0.1, GAME_REFLECT = 0.4, GAME_EXPOSURE = 2.95 * 2 ** 0.7;  // matched to in-game screenshots of a kitchen at night, then tuned by eye
 // Light model Game, tuned by eye against the game: Room and Furniture at their middle (1) give these shares of the
 // lights, and the light's colour is this much cooler (Warmth) than the game's own values.

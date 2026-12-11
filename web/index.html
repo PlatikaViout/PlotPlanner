@@ -2075,13 +2075,17 @@ function toggleWalk() {
   showCharacter();
 }
 
-/** Slide a horizontal move vector `d` along walls hit at knee/waist/head height. */
+/** Heights the body is checked at, from just above a step to the top of the head: close enough together that a
+ *  thin overhang (a bar counter's top, a shelf) can't slip between them. */
+const BODY_HEIGHTS = [];
+for (let h = STEP + 0.05; h <= 1.75; h += 0.08) BODY_HEIGHTS.push(h);
+/** Slide a horizontal move vector `d` along anything the body hits, from the knees to the head. */
 function collideHorizontal(d) {
   for (let iter = 0; iter < 3; iter++) {
     const len = d.length(); if (len < 1e-6) return d;
     const dir = d.clone().divideScalar(len);
     let hit = null;
-    for (const h of [STEP + 0.05, 1.0, EYE]) {
+    for (const h of BODY_HEIGHTS) {
       const r = castFirst(player.feet.clone().setY(player.feet.y + h), dir, len + RADIUS, 0.05);
       if (r && (!hit || r.dist < hit.dist)) hit = r;
     }

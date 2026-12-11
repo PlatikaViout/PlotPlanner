@@ -51,19 +51,17 @@ export function specFromCustomize(c) {
   };
 }
 
-/** Colours (sRGB, 0–1) for a spec's palette indices, from chara/xls/charamake/human.cmp: 256-colour blocks of RGBA;
- *  blocks 0–17 are shared (0 eyes, 1 highlights, 2 dark lips, 4 light lips, …), then 5 per tribe and gender (from block 18, tribe 1 male
- *  first): hair, …, skin (the fourth). */
+/** Colours (0–1, as stored) for a spec's palette indices, from chara/xls/charamake/human.cmp: 256-colour blocks of
+ *  RGBA. Shared blocks: 0 eyes, 1 highlights, 2 lips (index: the whole byte; alpha: how strongly they show), 3 feature
+ *  colours; then 5 per tribe and gender (from block 18, tribe 1 male first): skin (index: the byte), hair (pairs:
+ *  colour, then its sheen; index: twice the byte), …. Checked against the game's own values (LightDump: the
+ *  CustomizeParameter buffer holds each colour squared, e.g. skin 244 → 0.916). */
 export async function paletteColors(repo, p) {
   const d = await repo.read('chara/xls/charamake/human.cmp');
-  // Skin, eyes and lip colours are lighter than their bytes read as sRGB (pale skin came out tan), but not by
-  // the whole sRGB curve (chalky): Hair's, read that way, came out far too light (dark grey as silver): kept as they are.
-  const srgb = c => c ** (1 / 1.6);  // part way: the full sRGB curve made skin chalky
-  const at = (block, i, raw = false) => { const o = (block * 256 + i) * 4, v = [d[o] / 255, d[o + 1] / 255, d[o + 2] / 255]; return raw ? v : v.map(srgb); };
+  const raw = (block, i) => { const o = (block * 256 + i) * 4; return [d[o] / 255, d[o + 1] / 255, d[o + 2] / 255]; };
+  const eyes = (block, i) => raw(block, i).map(c => c ** (1 / 1.6));  // not checked against the game yet: as before
   const group = 18 + 5 * ((p.tribe - 1) * 2 + (p.female ? 1 : 0));
-  // Lip colours: dark ones (0–95) in block 2, light ones (128–223) in block 4; their alpha is how strongly they show.
-  const lips = p.lips === null || p.lips === undefined ? null
-    : [...at(p.lips < 128 ? 2 : 4, p.lips & 127), d[((p.lips < 128 ? 2 : 4) * 256 + (p.lips & 127)) * 4 + 3] / 255];
-  return {skin: at(group + 3, p.skin), hair: at(group, p.hair, true), eyes: at(0, p.eyes),
-          highlights: p.highlights === null ? null : at(1, p.highlights, true), lips, skinPalette: true};
+  const lips = p.lips === null || p.lips === undefined ? null : [...raw(2, p.lips), d[(2 * 256 + p.lips) * 4 + 3] / 255];
+  return {skin: raw(group, p.skin), hair: raw(group + 1, p.hair * 2), eyes: eyes(0, p.eyes),
+          highlights: p.highlights === null ? null : raw(1, p.highlights), lips, skinPalette: true};
 }

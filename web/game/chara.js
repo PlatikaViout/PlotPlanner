@@ -190,39 +190,22 @@ class CharaBuilder extends GlbBuilder {
     });
 
     if (m.shader === 'skin.shpk') {
-      // The base texture is already skin coloured. A chosen skin colour (from the palette) replaces its average
-      // colour, keeping its detail; face and body then match whatever their textures' own tints. The face's lips
-      // take the lip colour where the normal map's alpha says, as strongly as the colour's own alpha.
-      let f = lin(this.colors.skin);
-      if (base && this.colors.skinPalette) {
-        // Averaged over plain skin only (the normal map's blue on, its alpha, the lips, off): the face's brows, lips
-        // and markings would otherwise tint it apart from the body, a seam at the neck.
-        const d = resize(await tex(base, 64), 64, 64).data, nm = norm ? resize(await tex(norm, 64), 64, 64).data : null;
-        const avg = [0, 0, 0], plain = i => !nm || (nm[i + 2] >= 200 && nm[i + 3] <= 30);
-        let n = 0;
-        for (let pass = 0; pass < 2 && !n; pass++) {
-          for (let i = 0; i < d.length; i += 4) if (pass || plain(i)) { for (let c = 0; c < 3; c++) avg[c] += srgb(d[i + c] / 255); n++; }
-        }
-        for (let c = 0; c < 3; c++) avg[c] /= n;
-        f = [...f.slice(0, 3).map((x, c) => Math.min(2, x / Math.max(avg[c], 1e-3))), 1];
-      }
-      // Baked per pixel: the skin colour as much as the normal map's blue says (the game's own rule, skin.shpk), and on
-      // the face the lip colour where its alpha says, as strongly as the colour's own alpha.
+      // As the game's skin shader (skin.shpk, disassembled): texture² × lerp(1, skin colour², normal map's blue), then on
+      // the face lerp to the lip colour² by the normal map's alpha × the lip colour's own alpha. Squared: the game's
+      // own conversion to linear (its colour buffer holds the palette's colours squared). Skin is the blue at full;
+      // Au Ra scales and horns at about half keep most of their own colour.
+      const sq = c => c.slice(0, 3).map(x => x * x);
+      const f = [...sq(this.colors.skin), 1];
       const lips = path.includes('/obj/face/') ? this.colors.lips : null;
-      if (base && norm && (this.colors.skinPalette || lips)) {
-        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|game`, async () => {
+      if (base && norm) {
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|game2`, async () => {
           const img = opaque(await tex(base)), d = img.data, nm = await fit(norm, img.width, img.height);
-          // Lips recoloured, not painted over: the skin there (its detail, the creases of the lips) times the lip colour
-          // over the skin colour. Painted flat, the lips came out as a hard block of colour.
-          const lc = lips ? lips.slice(0, 3).map(srgb) : null, sk = lin(this.colors.skin);
+          const lc = lips ? sq(lips) : null;
           for (let i = 0; i < d.length; i += 4) {
-            // As the game's skin shader: the texture times a mix from white to the skin colour by the normal map's blue
-            // (0 to 1): skin at full, Au Ra scales and horns at about half, so they keep most of their own colour.
-            // f is the skin colour over the texture's own skin tint (our brightness calibration), applied as is.
             const nb = nm[i + 2] / 255, t = lips ? nm[i + 3] / 255 * lips[3] : 0;
             for (let c = 0; c < 3; c++) {
-              const skin = srgb(d[i + c] / 255) * (1 + nb * (sk[c] - 1)) * f[c] / Math.max(sk[c], 1e-3);
-              d[i + c] = toSrgb(t ? skin * (1 - t) + Math.min(1, skin * lc[c] / Math.max(sk[c], 1e-3)) * t : skin);
+              const b = d[i + c] / 255, skin = b * b * (1 + nb * (f[c] - 1));
+              d[i + c] = toSrgb(skin + (t ? (lc[c] - skin) * t : 0));
             }
             d[i + 3] = Math.round(255 * Math.max(0, 2 * nb - 1));  // alpha: how much is skin, for the skin blur (scales and horns stay sharp)
           }

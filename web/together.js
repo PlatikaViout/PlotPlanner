@@ -374,20 +374,18 @@ export function createTogether(api) {
     })().finally(() => { p.building = null; });
     return p.building;
   }
-  /** A nameplate as the game draws them: pale blue letters with a dark blue edge and a soft glow, no box, a small
-   *  arrow in front (in the person's colour here, to tell people apart), the same size on screen however far. */
+  /** A nameplate as the game draws them: pale blue letters with a dark blue edge and a soft glow, no box, the same
+   *  size on screen however far. */
   function nameLabel(text, color) {
     const c = document.createElement('canvas'), g = c.getContext('2d'), px = 44, font = `600 ${px}px "Trebuchet MS", "Segoe UI", system-ui, sans-serif`;
-    g.font = font; const tw = Math.ceil(g.measureText(text).width), w = tw + 64, h = 72; c.width = w; c.height = h;
+    g.font = font; const tw = Math.ceil(g.measureText(text).width), w = tw + 28, h = 72; c.width = w; c.height = h;
     const y = h / 2 + 2;
-    g.fillStyle = color; g.beginPath(); g.moveTo(10, y - 11); g.lineTo(24, y); g.lineTo(10, y + 11); g.closePath();
-    g.strokeStyle = '#0b2240'; g.lineWidth = 4; g.stroke(); g.fill();
     g.font = font; g.textBaseline = 'middle'; g.lineJoin = 'round';
-    g.shadowColor = '#3f8fe8'; g.shadowBlur = 10; g.strokeStyle = '#0e2c55'; g.lineWidth = 7; g.strokeText(text, 34, y);
-    g.shadowBlur = 0; g.fillStyle = '#e8f6ff'; g.fillText(text, 34, y);
+    g.shadowColor = '#3f8fe8'; g.shadowBlur = 10; g.strokeStyle = '#0e2c55'; g.lineWidth = 7; g.strokeText(text, 14, y);
+    g.shadowBlur = 0; g.fillStyle = '#e8f6ff'; g.fillText(text, 14, y);
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, depthTest: false, transparent: true, sizeAttenuation: false, toneMapped: false}));
-    const H = 0.05; sp.scale.set(H * w / h, H, 1); sp.renderOrder = 11;
+    const H = 0.036; sp.scale.set(H * w / h, H, 1); sp.renderOrder = 11;
     return sp;
   }
   /** Every frame: the others' characters glide to where they were last told, and play what they play. */

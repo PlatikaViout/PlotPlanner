@@ -2218,10 +2218,9 @@ function loadCharacter() {
 // The default character: Moon, a Miqo'te (Keeper of the Moon) from the character creator's appearance bytes, in
 // hairstyle 195 and her glamour ([item, first dye, second dye]: Far Eastern Schoolgirl's Hair Ribbon, Chocobo Pajama
 // Shirt, Isle Vacationer's Wrist Torques, Scion Healer's Halftights, Calfskin Rider's Shoes; dyes 101 Pure White,
-// 2 Ash Grey, 1 Snow White). Neutral colours rather than her own: white hair and tail, no highlights, silver-grey eyes.
+// 2 Ash Grey, 1 Snow White). Her own colours, as the creator saved them (FFXIV_CHARA_23.dat): hair, highlights, eyes, lips.
 const DEFAULT_CHARA = {customize: [4, 1, 1, 0, 8, 4, 102, 128, 3, 129, 68, 0, 8, 174, 3, 129, 3, 0, 1, 130, 171, 0, 3, 0, 0, 0],
-                       hair: 195, gear: [[24602, 101, 2], [40413, 101, 2], [39254, 2, 1], [15943], [32802, 2, 1]],
-                       colors: {hair: [0.93, 0.92, 0.9], highlights: null, eyes: [0.68, 0.7, 0.72]}};
+                       hair: 195, gear: [[24602, 101, 2], [40413, 101, 2], [39254, 2, 1], [15943], [32802, 2, 1]]};
 const charaSpec = () => DEFAULT_CHARA;
 /** The move animation for a step `moved` at `speed`: in Standard, backing up and strafing have their own. */
 function moveAnim(moved, speed) {

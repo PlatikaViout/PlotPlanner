@@ -210,10 +210,15 @@ class CharaBuilder extends GlbBuilder {
       if (base && lips && norm && path.includes('/obj/face/')) {
         mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|lips|${f}|${lips}`, async () => {
           const img = opaque(await tex(base)), d = img.data, nm = await fit(norm, img.width, img.height);
-          const lc = lips.slice(0, 3).map(srgb);
+          // Recoloured, not painted over: the skin there (its detail, the creases of the lips) times the lip colour over
+          // the skin colour. Painted flat, the lips came out as a hard block of colour.
+          const lc = lips.slice(0, 3).map(srgb), sk = lin(this.colors.skin);
           for (let i = 0; i < d.length; i += 4) {
             const t = nm[i + 3] / 255 * lips[3];
-            for (let c = 0; c < 3; c++) d[i + c] = toSrgb(srgb(d[i + c] / 255) * f[c] * (1 - t) + lc[c] * t);
+            for (let c = 0; c < 3; c++) {
+              const skin = srgb(d[i + c] / 255) * f[c];
+              d[i + c] = toSrgb(skin * (1 - t) + Math.min(1, skin * lc[c] / Math.max(sk[c], 1e-3)) * t);
+            }
           }
           return img;
         }, 'jpg')};

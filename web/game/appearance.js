@@ -26,6 +26,15 @@ export function readCharaDat(bytes) {
 // (tribe 2) have their own.
 const MALE = {1: 1, 2: 5, 3: 11, 4: 7, 5: 9, 6: 13, 7: 15, 8: 17};
 
+/** The face's shape keys for customize bytes `c`: a choice of 1, 2, 3… is the key ending a, b, c…, 0 none: eyebrows
+ *  (shp_brw_), eye shape (shp_eye_, bit 7: small iris, shp_irs_a), nose (shp_nse_), jaw (shp_chk_), mouth (shp_mth_).
+ *  Read off the game (LightDump, an Au Ra with eye shape 3 + small iris and jaw 1: shp_eye_c, shp_irs_a, shp_chk_a). */
+export function faceShapes(c) {
+  const key = (part, v) => v > 0 ? [`shp_${part}_${String.fromCharCode(96 + v)}`] : [];
+  return [...key('brw', c[14]), ...key('eye', c[16] & 0x7F), ...(c[16] & 0x80 ? ['shp_irs_a'] : []), ...key('nse', c[17]),
+          ...key('chk', c[18]), ...key('mth', c[19] & 0x7F)];
+}
+
 /** What chara.js builds for customize bytes `c`: {race, face, hair, tail, features, palette}. */
 export function specFromCustomize(c) {
   const [race, female, , , tribe, face, hair] = c;
@@ -36,7 +45,7 @@ export function specFromCustomize(c) {
     race: (male + (female ? 1 : 0)) * 100 + 1,
     // The second tribe of a race has its own faces, numbered from 101 (Hyur Highlanders are a race of their own).
     face: face + (tribe % 2 === 0 && race !== 1 ? 100 : 0),
-    hair, tail: c[22] || 1, features,
+    hair, tail: c[22] || 1, features, shapes: faceShapes(c),
     palette: {tribe, female: !!female, skin: c[8], hair: c[10], highlights: c[7] & 0x80 ? c[11] : null, eyes: c[9],
               lips: c[19] & 0x80 ? c[20] : null},
   };

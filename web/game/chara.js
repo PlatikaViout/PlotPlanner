@@ -179,12 +179,12 @@ class CharaBuilder extends GlbBuilder {
       });
     };
     // Mask-only maps (skin, hair): red shine, green roughness, `ao(px)` the shading.
-    const maskMaps = (ao = () => 255) => mask && maps(`${mask}|${m.shader}`, async () => {
+    const maskMaps = (ao = () => 255, shine = 1) => mask && maps(`${mask}|${m.shader}|${shine}`, async () => {
       const img = await tex(mask, CHARA_TEX_SIZE / 2), d = img.data, n = d.length;
       const orm = new Uint8Array(n), spec = new Uint8Array(n);
       for (let i = 0; i < n; i += 4) {
         orm[i] = ao(d, i); orm[i + 1] = Math.max(10, d[i + 1]); orm[i + 2] = 0; orm[i + 3] = 255;
-        spec[i] = spec[i + 1] = spec[i + 2] = toSrgb(d[i] / 255); spec[i + 3] = 255;
+        spec[i] = spec[i + 1] = spec[i + 2] = toSrgb(d[i] / 255 * shine); spec[i + 3] = 255;
       }
       return {orm: {...img, data: orm}, spec: {...img, data: spec}};
     });
@@ -233,7 +233,7 @@ class CharaBuilder extends GlbBuilder {
       mat.pbrMetallicRoughness.roughnessFactor = 0.55;
       // The face's relief at half: the room's lamps are overhead, and at full strength they hollowed the cheeks.
       if (mat.normalTexture && path.includes('/obj/face/')) mat.normalTexture.scale = 0.5;
-      await maskMaps();
+      await maskMaps(undefined, 0.45);  // the game's skin is barely shiny; at the mask's full shine it looked oiled
       mat.extras.soft = true;  // lit through (the mask's blue): the viewer softens the light on it
     } else if (m.shader === 'hair.shpk') {
       // Hair, tail, brows and lashes: the hair colour, with highlights where the normal map's blue says (when the
@@ -356,7 +356,11 @@ class CharaBuilder extends GlbBuilder {
     const data = await this.repo.read(path), info = parseMdl(data), lod = info.lods[0];
     const matIndex = [];
     for (const name of info.materials) {
-      const mp = materialPath(name, variant);
+      let mp = materialPath(name, variant);
+      // Skin on gear is named for the model's race (mostly Hyur); the game uses the character's own race's (Au Ra
+      // scales, a Miqo'te's own skin) when it has one.
+      const own = this.race && mp?.replace(/c\d{4}(\/obj\/body\/b\d{4}\/material\/v\d{4}\/mt_)c\d{4}/, `c${this.race}$1c${this.race}`);
+      if (own && own !== mp && await this.repo.exists(own)) mp = own;
       if (!mp) this.warnings.push(`material ${name}: unknown path`);
       this.mats.push(await this.material(mp ?? name, name.includes('b0001') ? [] : dyes));
       matIndex.push(this.mats.length - 1);
@@ -479,6 +483,7 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   const gear = await repo.exists(`chara/equipment/e0000/model/c${r}e0000_top.mdl`) ? race : female ? 201 : 101, g = pad4(gear);
   const colors = {skin: [1, 1, 1], hair: [0.32, 0.2, 0.14], eyes: [0.45, 0.7, 0.35], cloth: [0.85, 0.85, 0.85], ...spec.colors};
   const b = new CharaBuilder(repo, {encodeImage, images}, colors, spec.features ?? ['a']);  // a: the brows
+  b.race = r;
   const sk = await skeleton(repo, race, face, hair);
 
   // Bones as nodes (local rest pose), joint i = node i.
@@ -533,11 +538,14 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   // Animations: every track sampled per frame.
   b.animations = [];
   const paps = new Map();
+  // A race without its own (strafes and turns: only the Hyur male base has them) uses the base's, as the game does.
   for (const [clip, file, name] of ANIMS) {
-    const path = `chara/human/c${r}/animation/a0001/bt_common/resident/${file}.pap`;
-    if (!paps.has(path)) paps.set(path, await repo.read(path).then(readPap).catch(() => null));
-    const pap = paps.get(path), info = pap?.anims.find(a => a.name === name);
-    if (info) addClip(b, clip, splineAnimation(pap.container.bindings[info.index]), bone => bone);
+    for (const c of [r, '0101']) {
+      const path = `chara/human/c${c}/animation/a0001/bt_common/resident/${file}.pap`;
+      if (!paps.has(path)) paps.set(path, await repo.read(path).then(readPap).catch(() => null));
+      const pap = paps.get(path), info = pap?.anims.find(a => a.name === name);
+      if (info) { addClip(b, clip, splineAnimation(pap.container.bindings[info.index]), bone => bone); break; }
+    }
   }
 
   // The blink, from the face's animations (chara/human/cRRRR/animation/fNNNN/resident/face.pap, NNNN the face

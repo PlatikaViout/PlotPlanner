@@ -2291,7 +2291,7 @@ const DEFAULT_CHARA = {customize: [4, 1, 1, 0, 8, 4, 102, 128, 3, 129, 68, 0, 8,
                        hair: 195, gear: [[24602, 101, 2], [40413, 101, 2], [39254, 2, 1], [15943], [32802, 2, 1]],
                        colors: {hair: [0.93, 0.92, 0.9], highlights: null, eyes: [0.68, 0.7, 0.72], lips: null}};
 // The second: an Au Ra (Raen) from a Glamourer design: face 1, hairstyle 8, dark grey hair, pale grey eyes.
-const AURA_CHARA = {customize: [6, 1, 1, 0, 11, 1, 8, 0, 73, 3, 39, 0, 25, 36, 0, 3, 131, 0, 1, 128, 172, 0, 4, 0, 4, 172]};
+const AURA_CHARA = {customize: [6, 1, 1, 0, 11, 1, 8, 0, 73, 3, 39, 0, 25, 36, 0, 3, 131, 0, 1, 0, 172, 0, 4, 0, 4, 172]};
 const CHARAS = {miqote: DEFAULT_CHARA, aura: AURA_CHARA};
 // Outfits, worn by either ([item, first dye, second dye]). Pyjamas: Moon's own. Casual: Hannya Jacket, Hands of the
 // Fighter's Wristguards dyed 6, shorts dyed 102, Calfskin Rider's Shoes dyed 101. Formal: the Au Ra's design in black, the flat cap's glasses without their lenses
@@ -3749,7 +3749,7 @@ async function buildCharacter(spec) {
     next.reset().play(); if (prev) next.crossFadeFrom(prev, 0.2, false);
     now = name;
   };
-  return {root, mixer, play};
+  return {root, mixer, play, actions};
 }
 together = createTogether({THREE, $, scene, meta, family, charaSpec, charaChanged: () => charaChanged(), transformOf, houseSnap,
   get objs() { return objs; }, get cur() { return cur; }, get sel() { return sel; }, get game() { return game; },

@@ -950,7 +950,7 @@ const brightAt = (id, b = +$('bright').value) => {
 const lightDefault = id => id in LIGHT_DARK ? brightAt(id) : LIGHT_DEFAULTS[id];
 // Time of day (Light model Game): the windows' lights follow the time in game (the engine's TimeAdjusted lights):
 // daylight by day, nothing at night.
-let night = localStorage.getItem('night') === '1';
+let night = localStorage.getItem('night') !== '0';  // night unless Day was chosen
 // Placed lamps: at full strength their light swamped the room long before their shades and bulbs looked as bright as
 // in game. Their light gets a quarter of their glow (0.15 against 0.6).
 const FURN_DIRECT = 0.15;

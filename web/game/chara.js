@@ -538,14 +538,21 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   // Animations: every track sampled per frame.
   b.animations = [];
   const paps = new Map();
-  // A race without its own (strafes and turns: only the Hyur male base has them) uses the base's, as the game does:
-  // its bones' turns only. Its positions and scales are a Hyur man's proportions, and stretched her taller.
+  // A race without its own (strafes and turns: in the default set only the Hyur male base has them) borrows the
+  // base's, as the game does, retargeted to its own skeleton.
+  let base = null;
   for (const [clip, file, name] of ANIMS) {
     for (const c of [r, '0101']) {
       const path = `chara/human/c${c}/animation/a0001/bt_common/resident/${file}.pap`;
       if (!paps.has(path)) paps.set(path, await repo.read(path).then(readPap).catch(() => null));
       const pap = paps.get(path), info = pap?.anims.find(a => a.name === name);
-      if (info) { addClip(b, clip, splineAnimation(pap.container.bindings[info.index]), bone => bone, null, c !== r); break; }
+      if (!info) continue;
+      if (c !== r && !base) {
+        const src = await skeleton(repo, 101, 0, 0), hips = k => k.world[k.names.indexOf('j_kosi')]?.[13];
+        base = {src: src.pose, dst: sk.pose, scale: hips(sk) && hips(src) ? hips(sk) / hips(src) : 1};
+      }
+      addClip(b, clip, splineAnimation(pap.container.bindings[info.index]), bone => bone, null, c !== r ? base : null);
+      break;
     }
   }
 
@@ -564,7 +571,7 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
 /** An animation clip from a Havok animation, every track sampled per frame; `node(bone)` maps the animation's bone
  *  index to a node (-1: skip the track). With `rest` (poses by node), the animation is additive: translation added,
  *  rotation applied after the rest rotation, scale multiplied. */
-function addClip(b, clip, an, node, rest = null, turnsOnly = false) {
+function addClip(b, clip, an, node, rest = null, retarget = null) {
   {
     const frames = an.frames, times = new Float32Array(frames);
     for (let f = 0; f < frames; f++) times[f] = an.duration * f / (frames - 1);
@@ -575,9 +582,10 @@ function addClip(b, clip, an, node, rest = null, turnsOnly = false) {
     an.bones.forEach((bone, k) => {
       const target = node(bone);
       if (target < 0) return;
-      for (const [path, key, size] of turnsOnly ? [['rotation', 'r', 4]] : [['translation', 't', 3], ['rotation', 'r', 4], ['scale', 's', 3]]) {
+      for (const [path, key, size] of [['translation', 't', 3], ['rotation', 'r', 4], ['scale', 's', 3]]) {
         const out = new Float32Array(frames * size);
-        samples.forEach((pose, f) => out.set(rest ? addPose(rest[target], pose[k], key) : pose[k][key].slice(0, size), f * size));
+        samples.forEach((pose, f) => out.set(rest ? addPose(rest[target], pose[k], key)
+          : retarget ? retargetPose(retarget, bone, target, pose[k], key) : pose[k][key].slice(0, size), f * size));
         samplers.push({input, output: b._add(out, 5126, size === 4 ? 'VEC4' : 'VEC3'), interpolation: 'LINEAR'});
         channels.push({sampler: samplers.length - 1, target: {node: target, path}});
       }
@@ -585,6 +593,20 @@ function addClip(b, clip, an, node, rest = null, turnsOnly = false) {
     if (channels.length) b.animations.push({name: clip, channels, samplers});
   }
 }
+
+/** Another race's animation on this one, as the game borrows them: each bone's turn from its rest pose applied to this
+ *  skeleton's rest pose, its move from rest scaled to this one's size (the hips' sway and bob), its size as this one's.
+ *  Taken as they are, a Hyur man's bone lengths stretched smaller races. */
+function retargetPose({src, dst, scale}, bone, target, p, key) {
+  const a = src[bone], b = dst[target];
+  if (!a || !b) return p[key].slice(0, key === 'r' ? 4 : 3);
+  if (key === 's') return b.s.slice(0, 3);
+  if (key === 't') return [0, 1, 2].map(i => b.t[i] + (p.t[i] - a.t[i]) * scale);
+  const [x, y, z, w] = a.r;
+  return mulQ(mulQ(p.r, [-x, -y, -z, w]), b.r);  // (animated · source rest⁻¹) · own rest
+}
+const mulQ = ([ax, ay, az, aw], [bx, by, bz, bw]) =>
+  [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
 
 function addPose(base, add, key) {
   if (key === 't') return [0, 1, 2].map(i => base.t[i] + add.t[i]);

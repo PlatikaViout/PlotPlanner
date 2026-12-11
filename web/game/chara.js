@@ -206,30 +206,25 @@ class CharaBuilder extends GlbBuilder {
         for (let c = 0; c < 3; c++) avg[c] /= n;
         f = [...f.slice(0, 3).map((x, c) => Math.min(2, x / Math.max(avg[c], 1e-3))), 1];
       }
-      // Baked per pixel: the skin colour where the normal map's blue says it's skin; elsewhere (Au Ra horns and scales)
-      // the texture's own colour, as in the game; and on the face the lip colour where its alpha says, as strongly as the colour's own alpha.
+      // Baked per pixel: the skin colour as much as the normal map's blue says (the game's own rule, skin.shpk), and on
+      // the face the lip colour where its alpha says, as strongly as the colour's own alpha.
       const lips = path.includes('/obj/face/') ? this.colors.lips : null;
       if (base && norm && (this.colors.skinPalette || lips)) {
-        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|${mask}|skin|${f}|${lips}|b`, async () => {
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|game`, async () => {
           const img = opaque(await tex(base)), d = img.data, nm = await fit(norm, img.width, img.height);
-          const mk = mask ? await fit(mask, img.width, img.height) : null;
           // Lips recoloured, not painted over: the skin there (its detail, the creases of the lips) times the lip colour
           // over the skin colour. Painted flat, the lips came out as a hard block of colour.
           const lc = lips ? lips.slice(0, 3).map(srgb) : null, sk = lin(this.colors.skin);
           for (let i = 0; i < d.length; i += 4) {
-            // Skin is the blue at full (255); the horns are at half (128), and only that band keeps its own colour
-            // (lower, a Miqo'te's cheek marks, is skin coloured too; read literally, the in-betweens came out sallow).
-            // The scale band is a padded patch around each scale; the scale itself is where the mask's blue rises above
-            // plain skin's (153). The rest of the patch is skin: kept at the texture's colour it showed as a wide
-            // greenish rim around every scale. Scales keep the texture's own colour (Raen white, Xaela navy).
-            const band = 1 - Math.min(1, Math.abs(nm[i + 2] - 128) / 40), scale = mk ? Math.min(1, Math.max(0, (mk[i + 2] - 185) / 30)) : 1;
-            const own = this.colors.skinPalette ? 1 - band * scale : 1, t = lips ? nm[i + 3] / 255 * lips[3] : 0;
-            const s = own;
+            // As the game's skin shader: the texture times a mix from white to the skin colour by the normal map's blue
+            // (0 to 1): skin at full, Au Ra scales and horns at about half, so they keep most of their own colour.
+            // f is the skin colour over the texture's own skin tint (our brightness calibration), applied as is.
+            const nb = nm[i + 2] / 255, t = lips ? nm[i + 3] / 255 * lips[3] : 0;
             for (let c = 0; c < 3; c++) {
-              const skin = srgb(d[i + c] / 255) * (1 - s + s * f[c]);
+              const skin = srgb(d[i + c] / 255) * (1 + nb * (sk[c] - 1)) * f[c] / Math.max(sk[c], 1e-3);
               d[i + c] = toSrgb(t ? skin * (1 - t) + Math.min(1, skin * lc[c] / Math.max(sk[c], 1e-3)) * t : skin);
             }
-            d[i + 3] = Math.round(255 * own);  // alpha: how much is skin, for the skin blur (scales and horns stay sharp)
+            d[i + 3] = Math.round(255 * Math.max(0, 2 * nb - 1));  // alpha: how much is skin, for the skin blur (scales and horns stay sharp)
           }
           return img;
         }, 'png')};

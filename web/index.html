@@ -3607,7 +3607,9 @@ composer.render();  // compile the composer's own shaders now, while the scene i
   if (pv.on) {
     const a = innerWidth / innerHeight;
     if (pv.cam.aspect !== a) { pv.cam.aspect = a; pv.cam.updateProjectionMatrix(); }
-    pv.controls.update(); LAMPS.count = 0; renderer.render(pv.scene, pv.cam); return;  // the house's lamps stay out
+    // The house's lamps stay out, and so does its Warmth: the stage's light is white, so an item shows its own colours.
+    const warmth = LAMPS.warmth;
+    pv.controls.update(); LAMPS.count = 0; LAMPS.warmth = 0; renderer.render(pv.scene, pv.cam); LAMPS.warmth = warmth; return;
   }
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
   doorsStep(dt);

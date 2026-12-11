@@ -115,7 +115,7 @@ async function raceDeformer(repo, from, to, sk) {
 }
 
 // Characters are seen up close: their textures keep the game's size (up to this), where furniture's are shrunk.
-const CHARA_TEX_SIZE = 2048;
+const CHARA_TEX_SIZE = 4096;  // the game's own sizes (2048 at most for characters): nothing is shrunk
 
 /** Whether a submesh with these attributes shows. Facial features (atr_fv_a … atr_fv_g: scars, markings and the
  *  like, chosen in character creation) show only when `features` lists their letter. A gear piece's own optional
@@ -538,13 +538,14 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   // Animations: every track sampled per frame.
   b.animations = [];
   const paps = new Map();
-  // A race without its own (strafes and turns: only the Hyur male base has them) uses the base's, as the game does.
+  // A race without its own (strafes and turns: only the Hyur male base has them) uses the base's, as the game does:
+  // its bones' turns only. Its positions and scales are a Hyur man's proportions, and stretched her taller.
   for (const [clip, file, name] of ANIMS) {
     for (const c of [r, '0101']) {
       const path = `chara/human/c${c}/animation/a0001/bt_common/resident/${file}.pap`;
       if (!paps.has(path)) paps.set(path, await repo.read(path).then(readPap).catch(() => null));
       const pap = paps.get(path), info = pap?.anims.find(a => a.name === name);
-      if (info) { addClip(b, clip, splineAnimation(pap.container.bindings[info.index]), bone => bone); break; }
+      if (info) { addClip(b, clip, splineAnimation(pap.container.bindings[info.index]), bone => bone, null, c !== r); break; }
     }
   }
 
@@ -563,7 +564,7 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
 /** An animation clip from a Havok animation, every track sampled per frame; `node(bone)` maps the animation's bone
  *  index to a node (-1: skip the track). With `rest` (poses by node), the animation is additive: translation added,
  *  rotation applied after the rest rotation, scale multiplied. */
-function addClip(b, clip, an, node, rest = null) {
+function addClip(b, clip, an, node, rest = null, turnsOnly = false) {
   {
     const frames = an.frames, times = new Float32Array(frames);
     for (let f = 0; f < frames; f++) times[f] = an.duration * f / (frames - 1);
@@ -574,7 +575,7 @@ function addClip(b, clip, an, node, rest = null) {
     an.bones.forEach((bone, k) => {
       const target = node(bone);
       if (target < 0) return;
-      for (const [path, key, size] of [['translation', 't', 3], ['rotation', 'r', 4], ['scale', 's', 3]]) {
+      for (const [path, key, size] of turnsOnly ? [['rotation', 'r', 4]] : [['translation', 't', 3], ['rotation', 'r', 4], ['scale', 's', 3]]) {
         const out = new Float32Array(frames * size);
         samples.forEach((pose, f) => out.set(rest ? addPose(rest[target], pose[k], key) : pose[k][key].slice(0, size), f * size));
         samplers.push({input, output: b._add(out, 5126, size === 4 ? 'VEC4' : 'VEC3'), interpolation: 'LINEAR'});

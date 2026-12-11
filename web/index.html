@@ -1185,10 +1185,10 @@ function applyDye(obj, dye) {
 
 // ---------- The game folder: where every model, texture and icon comes from ----------
 // The importer (game/*.js) runs in a worker and reads the user's own game install; nothing comes from a server.
-let game = null;
+let game = null, gameSource = null;
 async function startGame(source, label) {
   const g = new GameClient();
-  try { const {version} = await g.init(source); await g.textureSize(texSize); game = g; $('gameVer').textContent = version; $('gameVer').title = `Folder: ${label}`; }
+  try { const {version} = await g.init(source); await g.textureSize(texSize); game?.close(); game = g; gameSource = [source, label]; $('gameVer').textContent = version; $('gameVer').title = `Folder: ${label}`; }
   catch (e) { g.close(); throw e; }
 }
 /** Ask for the game folder until one works (or reuse last visit's, where the browser allows). */
@@ -3396,7 +3396,13 @@ $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
 window.__v = {get together() { return together; }, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, composer, get shadows() { return shadows; }, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
-  toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH};
+  toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
+  // For testing: a fresh game reader (new code in game/*.js, no page reload) and your character built again from it.
+  async rebuildCharacter() {
+    await startGame(...gameSource);
+    for (const name of await caches.keys()) { const c = await caches.open(name); for (const r of await c.keys()) if (r.url.includes('/character/')) await c.delete(r); }
+    chara.key = null; charaChanged(); await loadCharacter(); return chara.key;
+  }};
 applyLighting();
 const clock = new THREE.Clock();
 // Frames per second in the bottom bar, counted over each second.

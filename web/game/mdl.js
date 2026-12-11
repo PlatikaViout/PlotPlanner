@@ -65,11 +65,27 @@ export function parseMdl(data) {
   p += nbone * 4;
   // Bone tables (Dawntrail layout): (offset, count) u16 pairs, then the u16 bone index lists. The offset is in
   // 4-byte units from the table's own (offset, count) entry.
+  let btEnd = p + nbt * 4;
   const boneTables = Array.from({length: nbt}, (_, t) => {
     const at = p + t * 4, off = v.getUint16(at, true), n = v.getUint16(at + 2, true);
+    btEnd = Math.max(btEnd, at + off * 4 + n * 2);
     return Array.from({length: n}, (_, i) => v.getUint16(at + off * 4 + i * 2, true));
   });
-  return {lods, meshes, materials, radius, bones, boneTables, attributes};
+  p = (btEnd + 3) & ~3;
+  // Shape keys (shp_…: face shapes chosen in character creation, gear reshaped for a race or another piece): each
+  // swaps some of a mesh's indices for other vertices. Shape: name, then per LOD its first shape mesh and their count;
+  // shape mesh: the mesh's first index, value count, first value; value: index position (from the mesh's first
+  // index), the vertex it then points to.
+  const nshape = v.getUint16(hdr + 16, true), nsm = v.getUint16(hdr + 18, true), nsv = v.getUint16(hdr + 20, true);
+  const shapeMeshes = Array.from({length: nsm}, (_, i) => { const at = p + nshape * 16 + i * 12;
+    return {indexOffset: v.getUint32(at, true), count: v.getUint32(at + 4, true), first: v.getUint32(at + 8, true)}; });
+  const valuesAt = p + nshape * 16 + nsm * 12;
+  const shapes = Array.from({length: nshape}, (_, i) => {
+    const at = p + i * 16, start = v.getUint16(at + 4, true), count = v.getUint16(at + 10, true);
+    return {name: name(v.getUint32(at, true)), meshes: shapeMeshes.slice(start, start + count).map(sm => ({indexOffset: sm.indexOffset,
+      values: Array.from({length: sm.count}, (_, k) => [v.getUint16(valuesAt + (sm.first + k) * 4, true), v.getUint16(valuesAt + (sm.first + k) * 4 + 2, true)])}))};
+  });
+  return {lods, meshes, materials, radius, bones, boneTables, attributes, shapes};
 }
 
 const VISIBLE_EXTRA = ['water', 'glass', 'materialChange', 'crestChange'];

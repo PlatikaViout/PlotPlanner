@@ -129,7 +129,7 @@ const shown = (attributes, features, imcMask = 0x3FF) => attributes.every(a => {
 const toSrgb = c => Math.round(255 * Math.min(1, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
 
 class CharaBuilder extends GlbBuilder {
-  constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; }
+  constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; this.shapes = []; }
 
   /** As GlbBuilder.image, at full size; normal maps are lossless (JPEG blocks show as dents up close). */
   image(path, mode) {
@@ -374,6 +374,14 @@ class CharaBuilder extends GlbBuilder {
       if (hide.some(h => info.materials[m.mat].endsWith(h))) continue;     // a part left off (gear's `hide`: material name endings)
       const arrays = meshArrays(data, m, lod), {pos, nrm, uv} = arrays;
       let idx = arrays.idx;
+      // The shape keys switched on (the face's chosen eye shape, nose, mouth…): their indices point at other vertices.
+      for (const shape of info.shapes ?? []) {
+        if (!this.shapes.includes(shape.name)) continue;
+        for (const sm of shape.meshes) if (sm.indexOffset === m.start) {
+          if (idx === arrays.idx) idx = idx.slice();
+          for (const [at, vtx] of sm.values) idx[at] = vtx;
+        }
+      }
       if (m.submeshes.some(s => !shown(s.attributes, this.features, imcMask))) {
         const runs = m.submeshes.filter(s => shown(s.attributes, this.features, imcMask)).map(s => idx.subarray(s.start - m.start, s.start - m.start + s.count));
         idx = new Uint16Array(runs.reduce((n, r) => n + r.length, 0));
@@ -486,6 +494,7 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   const colors = {skin: [1, 1, 1], hair: [0.32, 0.2, 0.14], eyes: [0.45, 0.7, 0.35], cloth: [0.85, 0.85, 0.85], ...spec.colors};
   const b = new CharaBuilder(repo, {encodeImage, images}, colors, spec.features ?? ['a']);  // a: the brows
   b.race = r;
+  b.shapes = spec.shapes ?? [];
   const sk = await skeleton(repo, race, face, hair);
 
   // Bones as nodes (local rest pose), joint i = node i.

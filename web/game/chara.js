@@ -210,16 +210,21 @@ class CharaBuilder extends GlbBuilder {
       // the texture's own colour, as in the game; and on the face the lip colour where its alpha says, as strongly as the colour's own alpha.
       const lips = path.includes('/obj/face/') ? this.colors.lips : null;
       if (base && norm && (this.colors.skinPalette || lips)) {
-        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|a`, async () => {
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|${mask}|skin|${f}|${lips}|b`, async () => {
           const img = opaque(await tex(base)), d = img.data, nm = await fit(norm, img.width, img.height);
+          const mk = mask ? await fit(mask, img.width, img.height) : null;
           // Lips recoloured, not painted over: the skin there (its detail, the creases of the lips) times the lip colour
           // over the skin colour. Painted flat, the lips came out as a hard block of colour.
           const lc = lips ? lips.slice(0, 3).map(srgb) : null, sk = lin(this.colors.skin);
           for (let i = 0; i < d.length; i += 4) {
             // Skin is the blue at full (255); the horns are at half (128), and only that band keeps its own colour
             // (lower, a Miqo'te's cheek marks, is skin coloured too; read literally, the in-betweens came out sallow).
-            const own = this.colors.skinPalette ? Math.min(1, Math.abs(nm[i + 2] - 128) / 40) : 1, t = lips ? nm[i + 3] / 255 * lips[3] : 0;
-            const s = own;  // scales keep the texture's own colour: Raen faces are white, Xaela faces (101 on) navy
+            // The scale band is a padded patch around each scale; the scale itself is where the mask's blue rises above
+            // plain skin's (153). The rest of the patch is skin: kept at the texture's colour it showed as a wide
+            // greenish rim around every scale. Scales keep the texture's own colour (Raen white, Xaela navy).
+            const band = 1 - Math.min(1, Math.abs(nm[i + 2] - 128) / 40), scale = mk ? Math.min(1, Math.max(0, (mk[i + 2] - 185) / 30)) : 1;
+            const own = this.colors.skinPalette ? 1 - band * scale : 1, t = lips ? nm[i + 3] / 255 * lips[3] : 0;
+            const s = own;
             for (let c = 0; c < 3; c++) {
               const skin = srgb(d[i + c] / 255) * (1 - s + s * f[c]);
               d[i + c] = toSrgb(t ? skin * (1 - t) + Math.min(1, skin * lc[c] / Math.max(sk[c], 1e-3)) * t : skin);

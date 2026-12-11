@@ -538,20 +538,21 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   // Animations: every track sampled per frame.
   b.animations = [];
   const paps = new Map();
-  // A race without its own (strafes and turns: in the default set only the Hyur male base has them) borrows the
-  // base's, as the game does, retargeted to its own skeleton.
-  let base = null;
+  // A race without its own (strafes and turns) borrows them the way the game does: from the skeletons its .sklb names
+  // as its fallbacks, nearest first (an Au Ra woman: the Miqo'te woman's, then the Hyur man's), retargeted to its own.
+  const fallbacks = [r, ...(await sklbParents(repo, r)).reverse().map(pad4), '0101'].filter((c, i, a) => a.indexOf(c) === i);
+  const bases = new Map();
   for (const [clip, file, name] of ANIMS) {
-    for (const c of [r, '0101']) {
+    for (const c of fallbacks) {
       const path = `chara/human/c${c}/animation/a0001/bt_common/resident/${file}.pap`;
       if (!paps.has(path)) paps.set(path, await repo.read(path).then(readPap).catch(() => null));
       const pap = paps.get(path), info = pap?.anims.find(a => a.name === name);
       if (!info) continue;
-      if (c !== r && !base) {
-        const src = await skeleton(repo, 101, 0, 0), hips = k => k.world[k.names.indexOf('j_kosi')]?.[13];
-        base = {src: src.pose, dst: sk.pose, scale: hips(sk) && hips(src) ? hips(sk) / hips(src) : 1};
+      if (c !== r && !bases.has(c)) {
+        const src = await skeleton(repo, +c, 0, 0), hips = k => k.world[k.names.indexOf('j_kosi')]?.[13];
+        bases.set(c, {src: src.pose, dst: sk.pose, scale: hips(sk) && hips(src) ? hips(sk) / hips(src) : 1});
       }
-      addClip(b, clip, splineAnimation(pap.container.bindings[info.index]), bone => bone, null, c !== r ? base : null);
+      addClip(b, clip, splineAnimation(pap.container.bindings[info.index]), bone => bone, null, c !== r ? bases.get(c) : null);
       break;
     }
   }
@@ -592,6 +593,18 @@ function addClip(b, clip, an, node, rest = null, retarget = null) {
     });
     if (channels.length) b.animations.push({name: clip, channels, samplers});
   }
+}
+
+/** The skeletons a race's animations fall back to, from its .sklb header (version 0031: u32 at 20 its own id, then up
+ *  to four fallback ids, -1 for none; e.g. Au Ra woman 1401: 101, 801). */
+async function sklbParents(repo, r) {
+  try {
+    const d = await repo.read(`chara/human/c${r}/skeleton/base/b0001/skl_c${r}b0001.sklb`), v = new DataView(d.buffer, d.byteOffset, d.byteLength);
+    if (utf8.decode(d.subarray(4, 8)) !== '0031') return [];
+    const out = [];
+    for (let o = 24; o < 40; o += 4) { const id = v.getInt32(o, true); if (id > 0) out.push(id); }
+    return out;
+  } catch { return []; }
 }
 
 /** Another race's animation on this one, as the game borrows them: each bone's turn from its rest pose applied to this

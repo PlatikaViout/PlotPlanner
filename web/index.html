@@ -926,8 +926,9 @@ const GAME_LIGHT = 2;
 // everything keeps the lights' ratios as the game has them.
 // The game lights characters with a light of their own from the camera's side (the engine's CameraLight), so a face
 // stays readable under a ceiling light or in a dark room, where the room's own ambient light is weak. Light model
-// Game only (Classic's stronger ambient light does that job); the strength is matched by eye.
-const CHARA_FILL = 0.35;
+// Game only (Classic's stronger ambient light does that job); the strength is matched by eye, then halved: at 0.35 the face
+// was lit so evenly from the front that it looked flat.
+const CHARA_FILL = 0.175;
 const GAME_AMBIENT = 0.1, GAME_REFLECT = 0.4, GAME_EXPOSURE = 2.95 * 2 ** 0.7;  // matched to in-game screenshots of a kitchen at night, then tuned by eye
 // Light model Game, tuned by eye against the game: Room and Furniture at their middle (1) give these shares of the
 // lights, and the light's colour is this much cooler (Warmth) than the game's own values.

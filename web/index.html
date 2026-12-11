@@ -164,6 +164,10 @@ canvas{display:block}
 <h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
 <div class="set-label">View</div>
 <div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
+<div class="set-label">Character</div>
+<div class="btn-group w-100"><button data-chara="miqote" class="btn btn-tool btn-sm" title="Moon, a Miqo'te. Unless you pick one, you're her in your own house and the Au Ra in a friend's (Together), so you look different.">Miqo'te</button><button data-chara="aura" class="btn btn-tool btn-sm" title="An Au Ra. Unless you pick one, you're her in a friend's house (Together) and the Miqo'te in your own, so you look different.">Au Ra</button></div>
+<div class="set-label">Outfit</div>
+<div class="btn-group w-100"><button data-outfit="pyjamas" class="btn btn-tool btn-sm" title="Chocobo pyjama shirt and a hair ribbon. Unless you pick one, the Miqo'te wears these.">Pyjamas</button><button data-outfit="casual" class="btn btn-tool btn-sm" title="A white jacket over a black top, shorts and sneakers. Unless you pick one, the Au Ra wears these.">Casual</button><button data-outfit="formal" class="btn btn-tool btn-sm" title="A black dress with a beret, gloves, stockings and boots.">Formal</button></div>
 <div class="set-label">Movement type</div>
 <div class="btn-group w-100"><button id="moveStd" class="btn btn-tool btn-sm" title="The game's default: W and S run forward and back up, A and D turn (or strafe while you hold the right mouse button), Q and E strafe. Holding the right button while moving turns her to where the camera looks; dragging with the left button looks around without turning her.">Standard</button><button id="moveLegacy" class="btn btn-tool btn-sm" title="She runs the way you press, relative to the camera, and turns to face it: S runs toward the camera, A and D run across the screen.">Legacy</button></div>
 <div class="form-check form-switch mt-2 small"><input id="keepIn" class="form-check-input" type="checkbox"><label class="form-check-label" for="keepIn" title="Walking, jumping or falling out of the house puts you back inside. Turn it off to walk on items built outside the walls (nightclubs and other out-of-bounds builds).">Keep me inside the house</label></div>
@@ -2232,7 +2236,7 @@ function walkStep(dt) {
 // run, walk and jump animations. The camera follows behind it (right-drag turns it, the wheel zooms) and comes in
 // closer rather than going through walls.
 let view = localStorage.getItem('walkView') ?? 'third';
-const chara = {root: null, mixer: null, actions: {}, cur: null, loading: null,
+const chara = {root: null, mixer: null, actions: {}, cur: null, loading: null, key: null,
                yaw: 0, dist: 3, airTime: 0, landing: 0, last: new THREE.Vector3()};
 function setView(v) {
   view = v; localStorage.setItem('walkView', v);
@@ -2251,6 +2255,7 @@ function prepCharacter(root) {
 function loadCharacter() {
   if (chara.loading || !game) return chara.loading;
   const t0 = performance.now(), spec = charaSpec(), key = JSON.stringify(spec);
+  chara.key = key;
   const before = $('stat').textContent;  // the house's summary comes back when the character is ready
   $('stat').textContent = 'Loading your character…';
   const job = busyStart('Loading your character…');
@@ -2258,7 +2263,7 @@ function loadCharacter() {
     const buf = await game.character(spec);
     const t1 = performance.now();
     const gltf = await parseGlb(buf);
-    if (key !== JSON.stringify(charaSpec())) return;  // changed while loading
+    if (key !== JSON.stringify(charaSpec())) { chara.loading = null; return; }  // changed while loading: built again when shown
     prepCharacter(gltf.scene);
     chara.root = gltf.scene; chara.mixer = new THREE.AnimationMixer(gltf.scene); chara.actions = {}; chara.cur = null;
     for (const clip of gltf.animations) chara.actions[clip.name] = chara.mixer.clipAction(clip);
@@ -2285,7 +2290,35 @@ function loadCharacter() {
 const DEFAULT_CHARA = {customize: [4, 1, 1, 0, 8, 4, 102, 128, 3, 129, 68, 0, 8, 174, 3, 129, 3, 0, 1, 130, 171, 0, 3, 0, 0, 0],
                        hair: 195, gear: [[24602, 101, 2], [40413, 101, 2], [39254, 2, 1], [15943], [32802, 2, 1]],
                        colors: {hair: [0.93, 0.92, 0.9], highlights: null, eyes: [0.68, 0.7, 0.72], lips: null}};
-const charaSpec = () => DEFAULT_CHARA;
+// The second: an Au Ra (Raen) from a Glamourer design: face 1, hairstyle 8, dark grey hair, pale grey eyes.
+const AURA_CHARA = {customize: [6, 1, 1, 0, 11, 1, 8, 0, 73, 3, 39, 0, 25, 36, 0, 3, 131, 0, 1, 128, 172, 0, 4, 0, 4, 172]};
+const CHARAS = {miqote: DEFAULT_CHARA, aura: AURA_CHARA};
+// Outfits, worn by either ([item, first dye, second dye]). Pyjamas: Moon's own. Casual: Hannya Jacket, Hands of the
+// Fighter's Wristguards dyed 6, shorts dyed 102, Calfskin Rider's Shoes dyed 101. Formal: the Au Ra's design in black, the flat cap's glasses without their lenses
+// (its material b: white, where the game's are clear glass).
+const OUTFITS = {pyjamas: DEFAULT_CHARA.gear, casual: [[27947], [36828, 6], [29455, 102], [32802, 101]],
+                 formal: [[36837, 6, {hide: ['_met_b.mtrl']}], [33563], [36828], [47277, 6], [44675, 0, 6]]};
+const OWN_OUTFIT = {miqote: 'pyjamas', aura: 'casual'};
+const picked = (key, list) => list[localStorage.getItem(key)] ? localStorage.getItem(key) : null;
+// Picked in Settings; never picked, Moon at home and the Au Ra in someone else's house (Together), so the two of you
+// look different, each in her own outfit.
+const charaPick = () => picked('chara', CHARAS) ?? (together?.role === 'guest' ? 'aura' : 'miqote');
+const outfitPick = () => picked('outfit', OUTFITS) ?? OWN_OUTFIT[charaPick()];
+const charaSpec = () => ({...CHARAS[charaPick()], gear: OUTFITS[outfitPick()]});
+/** Your character changed (picked, or by joining someone): built again when shown, and the others see it too. */
+function charaChanged() {
+  const key = JSON.stringify(charaSpec());
+  if (chara.key === key) return;
+  if (chara.root) { scene.remove(chara.root); chara.root = null; chara.mixer = null; chara.actions = {}; chara.cur = null; }
+  chara.loading = null; chara.key = key;
+  if (walking && view === 'third') loadCharacter();
+  together?.charaChanged();
+  showCharaPick();
+}
+function showCharaPick() {
+  for (const b of document.querySelectorAll('[data-chara]')) b.classList.toggle('on', b.dataset.chara === charaPick());
+  for (const b of document.querySelectorAll('[data-outfit]')) b.classList.toggle('on', b.dataset.outfit === outfitPick());
+}
 /** The move animation for a step `moved` at `speed`: in Standard, backing up and strafing have their own. */
 function moveAnim(moved, speed) {
   const fast = speed > (RUN + WALK) / 2;
@@ -2415,6 +2448,8 @@ function setMoveType(t) {
   if (walking) { player.heading = chara.yaw ?? fly.yaw + Math.PI; if (!pv.on) showKeys(walkHelp()); }
 }
 setMoveType(moveType);
+for (const b of document.querySelectorAll('[data-chara], [data-outfit]'))
+  b.onclick = () => { b.blur(); localStorage.setItem(b.dataset.chara ? 'chara' : 'outfit', b.dataset.chara || b.dataset.outfit); charaChanged(); };
 $('moveStd').onclick = e => { e.currentTarget.blur(); setMoveType('standard'); };
 $('moveLegacy').onclick = e => { e.currentTarget.blur(); setMoveType('legacy'); };
 setView(view);
@@ -3289,7 +3324,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
-window.__v = {get together() { return together; }, get shadows() { return shadows; }, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
+window.__v = {get together() { return together; }, buildCharacter: s => buildCharacter(s), get shadows() { return shadows; }, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
   toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH};
 applyLighting();
 const clock = new THREE.Clock();
@@ -3716,7 +3751,7 @@ async function buildCharacter(spec) {
   };
   return {root, mixer, play};
 }
-together = createTogether({THREE, $, scene, meta, family, charaSpec, transformOf, houseSnap,
+together = createTogether({THREE, $, scene, meta, family, charaSpec, charaChanged: () => charaChanged(), transformOf, houseSnap,
   get objs() { return objs; }, get cur() { return cur; }, get sel() { return sel; }, get game() { return game; },
   get gameVersion() { return $('gameVer').textContent; }, get player() { return player; }, get chara() { return chara; },
   get walking() { return walking; },

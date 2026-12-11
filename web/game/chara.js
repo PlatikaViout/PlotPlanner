@@ -206,18 +206,22 @@ class CharaBuilder extends GlbBuilder {
         for (let c = 0; c < 3; c++) avg[c] /= n;
         f = [...f.slice(0, 3).map((x, c) => Math.min(2, x / Math.max(avg[c], 1e-3))), 1];
       }
-      const lips = this.colors.lips;
-      if (base && lips && norm && path.includes('/obj/face/')) {
-        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|lips|${f}|${lips}`, async () => {
+      // Baked per pixel: the skin colour where the normal map's blue says it's skin; elsewhere (Au Ra horns and scales)
+      // the texture's own colour, as in the game; and on the face the lip colour where its alpha says, as strongly as the colour's own alpha.
+      const lips = path.includes('/obj/face/') ? this.colors.lips : null;
+      if (base && norm && (this.colors.skinPalette || lips)) {
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}`, async () => {
           const img = opaque(await tex(base)), d = img.data, nm = await fit(norm, img.width, img.height);
-          // Recoloured, not painted over: the skin there (its detail, the creases of the lips) times the lip colour over
-          // the skin colour. Painted flat, the lips came out as a hard block of colour.
-          const lc = lips.slice(0, 3).map(srgb), sk = lin(this.colors.skin);
+          // Lips recoloured, not painted over: the skin there (its detail, the creases of the lips) times the lip colour
+          // over the skin colour. Painted flat, the lips came out as a hard block of colour.
+          const lc = lips ? lips.slice(0, 3).map(srgb) : null, sk = lin(this.colors.skin);
           for (let i = 0; i < d.length; i += 4) {
-            const t = nm[i + 3] / 255 * lips[3];
+            // Skin is the blue at full (255); the horns are at half (128), and only that band keeps its own colour
+            // (lower, a Miqo'te's cheek marks, is skin coloured too; read literally, the in-betweens came out sallow).
+            const s = this.colors.skinPalette ? Math.min(1, Math.abs(nm[i + 2] - 128) / 40) : 1, t = lips ? nm[i + 3] / 255 * lips[3] : 0;
             for (let c = 0; c < 3; c++) {
-              const skin = srgb(d[i + c] / 255) * f[c];
-              d[i + c] = toSrgb(skin * (1 - t) + Math.min(1, skin * lc[c] / Math.max(sk[c], 1e-3)) * t);
+              const skin = srgb(d[i + c] / 255) * (1 - s + s * f[c]);
+              d[i + c] = toSrgb(t ? skin * (1 - t) + Math.min(1, skin * lc[c] / Math.max(sk[c], 1e-3)) * t : skin);
             }
           }
           return img;
@@ -227,6 +231,8 @@ class CharaBuilder extends GlbBuilder {
         mat.pbrMetallicRoughness.baseColorFactor = f;
       }
       mat.pbrMetallicRoughness.roughnessFactor = 0.55;
+      // The face's relief at half: the room's lamps are overhead, and at full strength they hollowed the cheeks.
+      if (mat.normalTexture && path.includes('/obj/face/')) mat.normalTexture.scale = 0.5;
       await maskMaps();
       mat.extras.soft = true;  // lit through (the mask's blue): the viewer softens the light on it
     } else if (m.shader === 'hair.shpk') {
@@ -346,7 +352,7 @@ class CharaBuilder extends GlbBuilder {
 
   /** A skinned mesh node for a .mdl; `skin` is the glTF skin index, `joint(name)` its joint index for a bone name.
    *  Gear: `variant` (material folder), `imcMask` (its optional parts) and `dyes` ([first, second] stain ids). */
-  async skinnedMesh(path, skin, joint, deform = null, {variant = 1, imcMask = 0x3FF, dyes = []} = {}) {
+  async skinnedMesh(path, skin, joint, deform = null, {variant = 1, imcMask = 0x3FF, dyes = [], hide = []} = {}) {
     const data = await this.repo.read(path), info = parseMdl(data), lod = info.lods[0];
     const matIndex = [];
     for (const name of info.materials) {
@@ -359,6 +365,7 @@ class CharaBuilder extends GlbBuilder {
     for (const i of lodMeshes(info)) {
       const m = info.meshes[i];
       if (SKIP.has(this.mats[matIndex[m.mat]]?.extras?.shader)) continue;  // shadow and face-paint overlays
+      if (hide.some(h => info.materials[m.mat].endsWith(h))) continue;     // a part left off (gear's `hide`: material name endings)
       const arrays = meshArrays(data, m, lod), {pos, nrm, uv} = arrays;
       let idx = arrays.idx;
       if (m.submeshes.some(s => !shown(s.attributes, this.features, imcMask))) {
@@ -409,11 +416,12 @@ async function gearPieces(repo, list, warnings) {
   const out = new Map();
   if (!list.length) return out;
   const item = await sheet(repo, 'Item');
-  for (const [id, ...dyes] of list) {
+  for (const [id, ...rest] of list) {
+    const opts = typeof rest.at(-1) === 'object' ? rest.pop() : {}, dyes = rest;
     if (!item.has(id)) { warnings.push(`no item ${id}`); continue; }
     const v = item.row(id), slot = SLOT_OF_CATEGORY[v[ITEM_SLOT]], model = BigInt(v[ITEM_MODEL]);
     if (!slot) { warnings.push(`${v[ITEM_NAME]}: slot ${v[ITEM_SLOT]} not supported`); continue; }
-    out.set(slot, {set: Number(model & 0xFFFFn), variant: Number((model >> 16n) & 0xFFFFn), dyes, name: v[ITEM_NAME]});
+    out.set(slot, {set: Number(model & 0xFFFFn), variant: Number((model >> 16n) & 0xFFFFn), dyes, name: v[ITEM_NAME], hide: opts.hide ?? []});
   }
   return out;
 }
@@ -499,7 +507,7 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   const meshNodes = [];
   const add = n => { if (n !== null) meshNodes.push(n); };
   const human = (kind, letter, id) => `chara/human/c${r}/obj/${kind}/${letter}${pad4(id)}`;
-  // Gear (spec.gear: [item id, first dye, second dye] per piece) replaces the smallclothes of its slot. A piece's
+  // Gear (spec.gear: [item id, first dye, second dye, {hide: material name endings}] per piece) replaces the smallclothes of its slot. A piece's
   // model is the race's own if the game has one, else the Hyur one (female, then male), reshaped by the deformer.
   const worn = await gearPieces(repo, spec.gear ?? [], b.warnings);
   const deformers = new Map([[gear, deform]]);
@@ -515,7 +523,7 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
     const df = deformers.get(from), imc = piece ? await imcEntry(repo, e, slot, piece.variant) : null;
     add(await b.skinnedMesh(`chara/equipment/${e}/model/c${pad4(from)}${e}_${slot}.mdl`,
       df || from === race ? 0 : 1, jointOf, df,
-      {variant: imc?.material ?? 1, imcMask: imc?.attributes ?? 0x3FF, dyes: piece?.dyes ?? []}));
+      {variant: imc?.material ?? 1, imcMask: imc?.attributes ?? 0x3FF, dyes: piece?.dyes ?? [], hide: piece?.hide ?? []}));
   }
   add(await b.skinnedMesh(`${human('face', 'f', face)}/model/c${r}f${pad4(face)}_fac.mdl`, 0, jointOf));
   add(await b.skinnedMesh(`${human('hair', 'h', hair)}/model/c${r}h${pad4(hair)}_hir.mdl`, 0, jointOf));

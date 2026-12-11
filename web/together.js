@@ -135,8 +135,10 @@ export function createTogether(api) {
     const room = String(code || '').replace(/^.*#join=/, '').trim();
     if (!/^[a-z0-9]{4,}$/.test(room)) return status('That invite link or code looks wrong.', true);
     if (!api.game) return status('Choose your game folder first, then open the invite again.', true);
+    if (s.role === 'guest' && s.joined === room) return;  // already in (or on the way): pressing Join again changes nothing
     if (s.role) leave();
-    s.role = 'guest'; render(); status('Connecting to your friend…'); joinTimeout();
+    s.role = 'guest'; s.joined = room; render(); status('Connecting to your friend…'); joinTimeout();
+    api.charaChanged();  // unless you picked one, you look different from your host
     try {
       const Peer = await loadPeer();
       const peer = s.peer = new Peer();
@@ -184,7 +186,7 @@ export function createTogether(api) {
     $('togManualText').textContent = 'Making your code…'; $('togCode').value = ''; $('togAnswer').value = '';
     const pc = manualPc = new RTCPeerConnection({iceServers: ICE});
     const ch = pc.createDataChannel('plotplanner', {ordered: true});
-    ch.onopen = () => { box.hidden = true; addLink(fromChannel(ch, pc)); };
+    ch.onopen = () => { pc.opened = true; box.hidden = true; addLink(fromChannel(ch, pc)); };
     watch(pc);
     await pc.setLocalDescription(await pc.createOffer()); await gathered(pc);
     $('togCode').value = await packCode(pc.localDescription);
@@ -192,7 +194,10 @@ export function createTogether(api) {
     $('togAnswerRow').hidden = false;
   }
   $('togAnswerBtn').onclick = async () => {
-    try { await manualPc.setRemoteDescription(await unpackCode($('togAnswer').value)); status('Connecting…'); }
+    try {
+      const pc = manualPc; await pc.setRemoteDescription(await unpackCode($('togAnswer').value));
+      if (!pc.opened) status('Connecting…');  // may be in already: "joined" stays
+    }
     catch (e) { status(`That code didn't work: ${e.message}`, true); }
   };
   async function manualGuest() {
@@ -200,6 +205,7 @@ export function createTogether(api) {
     let offer; try { offer = await unpackCode($('togJoinCode').value); } catch { return status("That doesn't look like a code from PlotPlanner.", true); }
     if (s.role) leave();
     s.role = 'guest'; render(); joinTimeout();
+    api.charaChanged();  // unless you picked one, you look different from your host
     const pc = new RTCPeerConnection({iceServers: ICE});
     pc.ondatachannel = e => {  // it may be open already when it's announced: then onopen never comes
       const ch = e.channel, go = () => { if (!ch.linked) { ch.linked = true; addLink(fromChannel(ch, pc)); } };
@@ -248,7 +254,8 @@ export function createTogether(api) {
   function leave(why) {
     clearInterval(s.timer); s.timer = 0;
     for (const L of s.links) { L.onClose = null; try { L.close(); } catch {} }
-    s.links = []; s.peer?.destroy(); s.peer = null; s.room = null; s.role = null; s.synced = false;
+    s.links = []; s.peer?.destroy(); s.peer = null; s.room = null; s.joined = null; s.role = null; s.synced = false;
+    api.charaChanged();
     for (const id of [...s.people.keys()]) dropPerson(id);
     s.known.clear(); s.byUid.clear();
     manualPc = null; clearTimeout(s.joinTimer); render(); status(why || '');
@@ -432,7 +439,9 @@ export function createTogether(api) {
   }
   addEventListener('hashchange', checkInvite);
 
-  return {step, busy, checkInvite, get active() { return !!s.role; },
+  return {step, busy, checkInvite, get active() { return !!s.role; }, get role() { return s.role; },
+    /** Your character changed: the others build it again. */
+    charaChanged: () => { if (s.role) broadcast({t: 'hello', ...hello()}); },
     /** For tests: who's here and what we see of them. */
     debug: () => ({role: s.role, synced: s.synced, links: s.links.length, items: s.known.size, people: [...s.people.values()].map(p => ({name: p.name,
       avatar: !!p.avatar, shown: !!p.avatar?.root.visible, at: p.avatar?.root.position.toArray().map(v => +v.toFixed(2)), anim: p.pose?.a, sel: p.sel, box: !!p.box?.visible}))})};

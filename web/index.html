@@ -1633,6 +1633,7 @@ async function openSave(save, name) {
   } finally { job(); }
 }
 async function openSaveNow(save, name, job) {
+  if (!joining) draftOff = false;  // a house of your own again
   if (!restoring) clearDraft();  // the unsaved work (if any) was given up
   const seq = ++openSeq;
   select(null); undoStack.length = 0; redoStack.length = 0; dirty.clear(); edited = false;
@@ -2705,16 +2706,18 @@ addEventListener('beforeunload', e => { if (edited) { e.preventDefault(); e.retu
 // Unsaved work is also kept in the browser, a moment after each change, so a reload, crash or closed tab doesn't
 // lose it: the next start reopens it as it was (still unsaved). Saving, or opening something else, drops it.
 let draftTimer = 0, restoring = false;
-function keepDraft() { clearTimeout(draftTimer); draftTimer = setTimeout(writeDraft, 400); }
+// In a friend's house (Together) your own unsaved work stays as it was: not restored over it, not overwritten by it.
+let draftOff = /#join=[a-z0-9]/.test(location.hash), joining = false;
+function keepDraft() { if (draftOff) return; clearTimeout(draftTimer); draftTimer = setTimeout(writeDraft, 400); }
 function writeDraft() {
   clearTimeout(draftTimer); draftTimer = 0;
-  if (!edited || !cur.save) return;
+  if (draftOff || !edited || !cur.save) return;
   for (const o of dirty) if (meta.has(o)) writeTransform(o);  // the moves so far, into the save's JSON
   return store.put('draft', {save: JSON.stringify(cur.save), name: cur.name, own: cur.own, isNew: !!cur.isNew, named: !!cur.named,
                              handle: cur.handle ?? null, time: Date.now()});
 }
 addEventListener('pagehide', () => { if (draftTimer) writeDraft(); });
-function clearDraft() { clearTimeout(draftTimer); draftTimer = 0; store.del('draft'); }
+function clearDraft() { clearTimeout(draftTimer); draftTimer = 0; if (!draftOff) store.del('draft'); }
 /** Reopen the work left unsaved last time, if any. True if it did. */
 async function restoreDraft() {
   const d = await store.get('draft');
@@ -3718,13 +3721,20 @@ together = createTogether({THREE, $, scene, meta, family, charaSpec, transformOf
   get gameVersion() { return $('gameVer').textContent; }, get player() { return player; }, get chara() { return chara; },
   get walking() { return walking; },
   flushTransforms: () => { for (const o of dirty) if (meta.has(o)) writeTransform(o); },
-  openSave, addItem: addSharedItem, updateItem: updateSharedItem, removeItem: removeSharedItem,
+  // Your own unsaved work is kept (written now, then left alone) rather than asked about: it comes back on a reload.
+  openSave, joinSave: async (save, name) => {
+    if (edited && !draftOff) await writeDraft();
+    joining = true; draftOff = true; edited = false;
+    try { return await openSave(save, name); } finally { joining = false; }
+  },
+  addItem: addSharedItem, updateItem: updateSharedItem, removeItem: removeSharedItem,
   setHouse: snap => { houseRestore(snap); fillHousePanel(); reloadShell(); markEdited(); },
   isDragging: o => !!dragState && sel && family(sel).includes(o),
   buildCharacter, wake: () => { lastInput = performance.now(); }});
 // Start with an empty house; the user opens their own save (Open or drag & drop) or starts designing.
 await connectGame();
-if (!await restoreDraft()) await newDesign(true);
+if (draftOff) { joining = true; try { await newDesign(true); } finally { joining = false; } }  // invited: your unsaved work waits for later
+else if (!await restoreDraft()) await newDesign(true);
 if (cur.isNew && !objs.length && !edited) $('stat').textContent = 'Open a MakePlace save or start a new house.';
 together.checkInvite();
 window.__ready = true;

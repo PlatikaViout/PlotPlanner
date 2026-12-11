@@ -136,13 +136,14 @@ export function createTogether(api) {
     if (!/^[a-z0-9]{4,}$/.test(room)) return status('That invite link or code looks wrong.', true);
     if (!api.game) return status('Choose your game folder first, then open the invite again.', true);
     if (s.role) leave();
-    s.role = 'guest'; render(); status('Connecting to your friend…');
+    s.role = 'guest'; render(); status('Connecting to your friend…'); joinTimeout();
     try {
       const Peer = await loadPeer();
       const peer = s.peer = new Peer();
       peer.on('open', () => {
         const c = peer.connect('plotplanner-' + room, {reliable: true, serialization: 'raw'});
         c.on('open', () => addLink(fromPeerConn(c)));
+        if (c.peerConnection) watch(c.peerConnection);
       });
       peer.on('error', e => status(e.type === 'peer-unavailable' ? "That invite isn't open any more: the host may have left. Ask for a new one."
         : `The connection server: ${e.type || e.message}. Ask your friend to connect with codes instead.`, true));
@@ -165,12 +166,26 @@ export function createTogether(api) {
     pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
   });
   let manualPc = null;
+  /** Says so when the two browsers can't reach each other. */
+  function watch(pc) {
+    pc.addEventListener('iceconnectionstatechange', () => {
+      console.info('Together: connection', pc.iceConnectionState);
+      if (pc.iceConnectionState === 'failed')
+        status("Couldn't connect: your two browsers can't reach each other directly (a firewall, VPN or strict network in between). Try another network, or turn off the VPN.", true);
+    });
+  }
+  /** Joining that hasn't got anywhere after a while: say so. */
+  function joinTimeout() {
+    clearTimeout(s.joinTimer);
+    s.joinTimer = setTimeout(() => { if (s.role === 'guest' && !s.synced) status("Still not connected. If it stays like this, your friend's invite may be old, or a firewall or VPN is in the way: try the codes instead.", true); }, 20000);
+  }
   async function manualHost() {
     const box = $('togManualBox'); box.hidden = false;
     $('togManualText').textContent = 'Making your code…'; $('togCode').value = ''; $('togAnswer').value = '';
     const pc = manualPc = new RTCPeerConnection({iceServers: ICE});
     const ch = pc.createDataChannel('plotplanner', {ordered: true});
     ch.onopen = () => { box.hidden = true; addLink(fromChannel(ch, pc)); };
+    watch(pc);
     await pc.setLocalDescription(await pc.createOffer()); await gathered(pc);
     $('togCode').value = await packCode(pc.localDescription);
     $('togManualText').textContent = 'Send this code to your friend. They paste it under "Join with a code" and send you one back: paste that below.';
@@ -184,9 +199,13 @@ export function createTogether(api) {
     if (!api.game) return status('Choose your game folder first.', true);
     let offer; try { offer = await unpackCode($('togJoinCode').value); } catch { return status("That doesn't look like a code from PlotPlanner.", true); }
     if (s.role) leave();
-    s.role = 'guest'; render();
+    s.role = 'guest'; render(); joinTimeout();
     const pc = new RTCPeerConnection({iceServers: ICE});
-    pc.ondatachannel = e => { const ch = e.channel; ch.onopen = () => addLink(fromChannel(ch, pc)); };
+    pc.ondatachannel = e => {  // it may be open already when it's announced: then onopen never comes
+      const ch = e.channel, go = () => { if (!ch.linked) { ch.linked = true; addLink(fromChannel(ch, pc)); } };
+      if (ch.readyState === 'open') go(); else ch.onopen = go;
+    };
+    watch(pc);
     await pc.setRemoteDescription(offer);
     await pc.setLocalDescription(await pc.createAnswer()); await gathered(pc);
     const box = $('togManualBox'); box.hidden = false; $('togAnswerRow').hidden = true;
@@ -232,7 +251,8 @@ export function createTogether(api) {
     s.links = []; s.peer?.destroy(); s.peer = null; s.room = null; s.role = null; s.synced = false;
     for (const id of [...s.people.keys()]) dropPerson(id);
     s.known.clear(); s.byUid.clear();
-    manualPc = null; render(); status(why || '');
+    manualPc = null; clearTimeout(s.joinTimer); render(); status(why || '');
+    if (location.hash.startsWith('#join=')) history.replaceState(null, '', location.pathname + location.search);  // a reload doesn't join again
   }
 
   // ---------- the house's items, by id ----------
@@ -314,7 +334,7 @@ export function createTogether(api) {
       case 'open': {
         if (s.role !== 'guest') return;
         status('Opening the shared house…');
-        const ok = await api.openSave(m.save, m.name);
+        const ok = await api.joinSave(m.save, m.name);
         if (ok === false) { leave('You stayed in your own house.'); return; }
         let i = 0; walkSave(e => s.uid.set(e, m.uids[i++]));
         s.synced = true; startSharing();
@@ -403,12 +423,12 @@ export function createTogether(api) {
   }
   const busy = () => [...s.people.values()].some(p => p.avatar?.root.visible);
 
-  // An invite link opened: offer to join (a click, so it's never by surprise).
+  // An invite link opened (the page loaded with it, or it was pasted into the address bar): join.
   function checkInvite() {
     const room = /#join=([a-z0-9]+)/.exec(location.hash)?.[1];
     if (!room || s.role) return;
     $('togJoinCode').value = room; show(true);
-    status('You were invited to a shared house. Pick a name above if you like, then press Join.');
+    join(room);
   }
   addEventListener('hashchange', checkInvite);
 

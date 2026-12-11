@@ -78,6 +78,13 @@ canvas{display:block}
 #gameDlg .btn-tool{border-color:var(--line)}
 #settings{position:fixed;top:calc(var(--top) + 4px);right:.5rem;width:300px;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);
   padding:.7rem .8rem .8rem;z-index:8;box-shadow:0 8px 24px #0008}
+#together{position:fixed;top:calc(var(--top) + 4px);right:.5rem;width:300px;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);
+  padding:.7rem .8rem .8rem;z-index:8;box-shadow:0 8px 24px #0008}
+#together h6{font-size:.85rem;font-weight:600;margin:0 0 .55rem} #together h6 i{color:var(--accent);width:1.2em;margin-right:.3rem;text-align:center}
+#together .set-label{font-size:.78rem;color:var(--bs-secondary-color);margin:.6rem 0 .3rem} #together textarea{font-size:.7rem;font-family:monospace}
+#together .btn-link{color:var(--accent);font-size:.78rem;text-decoration:none}
+.tog-person{display:flex;align-items:center;gap:.45rem;font-size:.82rem;padding:.12rem 0} .tog-person .dot{width:.6rem;height:.6rem;border-radius:50%;flex:none}
+.tog-person .note{margin-left:auto;color:var(--bs-secondary-color);font-size:.75rem}
 #setTabs{display:flex;border-bottom:1px solid var(--line);margin:-.2rem -.8rem .7rem}
 #setTabs .tab{flex:1;border:0;background:none;color:var(--bs-secondary-color);padding:.35rem 0;font-size:.82rem;border-bottom:2px solid transparent}
 #setTabs .tab.on{color:var(--bs-body-color);border-bottom-color:var(--accent)}
@@ -113,6 +120,7 @@ canvas{display:block}
   <button id="walk" class="btn btn-tool" title="Walk mode: walk around the house with gravity (F)"><i class="fa-solid fa-person-walking"></i><span class="lbl">Walk</span></button>
   <button id="lit" class="btn btn-tool" title="In-game lighting on or off (L)"><i class="fa-regular fa-lightbulb"></i><span class="lbl">Lighting</span></button>
   <button id="pvBtn" class="btn btn-tool" title="Preview: look at items one at a time, on their own (P)"><i class="fa-regular fa-eye"></i><span class="lbl">Preview</span></button>
+  <button id="togBtn" class="btn btn-tool" title="Together: edit this house with friends, each in their own browser"><i class="fa-solid fa-user-group"></i><span class="lbl">Together</span></button>
   <button id="helpBtn" class="btn btn-tool ms-auto" title="Show the controls"><i class="fa-regular fa-circle-question"></i><span class="lbl">Controls</span></button>
   <button id="setBtn" class="btn btn-tool" title="Settings"><i class="fa-solid fa-gear"></i><span class="lbl">Settings</span></button>
 </header>
@@ -183,6 +191,20 @@ canvas{display:block}
 <label title="Gamma: lifts or deepens the darks and mid-tones, leaving black and white in place; right is darker"><span>Gamma <b id="toneGamV"></b></span><input id="toneGam" class="form-range" type="range" min="-0.4" max="0.4" step="0.01" value="0"></label>
 <label title="Highlight roll-off: how much bright light is compressed before it reaches white. Left (none) keeps the most dynamic range, as the game's screenshots have; right compresses the brights for a flatter picture"><span>Highlights <b id="toneHlV"></b></span><input id="toneHl" class="form-range" type="range" min="0" max="1" step="0.02" value="0"></label>
 <button id="lightReset" class="btn btn-tool btn-sm w-100 mt-2" title="Every value here back to what Brightness and the defaults give">Reset to defaults</button></div></div></div>
+<div id="together" hidden><h6><i class="fa-solid fa-user-group"></i>Together</h6>
+<div class="set-label">Your name</div><input id="togName" class="form-control form-control-sm" maxlength="24" placeholder="Shown over your character">
+<div id="togIdle"><p class="small text-body-secondary mt-2 mb-2">Edit this house with friends, each in their own browser. They need PlotPlanner and their own game folder too. The house goes straight from your browser to theirs.</p>
+<button id="togHost" class="btn btn-tool btn-sm w-100" title="Share the house you have open: you get an invite link to send"><i class="fa-solid fa-share-nodes me-1"></i>Share this house</button>
+<div class="set-label">Join a friend</div>
+<div class="d-flex gap-1"><input id="togJoinCode" class="form-control form-control-sm" placeholder="Invite link or code"><button id="togJoinBtn" class="btn btn-tool btn-sm">Join</button></div></div>
+<div id="togOn" hidden><div id="togInviteRow"><div class="set-label">Invite link</div>
+<div class="d-flex gap-1"><input id="togLink" class="form-control form-control-sm" readonly><button id="togCopy" class="btn btn-tool btn-sm" title="Copy the link">Copy</button></div></div>
+<div class="set-label">Here now</div><div id="togPeople"></div>
+<button id="togManualBtn" class="btn btn-link btn-sm p-0 mt-1" title="Without the connection server: you and your friend copy a code to each other">Invite with a code instead</button>
+<button id="togLeave" class="btn btn-tool btn-sm w-100 mt-2">Leave</button></div>
+<div id="togManualBox" hidden><p id="togManualText" class="small mt-2 mb-1"></p><textarea id="togCode" class="form-control form-control-sm" rows="3" readonly></textarea>
+<div id="togAnswerRow" hidden><textarea id="togAnswer" class="form-control form-control-sm mt-1" rows="3" placeholder="Paste your friend's code here"></textarea><button id="togAnswerBtn" class="btn btn-tool btn-sm w-100 mt-1">Connect</button></div></div>
+<div id="togStat" class="small text-body-secondary mt-2"></div></div>
 <div id="drop">Drop a MakePlace save to open it</div>
 <div id="busy" hidden role="status" aria-live="polite"><span class="spinner-border"></span><span id="busyText"></span></div>
 <div id="gameDlg" hidden><div class="box">
@@ -202,6 +224,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GameClient, canKeepFolder, savedFolder, saveFolder, store} from './game/client.js';
 import {gameDirFromHandle, sourceFromFileList} from './game/folder.js';
 import {curveAt} from './game/avfx.js';
+import {createTogether} from './together.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
@@ -1599,7 +1622,7 @@ let cur = {save: null, name: '', own: false, handle: null, unit: 1};  // the ope
 const meta = new WeakMap();  // item object -> {entry (its JSON in the save), list (the array holding it), parent, attached}
 
 async function openSave(save, name) {
-  if (edited && !confirm('Discard unsaved changes?')) return;
+  if (edited && !confirm('Discard unsaved changes?')) return false;
   const job = busyStart('Loading the house…');
   try {
     const r = await openSaveNow(save, name, job);
@@ -2219,6 +2242,11 @@ function setView(v) {
 }
 function showCharacter() { if (chara.root) chara.root.visible = walking && view === 'third'; }
 /** Load the character once (built in the worker, cached in the browser like the furniture). */
+function prepCharacter(root) {
+  root.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });  // skinned: the rest-pose bounds don't follow the animation; shadows are redrawn only when furniture moves
+  maskCharacter(root);
+  root.traverse(o => { if (o.isMesh && o.material?.isMeshStandardMaterial) { o.material.defines = {...o.material.defines, CHARA_FILL: ''}; o.material.needsUpdate = true; } });  // the camera light
+}
 function loadCharacter() {
   if (chara.loading || !game) return chara.loading;
   const t0 = performance.now(), spec = charaSpec(), key = JSON.stringify(spec);
@@ -2230,9 +2258,7 @@ function loadCharacter() {
     const t1 = performance.now();
     const gltf = await parseGlb(buf);
     if (key !== JSON.stringify(charaSpec())) return;  // changed while loading
-    gltf.scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });  // skinned: the rest-pose bounds don't follow the animation; shadows are redrawn only when furniture moves
-    maskCharacter(gltf.scene);
-    gltf.scene.traverse(o => { if (o.isMesh && o.material?.isMeshStandardMaterial) { o.material.defines = {...o.material.defines, CHARA_FILL: ''}; o.material.needsUpdate = true; } });  // the camera light
+    prepCharacter(gltf.scene);
     chara.root = gltf.scene; chara.mixer = new THREE.AnimationMixer(gltf.scene); chara.actions = {}; chara.cur = null;
     for (const clip of gltf.animations) chara.actions[clip.name] = chara.mixer.clipAction(clip);
     for (const name of ['jumpAir', 'jumpLand', 'blink']) {  // played once; a long fall holds the last frame
@@ -2707,7 +2733,9 @@ async function restoreDraft() {
 // Removing / re-adding an item with everything on it, in the scene and in the save JSON.
 function detach(o) {
   const m = meta.get(o), fam = family(o), gone = new Set(fam);
-  const index = m.list.indexOf(m.entry); m.list.splice(index, 1);
+  const index = m.list.indexOf(m.entry);
+  if (index < 0 || !o.parent) return index;  // already gone (a friend deleted it, see Together)
+  m.list.splice(index, 1);
   if (m.parent) meta.get(m.parent).attached.splice(meta.get(m.parent).attached.indexOf(o), 1);
   for (const x of fam) { root.remove(x); removeColliders(x); }
   objs = objs.filter(x => !gone.has(x)); renderList();
@@ -2717,7 +2745,9 @@ function detach(o) {
 }
 function attach(o, index) {
   const m = meta.get(o), fam = family(o);
-  m.list.splice(index, 0, m.entry);
+  if (o.parent || m.list.includes(m.entry)) return;  // already in
+  if (m.parent && !m.parent.parent) return;  // what it stood on is gone (a friend deleted it)
+  m.list.splice(index < 0 ? m.list.length : Math.min(index, m.list.length), 0, m.entry);
   if (m.parent) meta.get(m.parent).attached.push(o);
   for (const x of fam) { root.add(x); objs.push(x); addColliders(x); x.traverse(l => l.isLight && gameLights.push(l)); }
   applyLighting(); renderList();
@@ -2759,11 +2789,12 @@ function duplicateSelected() {
 
 // ---------- Saving: MakePlace's own JSON, with only the edited items' transforms rewritten ----------
 const round = (v, d) => { const r = Math.round(v * d) / d; return Object.is(r, -0) ? 0 : r; };
-function writeTransform(o) {
-  const t = meta.get(o).entry.transform, p = o.position, q = o.quaternion, u = cur.unit;
-  t.location = [p.x / u, p.z / u, p.y / u].map(v => round(v, 1e6));          // inverse of toThreePos
-  t.rotation = [-q.x, -q.z, -q.y, q.w].map(v => round(v, 1e8));               // inverse of toThreeQuat
+function transformOf(o) {
+  const p = o.position, q = o.quaternion, u = cur.unit;
+  return {location: [p.x / u, p.z / u, p.y / u].map(v => round(v, 1e6)),     // inverse of toThreePos
+          rotation: [-q.x, -q.z, -q.y, q.w].map(v => round(v, 1e8))};        // inverse of toThreeQuat
 }
+function writeTransform(o) { Object.assign(meta.get(o).entry.transform, transformOf(o)); }
 /** Same layout as MakePlace writes: two-space indent, CRLF, number arrays on one line. */
 function formatSave(v, ind = '') {
   if (Array.isArray(v)) {
@@ -3255,7 +3286,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
-window.__v = {get shadows() { return shadows; }, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
+window.__v = {get together() { return together; }, get shadows() { return shadows; }, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
   toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH};
 applyLighting();
 const clock = new THREE.Clock();
@@ -3576,10 +3607,11 @@ $('shadowsOn').onchange = e => { shadowsOn = e.target.checked; localStorage.setI
 // (models still appear as they load), so a computer with the editor open in the background stays cool. Any input
 // brings the full frame rate back at once.
 const IDLE_AFTER = 2000, IDLE_STEP = 250;
+let together = null;  // see together.js
 let lastInput = performance.now(), lastIdleFrame = 0;
 for (const type of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'resize', 'focus'])
   addEventListener(type, () => { lastInput = performance.now(); }, {capture: true, passive: true});
-const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragState || Object.values(keys).some(Boolean)
+const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragState || Object.values(keys).some(Boolean) || together?.busy()
   || doors.leaves.some(d => d.open > 0 && d.open < 1);
 composer.render();  // compile the composer's own shaders now, while the scene is still empty
 (function loop() {
@@ -3612,7 +3644,7 @@ composer.render();  // compile the composer's own shaders now, while the scene i
     pv.controls.update(); LAMPS.count = 0; LAMPS.warmth = 0; renderer.render(pv.scene, pv.cam); LAMPS.warmth = warmth; return;
   }
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
-  doorsStep(dt);
+  doorsStep(dt); together?.step(dt);
   if (fxOn) { vfxStep(now); waterStep(now); }
   lampsStep(); shadowsStep(now);
   if (!shadersReady(now)) return;
@@ -3632,9 +3664,68 @@ composer.render();  // compile the composer's own shaders now, while the scene i
 })();
 
 const _sssAt = new THREE.Vector3(), _sssSize = new THREE.Vector2();
+
+// ---------- Together (together.js): what it needs from the editor ----------
+/** A friend's new item: built and put in, as placing one would (no undo step: it's theirs). */
+async function addSharedItem(entry, parent, index) {
+  const p = await proto(modelKey(entry));
+  if (!p || !cur.save) return null;
+  const list = parent ? (meta.get(parent).entry.attachments ??= []) : (cur.save.interiorFurniture ??= []);
+  const o = makeItem(p, entry);
+  meta.set(o, {entry, list, parent: parent || null, attached: []});
+  o.traverse(l => { if (l.isLight) gameLights.splice(gameLights.indexOf(l), 1); });  // attach() registers them
+  attach(o, index); markEdited();
+  return o;
+}
+/** A friend's change to an item: its place and turn, dye, effect switch and wallpaper. */
+async function updateSharedItem(o, e) {
+  const entry = meta.get(o).entry, was = entry.properties || {}, now = e.properties || {};
+  entry.transform = structuredClone(e.transform);
+  o.position.copy(toThreePos(e.transform.location).multiplyScalar(cur.unit)); o.quaternion.copy(toThreeQuat(e.transform.rotation));
+  o.scale.set(e.transform.scale[0], e.transform.scale[2], e.transform.scale[1]);
+  refreshColliders(o);
+  entry.properties = structuredClone(now);
+  if ((was.color ?? null) !== (now.color ?? null)) {
+    o.userData.color = now.color || undefined; showDyeOn(o, now.color ? now.color.slice(0, 6) : null); renderList(); markListSelection();
+  }
+  if ((was.effect ?? null) !== (now.effect ?? null)) showItemEffect(o, now.effect);
+  if ((was.material?.itemId || 0) !== (now.material?.itemId || 0)) await rebuildItem(o);
+  if (sel === o) select(o);  // its panels show the new values
+  markEdited();
+}
+function removeSharedItem(o) { if (sel && family(o).includes(sel)) select(null); detach(o); markEdited(); }
+/** A friend's character: its own copy, with its own animations. */
+async function buildCharacter(spec) {
+  if (!game) return null;
+  const gltf = await parseGlb(await game.character(spec || charaSpec()));
+  if (!gltf) return null;
+  prepCharacter(gltf.scene);
+  const root = gltf.scene, mixer = new THREE.AnimationMixer(root), actions = {};
+  for (const clip of gltf.animations) actions[clip.name] = mixer.clipAction(clip);
+  for (const n of ['jumpAir', 'jumpLand', 'blink']) { const a = actions[n]; if (a) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; } }
+  if (actions.jumpAir) actions.jumpAir.timeScale = actions.jumpAir.getClip().duration / (2 * JUMP / GRAVITY);
+  let now = null;
+  const play = name => {
+    if (now === name || !actions[name]) return;
+    const next = actions[name], prev = actions[now];
+    next.reset().play(); if (prev) next.crossFadeFrom(prev, 0.2, false);
+    now = name;
+  };
+  return {root, mixer, play};
+}
+together = createTogether({THREE, $, scene, meta, family, charaSpec, transformOf, houseSnap,
+  get objs() { return objs; }, get cur() { return cur; }, get sel() { return sel; }, get game() { return game; },
+  get gameVersion() { return $('gameVer').textContent; }, get player() { return player; }, get chara() { return chara; },
+  get walking() { return walking; },
+  flushTransforms: () => { for (const o of dirty) if (meta.has(o)) writeTransform(o); },
+  openSave, addItem: addSharedItem, updateItem: updateSharedItem, removeItem: removeSharedItem,
+  setHouse: snap => { houseRestore(snap); fillHousePanel(); reloadShell(); markEdited(); },
+  isDragging: o => !!dragState && sel && family(sel).includes(o),
+  buildCharacter, wake: () => { lastInput = performance.now(); }});
 // Start with an empty house; the user opens their own save (Open or drag & drop) or starts designing.
 await connectGame();
 if (!await restoreDraft()) await newDesign(true);
 if (cur.isNew && !objs.length && !edited) $('stat').textContent = 'Open a MakePlace save or start a new house.';
+together.checkInvite();
 window.__ready = true;
 </script></body></html>

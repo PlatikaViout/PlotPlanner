@@ -1256,12 +1256,15 @@ function gameGamma(root) {
     }
   });
 }
+/** A copy of a material with its defines: three.js's MeshStandardMaterial.copy resets them to STANDARD alone, which
+ *  dropped GAME_GAMMA2 and GAME_BG (gameGamma) from every dyed and every tinted item. */
+function copyMaterial(mat) { const c = mat.clone(); c.defines = {...mat.defines}; return c; }
 // Dyeable (bgcolorchange) materials: the texture alpha is a dye mask.
 // colour = texture.rgb * mix(1, dye, alpha); undyed items use the item's default stain, else the material colour.
 function applyDye(obj, dye) {
   obj.traverse(m => {
     if (!m.isMesh || !m.material.userData.dyeable || !m.material.userData.defaultColor) return;
-    const mat = m.material.clone();
+    const mat = copyMaterial(m.material);
     const c = dye ? dye.clone() : new THREE.Color().setRGB(...m.material.userData.defaultColor);
     if (mat.defines?.GAME_GAMMA2 !== undefined) c.convertLinearToSRGB();  // the dye as the game stores it: squared with the texture (GAMMA2)
     mat.userData.dyeColor = { value: c };
@@ -2687,7 +2690,7 @@ function tintStrength() {
 }
 /** A copy of a material to tint. The dye shader comes along and keeps reading the original's dye colour. */
 function tintCopy(mat) {
-  const c = mat.clone();
+  const c = copyMaterial(mat);
   if (mat.onBeforeCompile) { c.onBeforeCompile = mat.onBeforeCompile; c.customProgramCacheKey = mat.customProgramCacheKey; }
   if (mat.userData.dyeColor) c.userData.dyeColor = mat.userData.dyeColor;  // the same colour object, so dyeing works mid-tint
   return c;

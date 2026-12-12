@@ -294,7 +294,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - `0xB616DC5A = 0x941820BE`: newer bg texture layout. The emissive mask moves from specular alpha to specular blue.
 - **Normal maps** (`_n.tex`, mostly BC1): only X/Y are stored, in red/green, in the DirectX convention (blue is not Z). For glTF, rebuild Z = √(1 − x² − y²) and flip green.
 - **Shaders:**
-  - `bgcolorchange.shpk`: dyeable. **Texture alpha is the dye mask**: `rgb × mix(1, dyeColor, alpha)`. dyeColor is the item's dye, else its default stain (section 5), else `g_DiffuseColor`.
+  - `bgcolorchange.shpk`: dyeable. **Texture alpha is the dye mask**: `rgb × mix(1, dyeColor, alpha)`. Never a cut-out, even with `g_AlphaThreshold` set (0.5 on the Glade Sideboard, whose handles and legs are 0): the shader's only discard is its fade-in dither (`m_DitherAlpha`). dyeColor is the item's dye, else its default stain (section 5), else `g_DiffuseColor`.
   - `lightshaft.shpk`: light-beam geometry. Don't render it.
   - `bg.shpk` and the rest: texture × `g_DiffuseColor`.
 

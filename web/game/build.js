@@ -239,10 +239,12 @@ export class GlbBuilder {
     mat.extras = {dyeable, shader: m.shader, vertexTint: m.keys.some(([k, v]) => k === K_VERTEX_TINT && v === V_VERTEX_TINT)};
     if (m.diffuse) {
       try {
-        const cut = m.alpha > 0, lin = m.color.map(c => r4(srgbToLinear(c)));
-        // Dyeable textures keep alpha: it is the dye mask (1 = takes the dye/default colour).
+        // Dyeable textures keep alpha: it is the dye mask (1 = takes the dye/default colour), never a cut-out, whatever
+        // g_AlphaThreshold says: bgcolorchange.shpk (disassembled) discards only for its fade-in dither. (Cut by it, the
+        // Glade Sideboard lost its handles and legs, and its Bark Brown with them.)
+        const cut = m.alpha > 0 && !dyeable, lin = m.color.map(c => r4(srgbToLinear(c)));
         mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(m.diffuse, cut || dyeable ? 'rgba' : 'rgb')};
-        if (dyeable && !cut) { mat.pbrMetallicRoughness.baseColorFactor = [1, 1, 1, 1]; mat.extras.defaultColor = lin; }
+        if (dyeable) { mat.pbrMetallicRoughness.baseColorFactor = [1, 1, 1, 1]; mat.extras.defaultColor = lin; }
         else mat.pbrMetallicRoughness.baseColorFactor = [...lin, 1];  // glTF factors are linear
         if (cut) { mat.alphaMode = 'MASK'; mat.alphaCutoff = r3(m.alpha); }
       } catch (e) { this.warnings.push(`texture ${m.diffuse}: ${e.message}`); }

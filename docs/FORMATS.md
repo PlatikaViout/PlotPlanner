@@ -446,7 +446,7 @@ Built by `web/game/chara.js` (skeleton, meshes, animations into one skinned, ani
 **Character shaders** take their colours from the character's settings, not textures: `skin.shpk` (tinted `_base`), `hair.shpk` (hair, tail, brows: colour setting, cut out by the normal map's alpha; one-sided: the hair is layered shells; `_mask` alpha shades the strands), `iris.shpk`, `character.shpk` (colour table in the material). `characterocclusion.shpk` and `charactertattoo.shpk` meshes are overlays and are skipped. Hair highlights go where the hair normal map's blue channel is set.
 
 As the shaders compute the colour (disassembled; every colour setting is a palette byte / 255, squared by the game; textures are squared too, not sRGB-decoded):
-- skin: `_base`² × lerp(1, skin², normal blue), lerped to lips² by normal alpha × the lip colour's alpha.
+- skin: `_base`² × lerp(1, skin², normal blue), lerped to lips² by normal alpha × the lip colour's alpha, × `g_DiffuseColor`² (1.4 on every skin material; the editor uses its own SKIN_GAIN instead). Cut out where `_base` alpha is under `g_AlphaThreshold`: 0.5 on every face (3–9% of each face texture is cut; on an Au Ra the pointed scale cards beside the brows), none on bodies.
 - hair: `_mask` alpha² × lerp(hair², highlight², saturate((normal blue − 0.015) × 1.015)) (× vertex colour × `g_DiffuseColor`²).
 - iris: `_base`² × lerp(white, eye colour², `_mask` blue); the white is tinted toward the skin colour by material values (cb0[8].zw) not read, and a ring blended in by distance from the eye's centre isn't drawn.
 - gear: table colour (linear) × `_d`² × vertex colour, × lerp(k, 1, `_mask` blue)² unless the row's entry in a per-row table (a structured buffer the shader reads) switches that off.

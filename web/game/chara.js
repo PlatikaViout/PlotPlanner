@@ -195,12 +195,14 @@ class CharaBuilder extends GlbBuilder {
       // the face lerp to the lip colour² by the normal map's alpha × the lip colour's own alpha. Squared: the game's
       // own conversion to linear (its colour buffer holds the palette's colours squared). Skin is the blue at full;
       // Au Ra scales and horns at about half keep most of their own colour.
-      const sq = c => c.slice(0, 3).map(x => x * x);
+      // Cut out where the texture's alpha is under the material's threshold (0.5 on every face, none on bodies): the
+      // pointed scale pieces beside an Au Ra's brows are cards, shaped by it.
+      const sq = c => c.slice(0, 3).map(x => x * x), cut = m.alpha > 0;
       const f = [...sq(this.colors.skin), 1];
       const lips = path.includes('/obj/face/') ? this.colors.lips : null;
       if (base && norm) {
-        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|${SKIN_GAIN}`, async () => {
-          const img = opaque(await tex(base)), d = img.data, nm = await fit(norm, img.width, img.height);
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|${SKIN_GAIN}|${cut}`, async () => {
+          const img = await tex(base), d = img.data, nm = await fit(norm, img.width, img.height);
           const lc = lips ? sq(lips) : null;
           // One overall lift, the same for every skin texture and colour (face and body alike: no seam at the neck):
           // the game's own numbers alone came out far too dark under our lighting. The game's ratios between skin,
@@ -212,10 +214,12 @@ class CharaBuilder extends GlbBuilder {
               const b = d[i + c] / 255, skin = gain * b * b * (1 + nb * (f[c] - 1));
               d[i + c] = toSrgb(skin + (t ? (lc[c] - skin) * t : 0));
             }
-            d[i + 3] = Math.round(255 * Math.max(0, 2 * nb - 1));  // alpha: how much is skin, for the skin blur (scales and horns stay sharp)
+            // Alpha: 0 cut out; else 0.75 to 1, how much is skin, for the skin blur (scales and horns stay sharp).
+            d[i + 3] = cut && d[i + 3] < 128 ? 0 : Math.round(255 * (0.75 + 0.25 * Math.max(0, 2 * nb - 1)));
           }
           return img;
         }, 'png')};
+        if (cut) { mat.alphaMode = 'MASK'; mat.alphaCutoff = 0.5; }
       } else {
         if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgb')};
         mat.pbrMetallicRoughness.baseColorFactor = f;

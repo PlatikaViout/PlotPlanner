@@ -559,10 +559,10 @@ function maskCharacter(root) {
       mat.onBeforeCompile = (sh, r) => {
         before.call(mat, sh, r);
         sh.uniforms.charaMask = CHARA_MASK;
-        sh.fragmentShader = 'uniform float charaMask;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;' + (soft ? '\n#ifdef USE_MAP\n if ( charaMask == 0.0 ) gl_FragColor.a = - texture2D( map, vMapUv ).a;  // skin, for the skin blur (SSS): the map\'s alpha says how much (not the scales or horns)\n#else\n if ( charaMask == 0.0 ) gl_FragColor.a = - 1.0;\n#endif' : ''))
+        sh.fragmentShader = 'uniform float charaMask;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;' + (soft ? '\n#ifdef USE_MAP\n if ( charaMask == 0.0 ) gl_FragColor.a = - step( 0.875, texture2D( map, vMapUv ).a );  // skin, for the skin blur (SSS): the map\'s alpha over 0.75 says how much (not the scales or horns); under 0.5 is cut out\n#else\n if ( charaMask == 0.0 ) gl_FragColor.a = - 1.0;\n#endif' : ''))
           .replace('#include <lights_physical_pars_fragment>', charaShading());  // built now: the lamp table and camera light are patched in after this point
       };
-      mat.customProgramCacheKey = () => 'charaMask6' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + key.call(mat);
+      mat.customProgramCacheKey = () => 'charaMask7' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + key.call(mat);
       mat.needsUpdate = true;
     }
   });

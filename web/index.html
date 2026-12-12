@@ -257,32 +257,32 @@ vec3 ACESFilmicToneMapping( vec3 color ) {
 }`;
   else console.warn('three.js tone mapping chunk changed: dark tones keep the ACES toe');
 }
-// Light model "Game": the game's own tone mapping (shader/sm5/posteffect ToneMapping, ToneMapLut, ToneAdjust). It maps
-// brightness, not each channel: luma L (the game's weights) goes through an exponential roll-off, 1 - e^-L, blended
-// in at a strength, and the colour is scaled by f(L) / L, so a brightly lit face keeps its colour instead of burning
-// orange as with ACES. Its output is gamma 2 (a square root), then a small gamma adjustment. Strength and gamma are
-// set at run time in game; these were fitted to in-game screenshots. (No colour tint: the screenshots' warm cast
-// came from a ReShade preset, not the game.) three.js's OutputPass has no custom tone mapping, so the ACES slot
-// carries it: a negative exposure selects it.
+// Light model "Game": the game's own tone mapping (shader/sm5/posteffect: 0x3f1e369d applies a tone table that
+// 0x83705e5f builds, then 0x5689d009 applies the gamma). Per pixel: luma L (the game's weights) picks one scale from the
+// table, the same for all three channels, so a colour keeps its channel ratios as lit (a brightly lit face keeps its
+// colour instead of burning orange as with ACES); then a square root (gamma 2 out) and pow(c, G) per channel. There is
+// no white balance, saturation or contrast step after the lighting: the colour filter (0xde7cce90) is identity in every
+// LightDump. The table's values (strength, blend, the adapted brightness) are set at run time: taken as flat (no
+// roll-off), which the highlights of clean in-game screenshots favour (lamp bulbs, beads and lantern paper come out
+// brighter and whiter there than any roll-off gives). three.js's OutputPass has no custom tone mapping, so the ACES
+// slot carries it: a negative exposure selects it.
 THREE.ShaderChunk.tonemapping_pars_fragment += `
-// Fitted to in-game screenshots of the same room, then tuned by eye: the darks' spread (gamma), contrast and colour.
-#define GAME_GAMMA 1.14
-#define GAME_SATURATION 1.5
-#define GAME_CONTRAST 0.92
-// Highlight roll-off: none. With the tuned exposure, the brightest 5% and 1% of the picture then match in-game
-// screenshots (0.58 / 0.69 against 0.58–0.63 / 0.67–0.74); compressed (0.72) they stayed at 0.54 / 0.63.
-#define GAME_ROLLOFF 0.0
-// The Tone sliders (Lighting): changes from the values above, 0 each when unset (shaders that don't get them).
+// G of the game's gamma pass at the user's gamma setting (33): measured on six in-game screenshots without ReShade
+// (2026-12-12), two ways that agree: the floors' texture contrast (1.09–1.16) and the colours' channel ratios
+// (1.10–1.13). How the setting maps to G is not known yet.
+#define GAME_GAMMA 1.12
+// The Tone sliders (Lighting): offsets from the game's chain, 0 each when unset (shaders that don't get them).
+// Contrast and Saturation are the user's own: the game has neither step.
 struct ToneAdjust { float expo; float con; float sat; float gam; float hl; };
 uniform ToneAdjust toneAdj;
 vec3 GameToneMapping( vec3 color, float exposure ) {
 	vec3 c = max( color, 0.0 ) * exposure * exp2( toneAdj.expo );
 	float L = max( dot( c, vec3( 0.29891, 0.58661, 0.11448 ) ), 1e-4 );
 	float f = max( 1.0 - exp( - L ), 1e-3 );
-	vec3 o = pow( sqrt( clamp( c * ( 1.0 + clamp( GAME_ROLLOFF + toneAdj.hl, 0.0, 1.0 ) * ( f / L - 1.0 ) ), 0.0, 1.0 ) ), vec3( GAME_GAMMA + toneAdj.gam ) );
-	o = clamp( 0.35 + ( o - 0.35 ) * ( GAME_CONTRAST + toneAdj.con ), 0.0, 1.0 );  // contrast about the picture's middle grey
+	vec3 o = pow( sqrt( clamp( c * ( 1.0 + clamp( toneAdj.hl, 0.0, 1.0 ) * ( f / L - 1.0 ) ), 0.0, 1.0 ) ), vec3( GAME_GAMMA + toneAdj.gam ) );
+	o = clamp( 0.35 + ( o - 0.35 ) * ( 1.0 + toneAdj.con ), 0.0, 1.0 );  // contrast about the picture's middle grey
 	float y = dot( o, vec3( 0.2126, 0.7152, 0.0722 ) );
-	o = clamp( y + ( o - y ) * GAME_SATURATION * ( 1.0 + toneAdj.sat ), 0.0, 1.0 );
+	o = clamp( y + ( o - y ) * ( 1.0 + toneAdj.sat ), 0.0, 1.0 );
 	return mix( o / 12.92, pow( ( o + 0.055 ) / 1.055, vec3( 2.4 ) ), step( 0.04045, o ) );  // sRGB is encoded after this
 }`;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -1224,30 +1224,22 @@ const GAME_LIGHT = Math.PI;
 const CHARA_FILL = 0.03 * GAME_LIGHT, CHARA_SPEC = 0.034 * GAME_LIGHT;
 // The room's ambient light follows the light level as the game's does: × (0.1 + 0.9 × level / 5), an ambient term in
 // the game's environment manager that LightDump shows at 0.1, 0.28, 0.64 and 1 for off, 1, 3 and 5. How strong the
-// ambient light, the reflections and the exposure are is set while the game runs (unknown so far): fitted to the
-// picture the earlier tuning gave (matched to in-game screenshots of a kitchen at night, then tuned by eye): ambient
-// and reflections as they were in the final picture (so given ÷ the exposure: it can be refitted alone), the exposure
-// so that four views of QtHouse at night, light level 3, keep their mean brightness (2.5; anchored on the placed lamps
-// it would be 1.12, on the ceiling lights 2.68: the earlier shares had the ceiling lights 2.4× too strong for them).
-const GAME_EXPOSURE = 2.5, GAME_AMBIENT = 2.09 / GAME_EXPOSURE, GAME_REFLECT = 0.67 / GAME_EXPOSURE;
+// ambient light, the reflections and the exposure are is set while the game runs (unknown so far). Ambient and
+// reflections as the earlier tuning had them in its final picture (matched to in-game screenshots of a kitchen at
+// night, then tuned by eye, at its exposure of 2.5). The exposure keeps the mid-tones of the six clean in-game shots
+// (2026-12-12) where that tuning had them once the tone chain is the game's (gamma 1.12 in place of 1.32 overall):
+// 2.5 × 0.666.
+const GAME_EXPOSURE = 1.665, GAME_AMBIENT = 2.09 / 2.5, GAME_REFLECT = 0.67 / 2.5;
 // Windows (plane lights, by day): not in the game's units yet (planelighting.shpk not read), by eye as before.
-const GAME_WINDOW = 0.5 * 4.79 / GAME_EXPOSURE;
-// The light's colour is this much cooler (Warmth) than the game's own values: by eye.
-const GAME_WARMTH = -0.35;
+const GAME_WINDOW = 0.5 * 4.79 / 2.5;
 const lightModel = 'game';  // the earlier Classic model is gone from the menu; its code paths stay for now
-// Brightness (the Lighting panel, 0-5 like the game's light level) blends between a dark room (0: the house lights
-// off) and a brightly lit one (5), Room as the game's light level, Contrast by eye. It sets those two; everything
-// else starts from LIGHT_DEFAULTS. All of them can be fine-tuned under Settings -> Lighting.
-const LIGHT_DARK = {roomLvl: 0, toneCon: 0.06}, LIGHT_BRIGHT = {roomLvl: 1, toneCon: 0.04};
-const LIGHT_DEFAULTS = {furnLvl: 1, ambLvl: 1, warmLvl: -0.65, toneExpo: 0, toneSat: -0.12, toneGam: 0.18, toneHl: 0.9};
+// Brightness (the Lighting panel, 0-5 like the game's light level) sets Room as the game's light level, in even steps;
+// everything else starts from LIGHT_DEFAULTS. All of them can be fine-tuned under Settings -> Lighting.
+const LIGHT_DARK = {roomLvl: 0}, LIGHT_BRIGHT = {roomLvl: 1};
+// The game's own colours and tone chain: Warmth and the Tone sliders are offsets from them, 0 each.
+const LIGHT_DEFAULTS = {furnLvl: 1, ambLvl: 1, warmLvl: 0, toneExpo: 0, toneCon: 0, toneSat: 0, toneGam: 0, toneHl: 0};
 const BRIGHT_DEFAULT = 3;
-// Room climbs in even steps, as the game's light level; Contrast eases out (1 - (1 - t)^2): the biggest change from 0
-// to 1, the smallest from 4 to 5 (shares 0, 0.36, 0.64, 0.84, 0.96, 1).
-const BRIGHT_EASE = {toneCon: true};
-const brightAt = (id, b = +$('bright').value) => {
-  const t = b / 5, f = BRIGHT_EASE[id] ? 1 - (1 - t) ** 2 : t;
-  return +(LIGHT_DARK[id] + (LIGHT_BRIGHT[id] - LIGHT_DARK[id]) * f).toFixed(3);
-};
+const brightAt = (id, b = +$('bright').value) => +(LIGHT_DARK[id] + (LIGHT_BRIGHT[id] - LIGHT_DARK[id]) * b / 5).toFixed(3);
 const lightDefault = id => id in LIGHT_DARK ? brightAt(id) : LIGHT_DEFAULTS[id];
 // Time of day (Light model Game): the windows' lights follow the time in game (the engine's TimeAdjusted lights):
 // daylight by day, nothing at night.
@@ -1256,13 +1248,13 @@ let night = localStorage.getItem('night') !== '0';  // night unless Day was chos
 // in game. Their light gets a quarter of their glow (0.15 against 0.6).
 const FURN_DIRECT = 0.15;
 // Saved levels; the furniture level under a new key, as its 100% now means the new balance.
-const LVL_KEY = {roomLvl: 'roomLvl3', furnLvl: 'furnLvl4', warmLvl: 'warmLvl2', ambLvl: 'ambLvl2'};  // new keys when their middle changed
+const LVL_KEY = {roomLvl: 'roomLvl3', furnLvl: 'furnLvl4', warmLvl: 'warmLvl3', ambLvl: 'ambLvl2'};  // new keys when their middle changed
 $('bright').value = localStorage.getItem('bright') ?? BRIGHT_DEFAULT; $('brightV').textContent = $('bright').value;
 // The Tone sliders: shared by every lit material (a plain object, so not copied per material) and the output pass.
 for (const [id, k] of [['toneExpo', 'expo'], ['toneCon', 'con'], ['toneSat', 'sat'], ['toneGam', 'gam'], ['toneHl', 'hl']]) {
   const el = $(id), show = () => { TONE[k] = +el.value; $(id + 'V').textContent = (+el.value > 0 ? '+' : '') + (+el.value).toFixed(2); };
-  el.value = localStorage.getItem(id + '2') ?? lightDefault(id); show();  // '2': offsets from the tuned values (the earlier ones are built in)
-  el.oninput = () => { localStorage.setItem(id + '2', el.value); show(); };
+  el.value = localStorage.getItem(id + '3') ?? lightDefault(id); show();  // '3': offsets from the game's tone chain
+  el.oninput = () => { localStorage.setItem(id + '3', el.value); show(); };
   el.ondblclick = () => { el.value = lightDefault(id); el.oninput(); };
 }
 let lit = localStorage.getItem('lit') === '1';
@@ -1296,7 +1288,7 @@ function applyLighting() {
   $('timeOfDay').value = night ? 'night' : 'day'; $('timeRow').hidden = !gm;
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
   renderer.toneMappingExposure = lit ? (gm ? - GAME_EXPOSURE : EXPOSURE) : 1;  // negative: the game's tone curve
-  LAMPS.warmth = lit ? +$('warmLvl').value + (lightModel === 'game' ? GAME_WARMTH : 0) : 0;
+  LAMPS.warmth = lit ? +$('warmLvl').value : 0;
   LAMPS.charaFill.setScalar(lit && gm ? CHARA_FILL : 0); LAMPS.charaSpec = lit && gm ? CHARA_SPEC : 0;
   $('lit').classList.toggle('on', lit); $('expoRow').hidden = !lit;
 }
@@ -1359,7 +1351,7 @@ for (const id of ['roomLvl', 'furnLvl', 'warmLvl', 'ambLvl']) {
   $(id).oninput = () => { localStorage.setItem(LVL_KEY[id], $(id).value); showLvl(id); applyLighting(); };
   $(id).ondblclick = () => { $(id).value = lightDefault(id); $(id).oninput(); };
 }
-// Brightness sets the values it blends (Room, Ambient, Contrast); fine-tuning them afterwards keeps the step.
+// Brightness sets the values it blends (Room); fine-tuning them afterwards keeps the step.
 $('bright').oninput = () => {
   localStorage.setItem('bright', $('bright').value); $('brightV').textContent = $('bright').value;
   for (const id of Object.keys(LIGHT_DARK)) { $(id).value = brightAt(id); $(id).oninput(); }

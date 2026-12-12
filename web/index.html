@@ -187,7 +187,7 @@ canvas{display:block}
 <div class="form-check form-switch small"><input id="fxOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxOn" title="Flames on candles and fireplaces, running water on waterfalls and fountains, glows: the game's effects, animated. Off: the view can rest when nothing happens.">Flames, water and glows</label></div></div><div class="set-pane" data-pane="light" hidden><h6><i class="fa-regular fa-lightbulb"></i>Light levels</h6>
 <label title="The house's ceiling lights, like the in-game light level. Brightness sets it; double-click to go back to that."><span>Room <b id="roomLvlV"></b></span><input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
 <label title="Lamps and glowing parts of furniture. Double-click to reset."><span>Furniture <b id="furnLvlV"></b></span><input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
-<label title="Ambient light: the room's even fill, which stands in for light bouncing around. It follows the Room level (a little stays with the room lights off); this scales it. Raising it brightens shadows and dark corners while lit surfaces barely change. Brightness sets it; double-click to go back to that."><span>Ambient <b id="ambLvlV"></b></span><input id="ambLvl" class="form-range" type="range" min="0" max="4" step="0.05" value="1"></label>
+<label title="Ambient light: the room's even fill, which stands in for light bouncing around. It follows the Room level as the game's does (a tenth stays with the room lights off); this scales it. Raising it brightens shadows and dark corners while lit surfaces barely change. Double-click to reset."><span>Ambient <b id="ambLvlV"></b></span><input id="ambLvl" class="form-range" type="range" min="0" max="4" step="0.05" value="1"></label>
 <label title="Colour of the light: right is warmer (more golden), left cooler (bluer). 0 is the game's own colours. Double-click to reset."><span>Warmth <b id="warmLvlV"></b></span><input id="warmLvl" class="form-range" type="range" min="-1" max="1" step="0.05" value="0"></label>
 <h6 class="mt-3"><i class="fa-solid fa-sliders"></i>Tone</h6>
 <label title="Exposure: overall brightness, in stops (each doubles or halves the light)"><span>Exposure <b id="toneExpoV"></b></span><input id="toneExpo" class="form-range" type="range" min="-2" max="2" step="0.05" value="0"></label>
@@ -374,9 +374,26 @@ class CutAO extends GTAOPass {
 }
 const aoPass = new CutAO(scene, cam, innerWidth, innerHeight, undefined, {radius: 0.4, distanceExponent: 1, thickness: 1, scale: 1.5, samples: 32},
   {radius: 8, rings: 2, samples: 32});  // more samples and a wider denoise: at 16 and 4 it showed as a speckled grain up close
-aoPass.blendIntensity = 0.85;
+// The game uses its occlusion light by light (room composite 0xcc18b55f, pointlighting.shpk and the other light passes):
+// the lights' diffuse light and shine × AO, the ambient light and reflections × AO², glow not at all (all × the
+// material's g_SSAOMask, 1 on the housing materials read). So the AO is worked out first, before the scene is drawn
+// (normals and depth, GTAO, denoise), and every lit opaque material reads it at its own pixel (GAME_AO), in place of
+// laying it over the finished picture (which darkened glows and lit surfaces alike, at 0.85 by eye).
+aoPass.output = GTAOPass.OUTPUT.Off; aoPass.needsSwap = false;
 aoPass.enabled = localStorage.getItem('ssao') !== '0';
-composer.addPass(aoPass);
+composer.insertPass(aoPass, 0);
+const GAME_AO = {map: aoPass.pdRenderTarget.texture, on: 0};  // on only while the composer draws (this frame's AO)
+for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.gameAO = {value: GAME_AO};
+THREE.ShaderChunk.lights_pars_begin += '\n#ifdef STANDARD\nstruct GameAO { sampler2D map; float on; };\nuniform GameAO gameAO;\n#endif\n';
+THREE.ShaderChunk.aomap_fragment += `
+#if defined( STANDARD ) && defined( OPAQUE )
+if ( gameAO.on > 0.5 ) {
+	float gameOcc = texture2D( gameAO.map, gl_FragCoord.xy / vec2( textureSize( gameAO.map, 0 ) ) ).r;
+	reflectedLight.directDiffuse *= gameOcc; reflectedLight.directSpecular *= gameOcc;
+	reflectedLight.indirectDiffuse *= gameOcc * gameOcc; reflectedLight.indirectSpecular *= gameOcc * gameOcc;
+}
+#endif
+`;
 /** The character's mask: its skin writes alpha -1 while the composer draws, for the skin blur.
  *  Drawn straight to the screen (Flat mode) they write 1: some browsers show a zero alpha there as a see-through hole. */
 const CHARA_MASK = {value: 1};
@@ -705,7 +722,7 @@ const gameLights = [];  // three.js lights that came from the game (furniture, c
 // Glowing materials (lamp shades, bulbs, screens): g_EmissiveColor masked by the specular map, baked into the
 // glb's emissive texture. They glow in Lit mode only; Flat mode shows plain textures.
 const glowMats = new Set();
-const GLOW_SCALE = 0.6;  // with FURN_DIRECT: lamps look bright but light the room softly, as in game
+const GLOW_SCALE = 0.6;  // Classic: with FURN_DIRECT, lamps look bright but light the room softly (Game: the game's own glow)
 function registerGlow(obj) {
   obj.traverse(m => {
     if (!m.isMesh || !m.material.emissiveMap || m.material.emissiveMap.userData.neutral) return;
@@ -1073,6 +1090,7 @@ for ( int i = 0; i < min( lamps.count, ${MAX_LAMPS} ); i ++ ) {
 reflectedLight.indirectDiffuse += lamps.charaFill * BRDF_Lambert( material.diffuseColor ) * ( 0.5 + 0.5 * saturate( dot( geometryNormal, geometryViewDir ) ) );
 #endif
 `;
+// Light model Classic only, up to ROOM_DIRECT (Game: below).
 const LIGHT_SCALE = {point: 4, spot: 7, plane: 2.5, line: 2};  // plane: see planeLights
 const RANGE_SCALE = 9;  // metres of reach per game "range" unit; limits light leaking through floors
 const AMBIENT_SCALE = 4.8, ENV_SCALE = 0.35;
@@ -1080,10 +1098,14 @@ const AMBIENT_SCALE = 4.8, ENV_SCALE = 0.35;
 // which looks flatter: they get half strength, and the ambient probe makes up the difference.
 const ROOM_DIRECT = 0.5;
 // Light model "Game": light strength as the engine has it, (colour × intensity)² (a white window of intensity 10 is
-// 100, a lantern of intensity 0.75 is 0.56), times one scale to three.js units. The Room level then works as the
-// game's light level: it switches only the house's ceiling lights (one big light per floor); ambient light and
-// windows stay as they are. "Classic" is the earlier tuning (every lamp fading over a fixed reach).
-const GAME_LIGHT = 2;
+// 100, a lantern of intensity 0.75 is 0.56), in three.js units: × π. The game's light passes (pointlighting.shpk and
+// the rest) don't divide by π where three.js does (in its Lambert diffuse, and in its GGX, which the game multiplies by
+// π again), so a lamp lights a surface by strength × falloff × N·L × albedo, as in game, and its shine likewise.
+// "Classic" is the earlier tuning (every lamp fading over a fixed reach).
+// The Room level is the game's light level / 5: it scales the house's ceiling lights (one per floor) and nothing else
+// that lights directly, and their reach shrinks with it, as the game works the reach out from the strength (LightDump
+// at off, 1, 3 and 5: strength × 0, 0.2, 0.6, 1, reach 0, 12.8, 22.1, 28.6 m). Placed lamps and glows stay as they are.
+const GAME_LIGHT = Math.PI;
 // With the lights at the game's strengths, the room's ambient light (its probe) is much weaker than the earlier
 // tuning had it: in game, at the darkest light level and at night, a room is lit almost only by its lamps.
 // Reflections are dimmed where little light falls, per pixel, as the game's room composite does (GAME_BG). One exposure
@@ -1092,21 +1114,29 @@ const GAME_LIGHT = 2;
 // stays readable under a ceiling light or in a dark room, where the room's own ambient light is weak. Light model
 // Game only (Classic's stronger ambient light does that job); the strength is matched by eye, then halved: at 0.35 the face
 // was lit so evenly from the front that it looked flat.
-const CHARA_FILL = 0.03;  // the engine's own: InstanceParameter.CameraLight.DiffuseSpecular (LightDump, 0.03 0.03 0.03 0.034)
-const GAME_AMBIENT = 0.1, GAME_REFLECT = 0.4, GAME_EXPOSURE = 2.95 * 2 ** 0.7;  // matched to in-game screenshots of a kitchen at night, then tuned by eye
-// Light model Game, tuned by eye against the game: Room and Furniture at their middle (1) give these shares of the
-// lights, and the light's colour is this much cooler (Warmth) than the game's own values.
-const GAME_ROOM = 0.55, GAME_FURN = 0.35, GAME_WARMTH = -0.35;
+const CHARA_FILL = 0.03 * GAME_LIGHT;  // the engine's own: InstanceParameter.CameraLight.DiffuseSpecular (LightDump, 0.03 0.03 0.03 0.034)
+// The room's ambient light follows the light level as the game's does: × (0.1 + 0.9 × level / 5), an ambient term in
+// the game's environment manager that LightDump shows at 0.1, 0.28, 0.64 and 1 for off, 1, 3 and 5. How strong the
+// ambient light, the reflections and the exposure are is set while the game runs (unknown so far): fitted to the
+// picture the earlier tuning gave (matched to in-game screenshots of a kitchen at night, then tuned by eye): ambient
+// and reflections as they were in the final picture (so given ÷ the exposure: it can be refitted alone), the exposure
+// so that four views of QtHouse at night, light level 3, keep their mean brightness (2.5; anchored on the placed lamps
+// it would be 1.12, on the ceiling lights 2.68: the earlier shares had the ceiling lights 2.4× too strong for them).
+const GAME_EXPOSURE = 2.5, GAME_AMBIENT = 2.09 / GAME_EXPOSURE, GAME_REFLECT = 0.67 / GAME_EXPOSURE;
+// Windows (plane lights, by day): not in the game's units yet (planelighting.shpk not read), by eye as before.
+const GAME_WINDOW = 0.5 * 4.79 / GAME_EXPOSURE;
+// The light's colour is this much cooler (Warmth) than the game's own values: by eye.
+const GAME_WARMTH = -0.35;
 const lightModel = 'game';  // the earlier Classic model is gone from the menu; its code paths stay for now
 // Brightness (the Lighting panel, 0-5 like the game's light level) blends between a dark room (0: the house lights
-// off) and a brightly lit one (5), both set up by eye against the game. It sets Room, Ambient and Contrast; everything
+// off) and a brightly lit one (5), Room as the game's light level, Contrast by eye. It sets those two; everything
 // else starts from LIGHT_DEFAULTS. All of them can be fine-tuned under Settings -> Lighting.
-const LIGHT_DARK = {roomLvl: 0, ambLvl: 2.25, toneCon: 0.06}, LIGHT_BRIGHT = {roomLvl: 1.6, ambLvl: 3, toneCon: 0.04};
-const LIGHT_DEFAULTS = {furnLvl: 1.05, warmLvl: -0.65, toneExpo: 0, toneSat: -0.12, toneGam: 0.18, toneHl: 0.9};
+const LIGHT_DARK = {roomLvl: 0, toneCon: 0.06}, LIGHT_BRIGHT = {roomLvl: 1, toneCon: 0.04};
+const LIGHT_DEFAULTS = {furnLvl: 1, ambLvl: 1, warmLvl: -0.65, toneExpo: 0, toneSat: -0.12, toneGam: 0.18, toneHl: 0.9};
 const BRIGHT_DEFAULT = 3;
-// Room climbs in even steps; Ambient and Contrast ease out (1 - (1 - t)^2): the biggest change from 0 to 1, the
-// smallest from 4 to 5 (shares 0, 0.36, 0.64, 0.84, 0.96, 1).
-const BRIGHT_EASE = {ambLvl: true, toneCon: true};
+// Room climbs in even steps, as the game's light level; Contrast eases out (1 - (1 - t)^2): the biggest change from 0
+// to 1, the smallest from 4 to 5 (shares 0, 0.36, 0.64, 0.84, 0.96, 1).
+const BRIGHT_EASE = {toneCon: true};
 const brightAt = (id, b = +$('bright').value) => {
   const t = b / 5, f = BRIGHT_EASE[id] ? 1 - (1 - t) ** 2 : t;
   return +(LIGHT_DARK[id] + (LIGHT_BRIGHT[id] - LIGHT_DARK[id]) * f).toFixed(3);
@@ -1119,7 +1149,7 @@ let night = localStorage.getItem('night') !== '0';  // night unless Day was chos
 // in game. Their light gets a quarter of their glow (0.15 against 0.6).
 const FURN_DIRECT = 0.15;
 // Saved levels; the furniture level under a new key, as its 100% now means the new balance.
-const LVL_KEY = {roomLvl: 'roomLvl2', furnLvl: 'furnLvl3', warmLvl: 'warmLvl2', ambLvl: 'ambLvl'};  // new keys when their middle changed
+const LVL_KEY = {roomLvl: 'roomLvl3', furnLvl: 'furnLvl4', warmLvl: 'warmLvl2', ambLvl: 'ambLvl2'};  // new keys when their middle changed
 $('bright').value = localStorage.getItem('bright') ?? BRIGHT_DEFAULT; $('brightV').textContent = $('bright').value;
 // The Tone sliders: shared by every lit material (a plain object, so not copied per material) and the output pass.
 for (const [id, k] of [['toneExpo', 'expo'], ['toneCon', 'con'], ['toneSat', 'sat'], ['toneGam', 'gam'], ['toneHl', 'hl']]) {
@@ -1135,25 +1165,26 @@ const EXPOSURE = 1.0;
 const showLvl = id => { $(id + 'V').textContent = (+$(id).value).toFixed(2); };
 for (const id of ['roomLvl', 'furnLvl', 'warmLvl', 'ambLvl']) { $(id).value = localStorage.getItem(LVL_KEY[id]) ?? lightDefault(id); showLvl(id); }
 function applyLighting() {
-  const gm = lightModel === 'game', room = +$('roomLvl').value * (gm ? GAME_ROOM : 1), furn = +$('furnLvl').value * (gm ? GAME_FURN : 1);
+  const gm = lightModel === 'game', room = +$('roomLvl').value, furn = +$('furnLvl').value;
   for (const l of gameLights) {
     useLightModel(l);
     const u = l.userData;
     u.level = u.baseIntensity * (gm && !l.isRectAreaLight ? (u.room ? room : furn)
-      : gm ? (night ? 0 : ROOM_DIRECT)  // windows: not part of the light level, but of the time of day
+      : gm ? (night ? 0 : GAME_WINDOW)  // windows: not part of the light level, but of the time of day
       : u.room ? room * ROOM_DIRECT : furn * FURN_DIRECT);  // lampsStep puts it in the lamp table
+    if (gm && u.room && u.gameModel?.reach) setReach(l, u.gameModel.reach(room));  // the ceiling lights' reach follows the level
   }
-  for (const m of glowMats) m.emissiveIntensity = lit ? m.userData.glow * GLOW_SCALE * furn : 0;
+  for (const m of glowMats) m.emissiveIntensity = lit ? m.userData.glow * (gm ? 1 : GLOW_SCALE) * furn : 0;
   probe.visible = lit && hasProbe;
-  // Ambient follows the Room level (Light model Game too): little fill with the room lights off, more with them on,
-  // a fifth of it left at 0. The Ambient slider scales it overall.
-  probe.intensity = (gm ? GAME_AMBIENT * (0.2 + 0.8 * +$('roomLvl').value) : AMBIENT_SCALE * room) * +$('ambLvl').value;
+  // Ambient follows the Room level: little fill with the room lights off, more with them on (Game: a tenth left at 0,
+  // as in game; Classic: none). The Ambient slider scales it overall.
+  probe.intensity = (gm ? GAME_AMBIENT * (0.1 + 0.9 * room) : AMBIENT_SCALE * room) * +$('ambLvl').value;
   hemi.visible = !lit || !hasProbe;  // no probe (no shell): fall back to a neutral fill
   hemi.intensity = lit ? 0.6 * room * +$('ambLvl').value : 1.8;
   hemi.color.set(lit ? 0xfff2e0 : 0xffffff); hemi.groundColor.set(lit ? 0x3a3530 : 0x555560);
   sun.visible = !lit;
   scene.environment = roomEnv ?? neutralEnv;
-  scene.environmentIntensity = roomEnv ? (!lit ? 1 : gm ? GAME_REFLECT : room) * ENV_SCALE : 0.5;  // dimmed per pixel by the light there (GAME_BG)
+  scene.environmentIntensity = roomEnv ? (!lit ? 1 : gm ? GAME_REFLECT : room) * (gm ? 1 : ENV_SCALE) : 0.5;  // dimmed per pixel by the light there (GAME_BG)
   LAMPS.lightUnit = 1 / GAME_LIGHT;
   $('timeOfDay').value = night ? 'night' : 'day'; $('timeRow').hidden = !gm;
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
@@ -1201,14 +1232,18 @@ function useLightModel(l) {
     const c = u.classic.color.clone().convertLinearToSRGB(), I = g.intensity ?? 1, F = Math.max(g.range || 1, 1e-3), n = g.attenuation || 2;
     const color = new THREE.Color(c.r * c.r, c.g * c.g, c.b * c.b), peak = Math.max(color.r, color.g, color.b, 1e-4);
     color.multiplyScalar(1 / peak);  // strength carries the brightness, so the shadow lamps' colour stays 0–1
-    const S = I * I * peak;
-    u.gameModel = {intensity: S * GAME_LIGHT, color, distance: Math.max(0.5, Math.pow(S * 51 / F, 1 / n)), decay: -(n * 1000 + Math.min(F, 999)),
+    const S = I * I * peak, reach = (w = 1) => Math.max(0.5, Math.pow(S * w * 51 / F, 1 / n));
+    u.gameModel = {intensity: S * GAME_LIGHT, color, reach, distance: reach(), decay: -(n * 1000 + Math.min(F, 999)),
       angle: THREE.MathUtils.degToRad(THREE.MathUtils.clamp(g.cone ?? 45, 1, 89)),
       penumbra: THREE.MathUtils.clamp((g.soft ?? 0.5) / Math.max(g.cone ?? 45, 1), 0, 1)};
   }
   const m = lightModel === 'game' && u.gameModel ? u.gameModel : u.classic;
-  u.baseIntensity = m.intensity; l.color.copy(m.color); l.distance = m.distance; l.decay = m.decay;
+  u.baseIntensity = m.intensity; l.color.copy(m.color); l.decay = m.decay;
   if (l.isSpotLight) { l.angle = m.angle; l.penumbra = m.penumbra; }
+  setReach(l, m.distance);
+}
+function setReach(l, d) {
+  l.distance = d;
   if (l.castShadow) { l.shadow.camera.far = Math.max(l.distance, 5); l.shadow.camera.updateProjectionMatrix(); }
 }
 $('timeOfDay').onchange = e => { night = e.target.value === 'night'; localStorage.setItem('night', night ? '1' : '0'); applyLighting(); };
@@ -3883,7 +3918,9 @@ composer.render();  // compile the composer's own shaders now, while the scene i
       const p = renderer.getDrawingBufferSize(_sssSize).y / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) * d);
       sssH.uniforms.px.value = sssV.uniforms.px.value = p;
     }
-    CHARA_MASK.value = 0; composer.render(); CHARA_MASK.value = 1;
+    GAME_AO.on = aoPass.enabled ? 1 : 0; CHARA_MASK.value = 0;
+    composer.render();
+    CHARA_MASK.value = 1; GAME_AO.on = 0;
   } else renderer.render(scene, cam);
 })();
 

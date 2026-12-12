@@ -470,7 +470,7 @@ function lightAt(l, at) {
   if (d >= l.distance) return 0;
   let a;
   if (l.decay < 0) { const pk = -l.decay, n = Math.floor(pk / 1000), F = Math.max(pk - n * 1000, 1e-3);
-    a = Math.min(1, 1 / (F * d ** n)) * (1 - (d / l.distance) ** 4) ** 2; }
+    a = Math.min(1, 1 / (F * d ** n)) * attTable((d / l.distance) ** 2); }
   else a = Math.max(0, 1 - d / l.distance) ** l.decay;
   if (l.isSpotLight) {
     const dir = charaShadow.td.copy(at).sub(p).normalize(), axis = l.target.getWorldPosition(new THREE.Vector3()).sub(p).normalize();
@@ -720,10 +720,12 @@ let hasProbe = false;
 function setAmbient(sh) {
   hasProbe = !!sh;
   if (!sh) return;
-  // Only the overall level (L0) and the up/down term (L1 y) are used: the other terms are tiny and their axis order is unverified.
-  // The game's SH basis carries the Condon-Shortley sign (Y1-1 = -0.488 y); three.js uses +0.488 y, so L1 is negated.
-  // Checked against an in-game screenshot: the ceiling under the upper floor is dark in game.
-  probe.sh.coefficients.forEach((c, i) => c.set(...(i === 0 ? sh[0] : i === 1 ? sh[1].map(x => -x) : [0, 0, 0])));
+  // The terms the game's room composite uses: L0 and the three L1 terms (its ambient zones hold float4 × 3, one per
+  // colour: the .amb's L2 terms are not used). The .amb is in the standard order (L0; L1 y, z, x; L2…) in the game's
+  // own axes, y up: its L2 terms of a room lit from above stand in the ratio that order predicts (h1i2: 0.058 / 0.034
+  // = 1.7 against 1.73). The game's basis carries the Condon-Shortley sign (Y1-1 = -0.488 y, Y11 = -0.488 x); three.js's
+  // doesn't, so those two are negated. Checked against an in-game screenshot: the ceiling under the upper floor is dark.
+  probe.sh.coefficients.forEach((c, i) => c.set(...(i === 0 ? sh[0] : i === 1 || i === 3 ? (sh[i] ?? [0, 0, 0]).map(x => -x) : i === 2 ? (sh[2] ?? [0, 0, 0]) : [0, 0, 0])));
 }
 // Reflections: the room's own cubemap from the game (its EnvLocation .tex, a capture of the lit room), as the
 // scene's environment. It only gives reflections: the diffuse ambient stays the game's probe above (or the flat
@@ -753,11 +755,18 @@ async function setEnvMap(path) {
   const buf = await game.envMap(path).catch(e => { console.warn('reflections', path, e); return null; }).finally(() => job());
   if (seq !== envSeq || !buf) return;
   const size = new DataView(buf).getUint32(0, true), n = size * size * 4;
+  // As the room composite reads it: rgb² / alpha (alpha is 1 throughout the house cubemaps), not the sRGB curve.
+  const sq = new Uint16Array(256).map((_, b) => THREE.DataUtils.toHalfFloat((b / 255) ** 2));
   const faces = [0, 1, 2, 3, 4, 5].map(i => {
-    const t = new THREE.DataTexture(new Uint8Array(buf, 4 + i * n, n), size, size);
-    t.colorSpace = THREE.SRGBColorSpace; return t;
+    const src = new Uint8Array(buf, 4 + i * n, n), px = new Uint16Array(n);
+    for (let k = 0; k < n; k += 4) {
+      const a = Math.max(src[k + 3] / 255, 1e-4);
+      for (let c = 0; c < 3; c++) px[k + c] = a === 1 ? sq[src[k + c]] : THREE.DataUtils.toHalfFloat((src[k + c] / 255) ** 2 / a);
+      px[k + 3] = sq[255];
+    }
+    return new THREE.DataTexture(px, size, size, THREE.RGBAFormat, THREE.HalfFloatType);
   });
-  const cube = new THREE.CubeTexture(faces); cube.colorSpace = THREE.SRGBColorSpace; cube.generateMipmaps = false; cube.needsUpdate = true;
+  const cube = new THREE.CubeTexture(faces); cube.type = THREE.HalfFloatType; cube.format = THREE.RGBAFormat; cube.generateMipmaps = false; cube.needsUpdate = true;
   roomEnv = pmrem.fromCubemap(cube).texture; cube.dispose();
   applyLighting();
 }
@@ -769,14 +778,23 @@ async function setEnvMap(path) {
 THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace(
   'float distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );',
   'if ( cutoffDistance > 0.0 ) return decayExponent < 0.0 ? gameFalloff( lightDistance, cutoffDistance, - decayExponent ) : pow( saturate( 1.0 - lightDistance / cutoffDistance ), decayExponent );\n\tfloat distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );');
+const MAX_LAMPS = 128, LAMP_TEXELS = 6, ATT_ROWS = Math.ceil(256 / (4 * LAMP_TEXELS));  // the lamp table (below), then the falloff table
 // Light model "Game": the falloff of the game's point and spot light shaders (pointlighting.shpk: m_Attenuation),
 // with each light's own values from its scene file, checked against the engine's live lights (LightDump):
 // strength / (F · distance ^ n), capped at full strength, n the falloff exponent (2 or 3) and F the falloff factor.
-// The light ends where that is 1/51 of the strength (the reach the engine computes); the game fades it out there
-// with a small texture, (1 - (d / reach)^4)^2 stands in. Packed into one number, as three.js has a single decay:
-// -(n · 1000 + F).
-THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace('float getDistanceAttenuation(',
-  'float gameFalloff( float d, float reach, float packed ) { float n = floor( packed / 1000.0 ); return min( 1.0, 1.0 / ( max( packed - n * 1000.0, 1e-3 ) * pow( max( d, 1e-3 ), n ) ) ) * pow2( saturate( 1.0 - pow2( pow2( d / reach ) ) ) ); }\nfloat getDistanceAttenuation(');
+// The light ends where that is 1/51 of the strength (the reach the engine computes). Towards there the game fades it
+// with its falloff table (common/graphics/texture/-attenuation.tex, 256 steps over distance² / reach²: full strength
+// to half of that, then down to nothing), read from the game folder (setAttenuation) and kept in the lamp table's last
+// rows. Packed into one number, as three.js has a single decay: -(n · 1000 + F).
+THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace('float getDistanceAttenuation(', `struct LampTable { int count; sampler2D tex; float warmth; vec3 charaFill; float lightUnit; };
+uniform LampTable lamps;
+float gameAttTexel( int i ) { vec4 v = texelFetch( lamps.tex, ivec2( ( i >> 2 ) % ${LAMP_TEXELS}, ${MAX_LAMPS} + ( i >> 2 ) / ${LAMP_TEXELS} ), 0 ); int c = i & 3; return c == 0 ? v.x : c == 1 ? v.y : c == 2 ? v.z : v.w; }
+float gameAttTable( float x ) {  // sampled as the game's linear filter does: texel centres at ( i + 0.5 ) / 256
+	float f = clamp( x * 256.0 - 0.5, 0.0, 255.0 ); int i = int( f );
+	return mix( gameAttTexel( i ), gameAttTexel( min( i + 1, 255 ) ), f - float( i ) );
+}
+float gameFalloff( float d, float reach, float packed ) { float n = floor( packed / 1000.0 ); return min( 1.0, 1.0 / ( max( packed - n * 1000.0, 1e-3 ) * pow( max( d, 1e-3 ), n ) ) ) * gameAttTable( pow2( d / reach ) ); }
+float getDistanceAttenuation(`);
 if (!THREE.ShaderChunk.lights_pars_begin.includes('gameFalloff(')) console.warn('game light falloff: three.js changed, not applied');
 // Lamps (every lamp but the few shadow lamps): not three.js lights but rows of a small table (a float texture) that
 // every shader loops over. three.js writes each of its lights into every shader, so with dozens of lamps the
@@ -790,10 +808,18 @@ if (!THREE.ShaderChunk.lights_pars_begin.includes('gameFalloff(')) console.warn(
 // the window's size and angle give (radiance × area × cos / (distance² + area / π): bounded right in front of it),
 // fading to nothing at the light's reach, and only into the room (the side it faces). three.js's own area lights
 // were exact but cost most of the shader build time.
-const MAX_LAMPS = 128, LAMP_TEXELS = 6;
-const lampData = new Float32Array(4 * LAMP_TEXELS * MAX_LAMPS);
-const lampTex = new THREE.DataTexture(lampData, LAMP_TEXELS, MAX_LAMPS, THREE.RGBAFormat, THREE.FloatType); lampTex.needsUpdate = true;
-const LAMPS = {count: 0, tex: lampTex, warmth: 0, charaFill: new THREE.Color(0, 0, 0)};  // shared by every material (a plain object is not copied per material)
+const lampData = new Float32Array(4 * LAMP_TEXELS * (MAX_LAMPS + ATT_ROWS));
+const lampTex = new THREE.DataTexture(lampData, LAMP_TEXELS, MAX_LAMPS + ATT_ROWS, THREE.RGBAFormat, THREE.FloatType); lampTex.needsUpdate = true;
+/** The game's falloff table over distance² / reach² (setAttenuation: 256 bytes from the game folder; until they come,
+ *  a stand-in of the same shape, (1 - x²)²), and its value at x as the shaders read it (gameAttTable). */
+const ATT_LUT = new Float32Array(256);
+function setAttenuation(bytes) {
+  for (let i = 0; i < 256; i++) { const x = (i + 0.5) / 256; ATT_LUT[i] = bytes ? bytes[i] / 255 : (1 - x * x) ** 2; }
+  lampData.set(ATT_LUT, 4 * LAMP_TEXELS * MAX_LAMPS); lampTex.needsUpdate = true;
+}
+function attTable(x) { const f = THREE.MathUtils.clamp(x * 256 - 0.5, 0, 255), i = Math.floor(f); return ATT_LUT[i] + (ATT_LUT[Math.min(i + 1, 255)] - ATT_LUT[i]) * (f - i); }
+setAttenuation(null);
+const LAMPS = {count: 0, tex: lampTex, warmth: 0, charaFill: new THREE.Color(0, 0, 0), lightUnit: 0.5};  // shared by every material (a plain object is not copied per material)
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.lamps = {value: LAMPS};
 // Environment reflection stops growing past a moderate angle: three.js's Fresnel lets a semi-gloss surface seen
 // edge-on mirror most of the room (the game's Dawntrail specular maps give paint and plaster roughness around 0.4),
@@ -814,7 +840,6 @@ for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.lamps = 
   THREE.ShaderChunk.normal_fragment_begin = THREE.ShaderChunk.normal_fragment_begin.replace(sig,
     `#if defined( USE_ALPHATEST ) && defined( STANDARD ) && ! defined( CHARA_FILL )\n\tfloat faceDirection = 1.0;\n#else\n\t${sig}\n#endif`);
 }
-THREE.ShaderChunk.lights_pars_begin += '\nstruct LampTable { int count; sampler2D tex; float warmth; vec3 charaFill; };\nuniform LampTable lamps;\n';
 // The character's shadows (charaShadowStep), on everything lit: the character itself and the room around it. Its
 // light is matched by place; the point is pushed 12 mm out along the normal, so surfaces at a grazing angle to the
 // light don't shadow themselves. A soft edge (25 taps), and nothing outside the map's view.
@@ -822,6 +847,28 @@ for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.charaSh 
 const FLOOR_CLIP = Object.fromEntries([0, 1, 2, 3].flatMap(k => [[`v${k}`, new THREE.Vector3(1e9, 0, 0)], [`b${k}`, new THREE.Vector2(-1e9, 1e9)]]));
 FLOOR_CLIP.spec = new THREE.Vector4(1, 1, 1, 1);  // the shadow lamps' "specular highlights" switch (lampsStep)
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.floorClip = {value: FLOOR_CLIP};
+// The room composite (shpk 0xcc18b55f) on game background materials (GAME_BG):
+// - Reflections are dimmed where little light falls: × (0.35 + 0.65 × saturate(r + g + b of the direct light that
+//   reaches this pixel)), per pixel. The direct light is summed as the lights are drawn (gameLightSum), in the game's
+//   units (lamps.lightUnit undoes GAME_LIGHT).
+// - Their Fresnel is Schlick with roughness, F0 + (max(F0, 1 - roughness) - F0) × (1 - N·V)^5, in place of three.js's
+//   split-sum approximation (DFGApprox), and nothing is taken off the diffuse light for it.
+{
+  const sig = 'vec3 irradiance = dotNL * directLight.color;', fn = 'void RE_Direct_Physical(', c = THREE.ShaderChunk.lights_physical_pars_fragment;
+  const spec = 'reflectedLight.indirectSpecular += radiance * singleScattering;';
+  if (c.includes(sig) && c.includes(fn) && c.includes(spec)) THREE.ShaderChunk.lights_physical_pars_fragment = c.replace(fn, 'vec3 gameLightSum = vec3( 0.0 );\n' + fn)
+    .replace(sig, sig + '\n\tgameLightSum += irradiance;')
+    .replace(spec, `#ifdef GAME_BG
+	reflectedLight.indirectSpecular += radiance * ( material.specularColor + ( max( vec3( 1.0 - material.roughness ), material.specularColor ) - material.specularColor ) * pow4( 1.0 - saturate( dot( geometryNormal, geometryViewDir ) ) ) * ( 1.0 - saturate( dot( geometryNormal, geometryViewDir ) ) ) );
+	#else
+	${spec}
+	#endif`);
+  else console.warn('three.js physical lighting changed: no per-pixel reflection level, three.js Fresnel on reflections');
+  const end = '#if defined( RE_IndirectSpecular )\n\tRE_IndirectSpecular(';
+  if (THREE.ShaderChunk.lights_fragment_end.includes(end)) THREE.ShaderChunk.lights_fragment_end = THREE.ShaderChunk.lights_fragment_end.replace(end,
+    '#if defined( RE_IndirectSpecular ) && defined( GAME_BG )\n\tradiance *= 0.35 + 0.65 * saturate( dot( gameLightSum, vec3( lamps.lightUnit ) ) );\n#endif\n' + end);
+  else console.warn('three.js light chunk changed: no per-pixel reflection level');
+}
 THREE.ShaderChunk.lights_pars_begin += `
 #ifdef STANDARD
 struct CharaShadows { sampler2D map; mat4 m0; vec2 nf0; vec3 w0; vec3 v0; float on0; mat4 m1; vec2 nf1; vec3 w1; vec3 v1; float on1; mat4 m2; vec2 nf2; vec3 w2; vec3 v2; float on2; mat4 m3; vec2 nf3; vec3 w3; vec3 v3; float on3; };
@@ -875,9 +922,12 @@ float inBand( vec2 band, float y ) { return smoothstep( band.x - 0.01, band.x + 
 #define FLOOR_SPEC( place ) 1.0
 #endif
 `;
-// Softer shadows from the house's shadow lamps. three.js samples a point shadow on a fixed 3 × 3 grid, which shows its
-// texels as steps along the edge. Here: 16 samples on a disc across the light's direction, turned by a per-pixel
+// The earlier soft shadows (localStorage shadowFilter = 'soft'). three.js samples a point shadow on a fixed 3 × 3 grid,
+// which shows its texels as steps along the edge. Here: 16 samples on a disc across the light's direction, turned by a per-pixel
 // angle, so the steps dissolve into a smooth edge at the same map size.
+// Which one draws them: the game's (getPointShadowGame, below); localStorage shadowFilter = 'soft' brings back the
+// earlier soft edges, for comparison.
+const SHADOW_FILTER = localStorage.getItem('shadowFilter') === 'soft' ? 'getPointShadowSoft(' : 'getPointShadowGame(';
 THREE.ShaderChunk.shadowmap_pars_fragment += `
 #if defined( USE_SHADOWMAP ) && NUM_POINT_LIGHT_SHADOWS > 0
 const vec2 POISSON16[ 16 ] = vec2[]( vec2( - 0.94201624, - 0.39906216 ), vec2( 0.94558609, - 0.76890725 ), vec2( - 0.09418410, - 0.92938870 ),
@@ -926,14 +976,32 @@ float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowI
 	}
 	return mix( 1.0, lit / 16.0, shadowIntensity );
 }
+// The game's own lamp shadows (pointlighting.shpk: one sample_c_lz from its shadow atlas): a single hardware comparison
+// tap, i.e. the four nearest texels, each lit or not, weighted by where the point falls between them (2 × 2 bilinear
+// PCF). No blur and no contact hardening: the edge's softness is the map's resolution.
+float getPointShadowGame( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord, float shadowCameraNear, float shadowCameraFar, float nDotL ) {
+	vec3 lp = shadowCoord.xyz;
+	float len = length( lp );
+	if ( len > shadowCameraFar || len < shadowCameraNear ) return 1.0;
+	float dp = ( len - shadowCameraNear ) / ( shadowCameraFar - shadowCameraNear ) + shadowBias;
+	vec2 atlas = shadowMapSize * vec2( 4.0, 2.0 ), texelSize = 1.0 / atlas;
+	vec2 p = cubeToUV( lp / len, texelSize.y ) * atlas - 0.5, b = floor( p ), f = p - b;
+	b = ( b + 0.5 ) * texelSize;
+	vec4 lit = vec4(
+		step( dp, unpackRGBAToDepth( textureLod( shadowMap, b, 0.0 ) ) ),
+		step( dp, unpackRGBAToDepth( textureLod( shadowMap, b + vec2( texelSize.x, 0.0 ), 0.0 ) ) ),
+		step( dp, unpackRGBAToDepth( textureLod( shadowMap, b + vec2( 0.0, texelSize.y ), 0.0 ) ) ),
+		step( dp, unpackRGBAToDepth( textureLod( shadowMap, b + texelSize, 0.0 ) ) ) );
+	return mix( 1.0, mix( mix( lit.x, lit.y, f.x ), mix( lit.z, lit.w, f.x ), f.y ), shadowIntensity );
+}
 #endif
 `;
 {
   const call = 'getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar )';
   const chunk = THREE.ShaderChunk.lights_fragment_begin;
-  if (chunk.includes(call)) THREE.ShaderChunk.lights_fragment_begin = chunk.replace(call, call.replace('getPointShadow(', 'getPointShadowSoft(').replace(/ \)$/, ', dot( geometryNormal, directLight.direction ) )'))
+  if (chunk.includes(call)) THREE.ShaderChunk.lights_fragment_begin = chunk.replace(call, call.replace('getPointShadow(', SHADOW_FILTER).replace(/ \)$/, ', dot( geometryNormal, directLight.direction ) )'))
     .replace('getPointLightInfo( pointLight, geometryPosition, directLight );', 'getPointLightInfo( pointLight, geometryPosition, directLight );\n\t\tCHARA_SHADE_VIEW( directLight, pointLight.position )\n\t\tFLOOR_CLIP_VIEW( directLight, pointLight.position )');
-  else console.warn('three.js light chunk changed: point shadows are not softened, the character casts no shadow');
+  else console.warn('three.js light chunk changed: point shadows are three.js\'s own, the character casts no shadow');
   // Lights without the game's "specular highlights" switch light, but put no shine on anything (skin, hair, furniture).
   const c = THREE.ShaderChunk.lights_fragment_begin, a = c.indexOf('getPointLightInfo( pointLight'), r = c.indexOf('RE_Direct(', a), e = c.indexOf(';', r) + 1;
   // A block of its own: the loop is unrolled, and its copies share one scope.
@@ -945,14 +1013,14 @@ float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowI
 // nothing, nor on surfaces turned away from it (no light falls there either way). Characters always: their skin and
 // hair take light from behind. The shadows were most of the time a frame took.
 {
-  const cond = '( directLight.visible && receiveShadow ) ? getPointShadowSoft(';
+  const cond = '( directLight.visible && receiveShadow ) ? ' + SHADOW_FILTER;
   const chunk = THREE.ShaderChunk.lights_fragment_begin;
   if (chunk.includes(cond)) THREE.ShaderChunk.lights_fragment_begin = `#ifdef CHARA_FILL
 #define SHADOW_NEEDED( light ) ( light.color != vec3( 0.0 ) )
 #else
 #define SHADOW_NEEDED( light ) ( light.color != vec3( 0.0 ) && dot( geometryNormal, light.direction ) > 0.0 )
 #endif
-` + chunk.replace(cond, '( receiveShadow && SHADOW_NEEDED( directLight ) ) ? getPointShadowSoft(');
+` + chunk.replace(cond, '( receiveShadow && SHADOW_NEEDED( directLight ) ) ? ' + SHADOW_FILTER);
   else console.warn('three.js light chunk changed: shadows are looked up everywhere');
 }
 // The Warmth slider: a white balance on everything lit, before tone mapping (so on both ways lit mode is drawn).
@@ -1018,9 +1086,8 @@ const ROOM_DIRECT = 0.5;
 const GAME_LIGHT = 2;
 // With the lights at the game's strengths, the room's ambient light (its probe) is much weaker than the earlier
 // tuning had it: in game, at the darkest light level and at night, a room is lit almost only by its lamps.
-// Reflections are dimmed where little light falls, as the game's final shading pass does (bg_composite.shpk: the
-// reflection times 0.35 + 0.65 × the direct light there); here by the light level as a whole. One exposure for
-// everything keeps the lights' ratios as the game has them.
+// Reflections are dimmed where little light falls, per pixel, as the game's room composite does (GAME_BG). One exposure
+// for everything keeps the lights' ratios as the game has them.
 // The game lights characters with a light of their own from the camera's side (the engine's CameraLight), so a face
 // stays readable under a ceiling light or in a dark room, where the room's own ambient light is weak. Light model
 // Game only (Classic's stronger ambient light does that job); the strength is matched by eye, then halved: at 0.35 the face
@@ -1086,7 +1153,8 @@ function applyLighting() {
   hemi.color.set(lit ? 0xfff2e0 : 0xffffff); hemi.groundColor.set(lit ? 0x3a3530 : 0x555560);
   sun.visible = !lit;
   scene.environment = roomEnv ?? neutralEnv;
-  scene.environmentIntensity = roomEnv ? (!lit ? 1 : gm ? (0.35 + 0.65 * Math.min(room, 1)) * GAME_REFLECT : room) * ENV_SCALE : 0.5;
+  scene.environmentIntensity = roomEnv ? (!lit ? 1 : gm ? GAME_REFLECT : room) * ENV_SCALE : 0.5;  // dimmed per pixel by the light there (GAME_BG)
+  LAMPS.lightUnit = 1 / GAME_LIGHT;
   $('timeOfDay').value = night ? 'night' : 'day'; $('timeRow').hidden = !gm;
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
   renderer.toneMappingExposure = lit ? (gm ? - GAME_EXPOSURE : EXPOSURE) : 1;  // negative: the game's tone curve
@@ -1162,6 +1230,32 @@ function toggleLit() { lit = !lit; localStorage.setItem('lit', lit ? '1' : '0');
 const toThreePos = l => new THREE.Vector3(l[0], l[2], l[1]);
 const toThreeQuat = q => new THREE.Quaternion(-q[0], -q[2], -q[1], q[3]);
 
+// The game's colour textures are not sRGB: its background shaders (bg.shpk and the like) write texture × material
+// colour (+ vertex colour) to the G-buffer as stored, and the room composite squares it ("gamma 2": 0.5 -> 0.25, where
+// the sRGB curve gives 0.21; the difference grows in the darks). The glow is colour² × mask × glow colour. Game
+// background materials (gameGamma) therefore load their colour, glow, layer and dye textures raw and square them in
+// the shader (GAMMA2, after any mixing, as the game mixes before it squares), and their material colour is squared
+// instead of sRGB-decoded. Normal and specular maps were always raw.
+THREE.ShaderChunk.common += '\n#ifdef GAME_GAMMA2\n#define GAMMA2( c ) ( ( c ) * ( c ) )\n#else\n#define GAMMA2( c ) ( c )\n#endif\n';
+for (const [chunk, sig, add] of [['map_fragment', '\tdiffuseColor *= sampledDiffuseColor;', '\tsampledDiffuseColor.rgb = GAMMA2( sampledDiffuseColor.rgb );\n'],
+                                 ['emissivemap_fragment', '\ttotalEmissiveRadiance *= emissiveColor.rgb;', '\temissiveColor.rgb = GAMMA2( emissiveColor.rgb );\n']]) {
+  if (THREE.ShaderChunk[chunk].includes(sig)) THREE.ShaderChunk[chunk] = THREE.ShaderChunk[chunk].replace(sig, add + sig);
+  else console.warn(`three.js ${chunk} changed: game textures decoded as sRGB`);
+}
+const isGameBg = mat => /^bg/.test(mat.userData?.shader ?? '') && !mat.userData.vfx;  // bg.shpk, bgcolorchange.shpk, bguvscroll.shpk…
+/** Game background materials in `root` to the game's colour decoding (see GAMMA2). Run on a model once, as loaded. */
+function gameGamma(root) {
+  root.traverse(m => {
+    if (!m.isMesh) return;
+    for (const mat of [m.material].flat()) {
+      if (!isGameBg(mat) || mat.defines?.GAME_GAMMA2 !== undefined) continue;
+      mat.defines = {...mat.defines, GAME_GAMMA2: '', GAME_BG: ''};  // GAME_BG: the room composite's rules (gameComposite)
+      for (const t of [mat.map, mat.emissiveMap]) if (t && !t.userData.neutral) { t.colorSpace = THREE.NoColorSpace; t.needsUpdate = true; }
+      const c = mat.color.clone().convertLinearToSRGB(); mat.color.setRGB(c.r * c.r, c.g * c.g, c.b * c.b);
+      mat.needsUpdate = true;
+    }
+  });
+}
 // Dyeable (bgcolorchange) materials: the texture alpha is a dye mask.
 // colour = texture.rgb * mix(1, dye, alpha); undyed items use the item's default stain, else the material colour.
 function applyDye(obj, dye) {
@@ -1169,13 +1263,14 @@ function applyDye(obj, dye) {
     if (!m.isMesh || !m.material.userData.dyeable || !m.material.userData.defaultColor) return;
     const mat = m.material.clone();
     const c = dye ? dye.clone() : new THREE.Color().setRGB(...m.material.userData.defaultColor);
+    if (mat.defines?.GAME_GAMMA2 !== undefined) c.convertLinearToSRGB();  // the dye as the game stores it: squared with the texture (GAMMA2)
     mat.userData.dyeColor = { value: c };
     mat.onBeforeCompile = sh => {
       sh.uniforms.dyeColor = mat.userData.dyeColor;
       sh.fragmentShader = 'uniform vec3 dyeColor;\n' + sh.fragmentShader.replace('#include <map_fragment>',
         `#ifdef USE_MAP
            vec4 sampledDiffuseColor = texture2D( map, vMapUv );
-           diffuseColor.rgb *= sampledDiffuseColor.rgb * mix( vec3( 1.0 ), dyeColor, sampledDiffuseColor.a );
+           diffuseColor.rgb *= GAMMA2( sampledDiffuseColor.rgb * mix( vec3( 1.0 ), dyeColor, sampledDiffuseColor.a ) );
          #endif`);
     };
     mat.customProgramCacheKey = () => 'dyemask';
@@ -1188,7 +1283,8 @@ function applyDye(obj, dye) {
 let game = null, gameSource = null;
 async function startGame(source, label) {
   const g = new GameClient();
-  try { const {version} = await g.init(source); await g.textureSize(texSize); game?.close(); game = g; gameSource = [source, label]; $('gameVer').textContent = version; $('gameVer').title = `Folder: ${label}`; }
+  try { const {version} = await g.init(source); await g.textureSize(texSize); game?.close(); game = g;
+    g.tables().then(t => setAttenuation(t.attenuation)).catch(e => console.warn('the game\'s light falloff table', e)); gameSource = [source, label]; $('gameVer').textContent = version; $('gameVer').title = `Folder: ${label}`; }
   catch (e) { g.close(); throw e; }
 }
 /** Ask for the game folder until one works (or reuse last visit's, where the browser allows). */
@@ -1252,7 +1348,7 @@ loader.register(parser => ({
         const tex = async (i, srgb) => {
           if (i === undefined) return null;
           const t = (await parser.getDependency('texture', i)).clone();
-          t.channel = 0; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.needsUpdate = true;
+          t.channel = 0; t.colorSpace = srgb && !isGameBg(m.material) ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.needsUpdate = true;  // game bg: raw (GAMMA2)
           return t;
         };
         return {map: await tex(layer.map, true), normal: await tex(layer.normal), orm: await tex(layer.orm)};
@@ -1275,6 +1371,7 @@ function layerMaterial(mesh, L) {
     sh.fragmentShader = 'uniform sampler2D layerMap, layerNormal, layerOrm; varying vec2 vLayerUv; varying float vLayerBlend;\n' + sh.fragmentShader
       .replace('#include <map_fragment>', `#ifdef USE_MAP
            vec4 sampledDiffuseColor = mix( texture2D( map, vMapUv ), texture2D( layerMap, vLayerUv ), vLayerBlend );
+           sampledDiffuseColor.rgb = GAMMA2( sampledDiffuseColor.rgb );
            diffuseColor *= sampledDiffuseColor;
          #endif`)
       .replace('#include <normal_fragment_maps>', !useN ? '#include <normal_fragment_maps>' : THREE.ShaderChunk.normal_fragment_maps.replaceAll(
@@ -1334,7 +1431,7 @@ function fillSlots(root) {
   });
 }
 const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
-  vfxMeshes(g.scene); waterMeshes(g.scene); sharpen(g.scene); planeLights(g.scene); fillSlots(g.scene);
+  vfxMeshes(g.scene); waterMeshes(g.scene); sharpen(g.scene); planeLights(g.scene); gameGamma(g.scene); fillSlots(g.scene);
   g.scene.traverse(m => { if (m.isMesh) for (const mat of [m.material].flat()) for (const v of Object.values(mat)) if (v?.isTexture) texQueue.add(v); });
   g.scene.traverse(m => { if (m.isMesh) m.castShadow = m.receiveShadow = !m.userData.vfx; });
   return g;
@@ -3473,18 +3570,20 @@ $('texSharp').onchange = e => {
   texSharp = e.target.checked; localStorage.setItem('texSharp', texSharp ? '1' : '0');
   sharpen(scene, true);
 };
-// Lamp shadows (Lit mode): only the house's own lamps (the ceiling lamps) cast them; placed furniture lamps don't.
-// Every point light's shadow means six more renders of the house, so only the few strongest of those lamps near the
-// camera cast them (picked again once the camera has moved a metre or so), and the shadows are drawn again only
-// when something moves, not every frame. The number of shadow lamps stays the same (the strongest 3 lamps and
-// 1 spot light, near or not): three.js compiles every material's shader again whenever that number changes, which
-// froze the view for a second or more.
+// Lamp shadows (Lit mode): the lamps the game gives shadows, by each light's own switch in its scene file ("shadows
+// from objects", as the engine's live lights have it): the house's ceiling lamps and some furniture lamps (candles,
+// braziers, a reading lamp); also the windows, which here cast none. Every point light's shadow means six more renders
+// of the house, so only the SHADOW_POINTS of them that light the view most cast them (picked again once the camera
+// has moved a metre or so), and the shadows are drawn again only when something moves, not every frame. Their number
+// stays the same: three.js compiles every material's shader again whenever it changes, which froze the view for a
+// second or more. Each one is a texture in every lit shader, and the characters' use 14 of the 16 a shader may have
+// with 3; the game's filter (one tap, see getPointShadowGame) costs a quarter of the earlier soft edges, so 4 fit.
 // The shadow camera starts 0.4 m from the light, so a lamp's own shade doesn't put the lamp itself in the dark.
-const SHADOW_POINTS = 3, SHADOW_SPOTS = 0, SHADOW_NEAR = 0.4;  // spot shadows: none (their number would vary by house)
+const SHADOW_POINTS = 4, SHADOW_SPOTS = 0, SHADOW_NEAR = 0.4;  // spot shadows: none (their number would vary by house)
 let shadowsOn = localStorage.getItem('shadows') !== '0';
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
 const shadows = {casters: new Set(), pickedAt: 0, pickedFrom: new THREE.Vector3(1e9, 0, 0), seen: -1, dirty: true};
-const _sp = new THREE.Vector3();
+const _sp = new THREE.Vector3(), _sv = new THREE.Vector3();
 function shadowsStep(now) {
   const key = `${shadowsOn && lit}|${gameLights.length}`;  // switched on or off, lamps added or taken away
   const gone = [...shadows.casters].some(l => !gameLights.includes(l));  // deleted, or another house (maybe as many lamps)
@@ -3493,10 +3592,11 @@ function shadowsStep(now) {
     const want = new Set();
     if (shadowsOn && lit) {
       const points = [], spots = [];
+      const at = _sv.copy(cam.position).addScaledVector(cam.getWorldDirection(_sp), 2);  // what is in view
       for (const l of gameLights) {
-        if (!l.userData.room || !(l.isPointLight || l.isSpotLight)) continue;
-        const d = l.getWorldPosition(_sp).distanceTo(cam.position);
-        (l.isSpotLight ? spots : points).push([l.userData.baseIntensity / (1 + 0.15 * d * d), l]);
+        if (!(l.userData.game?.objectShadows ?? l.userData.room) || !(l.isPointLight || l.isSpotLight) || !(l.userData.level > 0)) continue;
+        const band = l.userData.band, outside = band && (at.y < band[0] || at.y > band[1]);  // a ceiling lamp of another floor: last
+        (l.isSpotLight ? spots : points).push([(lightAt(l, at) + 1e-6) * (outside ? 1e-3 : 1), l]);
       }
       for (const [list, n] of [[points, SHADOW_POINTS], [spots, SHADOW_SPOTS]])
         for (const [, l] of list.sort((a, b) => b[0] - a[0]).slice(0, n)) want.add(l);

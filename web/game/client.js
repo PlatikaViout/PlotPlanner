@@ -34,6 +34,8 @@ export class GameClient {
   shell(spec) { return this.call('shell', spec); }
   /** ArrayBuffer: the room's reflection cubemap, a u32 face size then six RGBA faces (+x, -x, +y, -y, +z, -z). */
   envMap(path) { return this.call('envMap', path); }
+  /** The game renderer's lookup tables: {attenuation: Uint8Array(256)} (worker.js tables). */
+  tables() { return this.call('tables'); }
   /** Texture detail for models built from now on: 512 (standard) or 4096 (the game's own sizes). */
   textureSize(size) { return this.call('textureSize', size); }
   /** ArrayBuffer (.glb) of a player character, skinned and animated: {race, face, hair, tail, colors} (chara.js). */

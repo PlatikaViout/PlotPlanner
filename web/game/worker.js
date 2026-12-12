@@ -93,6 +93,12 @@ const OPS = {
       return out;
     });
   },
+  /** The renderer's own lookup textures (common/graphics/texture, named in the game's executable), raw:
+   *  attenuation: the lights' falloff table, 256 bytes over d² / range² (pointlighting.shpk g_SamplerAttenuation). */
+  async tables() {
+    const raw = async path => { const d = await lib.repo.read(path); return d.subarray(new DataView(d.buffer, d.byteOffset).getUint32(0x1C, true) || 0x50); };
+    return {attenuation: (await raw('common/graphics/texture/-attenuation.tex')).slice(0, 256)};
+  },
   async shell(spec) {
     // v: bump when the shells change but the furniture doesn't (2: apartments, which were built as a medium house).
     const key = {v: 2, houseSize: spec.houseSize, interiorFixture: spec.interiorFixture ?? [],

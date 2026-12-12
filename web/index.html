@@ -502,7 +502,8 @@ function lightAt(l, at) {
   else a = Math.max(0, 1 - d / l.distance) ** l.decay;
   if (l.isSpotLight) {
     const dir = charaShadow.td.copy(at).sub(p).normalize(), axis = l.target.getWorldPosition(new THREE.Vector3()).sub(p).normalize();
-    a *= THREE.MathUtils.smoothstep(dir.dot(axis), Math.cos(l.angle), Math.cos(l.angle * (1 - l.penumbra)));
+    const co = Math.cos(l.angle), ci = Math.cos(l.angle * (1 - l.penumbra));  // linear in cos, as gameCone
+    a *= THREE.MathUtils.clamp((dir.dot(axis) - co) / Math.max(ci - co, 1e-4), 0, 1);
   }
   return a * (l.userData.level ?? l.userData.baseIntensity ?? l.intensity) * Math.max(l.color.r, l.color.g, l.color.b);
 }
@@ -916,8 +917,16 @@ float gameAttTable( float x ) {  // sampled as the game's linear filter does: te
 	return mix( gameAttTexel( i ), gameAttTexel( min( i + 1, 255 ) ), f - float( i ) );
 }
 float gameFalloff( float d, float reach, float packed ) { float n = floor( packed / 1000.0 ); return min( 1.0, 1.0 / ( max( packed - n * 1000.0, 1e-3 ) * pow( max( d, 1e-3 ), n ) ) ) * gameAttTable( pow2( d / reach ) ); }
+// A spot's cone as spotlighting.shpk has it: saturate((cos θ − cos outer) / (cos inner − cos outer)), linear in cos
+// (three.js: a smoothstep).
+float gameCone( float outerCos, float innerCos, float c ) { return saturate( ( c - outerCos ) / max( innerCos - outerCos, 1e-4 ) ); }
 float getDistanceAttenuation(`);
 if (!THREE.ShaderChunk.lights_pars_begin.includes('gameFalloff(')) console.warn('game light falloff: three.js changed, not applied');
+{
+  const spot = 'return smoothstep( coneCosine, penumbraCosine, angleCosine );';
+  if (THREE.ShaderChunk.lights_pars_begin.includes(spot)) THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace(spot, 'return gameCone( coneCosine, penumbraCosine, angleCosine );');
+  else console.warn('game spot cone: three.js changed, shadow lamps keep a smoothstep cone');
+}
 // Lamps (every lamp but the few shadow lamps): not three.js lights but rows of a small table (a float texture) that
 // every shader loops over. three.js writes each of its lights into every shader, so with dozens of lamps the
 // shaders grew huge: seconds to build (and Firefox builds them while the page waits), and built again whenever the
@@ -1180,7 +1189,7 @@ for ( int i = 0; i < min( lamps.count, ${MAX_LAMPS} ); i ++ ) {
 	vec4 lpB = texelFetch( lamps.tex, ivec2( 1, i ), 0 );
 	lampLight.direction = lv / max( ld, 1e-4 );
 	la *= lpB.w < 0.0 ? gameFalloff( ld, lpA.w, - lpB.w ) : pow( saturate( 1.0 - ld / lpA.w ), lpB.w );
-	if ( lpC.w > - 1.5 ) la *= smoothstep( lpC.w, texelFetch( lamps.tex, ivec2( 3, i ), 0 ).x, dot( lampLight.direction, normalize( ( viewMatrix * vec4( lpC.xyz, 0.0 ) ).xyz ) ) );
+	if ( lpC.w > - 1.5 ) la *= gameCone( lpC.w, texelFetch( lamps.tex, ivec2( 3, i ), 0 ).x, dot( lampLight.direction, normalize( ( viewMatrix * vec4( lpC.xyz, 0.0 ) ).xyz ) ) );
 	vec4 lpD = texelFetch( lamps.tex, ivec2( 3, i ), 0 );
 	la *= inBand( lpD.yz, lampY );
 	lampLight.color = lpB.rgb * la;
@@ -1338,9 +1347,14 @@ function useLightModel(l) {
     const color = new THREE.Color(c.r * c.r, c.g * c.g, c.b * c.b), peak = Math.max(color.r, color.g, color.b, 1e-4);
     color.multiplyScalar(1 / peak);  // strength carries the brightness, so the shadow lamps' colour stays 0–1
     const S = I * I * peak, reach = (w = 1) => Math.max(0.5, Math.pow(S * w * 51 / F, 1 / n));
+    // A spot's cone: ConeDegree is the full angle, so its edge is at half of it, and the soft edge (Lumina's
+    // AttenuationConeCoefficient) is a band that wide centred on that edge: full light inside (cone - soft) / 2, none
+    // outside (cone + soft) / 2, linear in cos between (gameCone). The hood lamp's pool in game ends at 19.9-20.0°
+    // (fitted on the wall in both kitchen shots of 2026-12-12; its cone 23.5°, soft 16.36°: 19.93°).
+    const cone = g.cone ?? 45, soft = g.soft ?? 0.5, outer = THREE.MathUtils.clamp((cone + soft) / 2, 0.5, 89),
+      inner = THREE.MathUtils.clamp((cone - soft) / 2, 0, outer);
     u.gameModel = {intensity: S * GAME_LIGHT, color, reach, distance: reach(), decay: -(n * 1000 + Math.min(F, 999)),
-      angle: THREE.MathUtils.degToRad(THREE.MathUtils.clamp(g.cone ?? 45, 1, 89)),
-      penumbra: THREE.MathUtils.clamp((g.soft ?? 0.5) / Math.max(g.cone ?? 45, 1), 0, 1)};
+      angle: THREE.MathUtils.degToRad(outer), penumbra: 1 - inner / outer};
   }
   const m = lightModel === 'game' && u.gameModel ? u.gameModel : u.classic;
   u.baseIntensity = m.intensity; l.color.copy(m.color); l.decay = m.decay;

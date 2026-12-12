@@ -2632,19 +2632,20 @@ function loadCharacter() {
   chara.loading.finally(() => job());
   return chara.loading;
 }
-// The default character: Moon, a Miqo'te (Keeper of the Moon) from the character creator's appearance bytes, in
-// hairstyle 195 and her glamour ([item, first dye, second dye]: Far Eastern Schoolgirl's Hair Ribbon, Chocobo Pajama
-// Shirt, Isle Vacationer's Wrist Torques, Scion Healer's Halftights, Calfskin Rider's Shoes; dyes 101 Pure White,
-// 2 Ash Grey, 1 Snow White). Neutral colours rather than her own: white hair and tail, no highlights, silver-grey eyes,
-// and no lip colour (her saved red looked painted on).
-const DEFAULT_CHARA = {customize: [4, 1, 1, 0, 8, 4, 102, 128, 3, 129, 68, 0, 8, 174, 3, 129, 3, 0, 1, 130, 171, 0, 3, 0, 0, 0],
-                       hair: 195, gear: [[24602, 101, 2], [40413, 101, 2], [39254, 2, 1], [15943], [32802, 2, 1]],
-                       colors: {hair: [0.93, 0.92, 0.9], highlights: null, eyes: [0.68, 0.7, 0.72], lips: null}};
-// The second: an Au Ra (Raen) from a Glamourer design: face 1, hairstyle 8, dark grey hair, pale grey eyes.
-const AURA_CHARA = {customize: [6, 1, 1, 0, 11, 1, 8, 0, 65, 3, 4, 0, 25, 36, 0, 3, 131, 0, 1, 128, 172, 0, 4, 0, 4, 172]};  // as the game holds them (LightDump)
+// The characters are Glamourer designs as the game holds them (customize bytes; the same in LightDump's screenshots of
+// them), their colours the game's palette for those bytes (Glamourer's own colour values match). The default: Moon, a
+// Miqo'te (Keeper of the Moon), face 4, hairstyle 195, white hair, grey eyes, height 0, in her glamour ([item, first
+// dye, second dye]: Far Eastern Schoolgirl's Hair Ribbon, Chocobo Pajama Shirt, Isle Vacationer's Wrist Torques,
+// Lord's Drawers (Black), Calfskin Rider's Shoes; dyes 101 Pure White, 2 Ash Grey, 1 Snow White). Her accessories
+// are the invisible Emperor's New ones.
+const DEFAULT_CHARA = {customize: [4, 1, 1, 0, 8, 4, 195, 0, 3, 3, 0, 0, 8, 174, 3, 3, 3, 0, 1, 130, 171, 0, 3, 0, 0, 0],
+                       gear: [[24602, 101, 2], [40413, 101, 2], [39254, 2, 1], [3280], [32802, 2, 1]]};
+// The second: an Au Ra (Raen), face 1, hairstyle 8, dark grey hair, grey eyes, height 0, face paint 4 (her outfit:
+// Casual below; her hat hidden; of her accessories only a Dated Silver Ring shows, which isn't drawn).
+const AURA_CHARA = {customize: [6, 1, 1, 0, 11, 1, 8, 0, 73, 3, 39, 0, 25, 36, 0, 3, 131, 0, 1, 128, 172, 0, 4, 0, 4, 172]};
 const CHARAS = {miqote: DEFAULT_CHARA, aura: AURA_CHARA};
-// Outfits, worn by either ([item, first dye, second dye]). Pyjamas: Moon's own. Casual: Hannya Jacket, Hands of the
-// Fighter's Wristguards dyed 6, shorts dyed 102, Calfskin Rider's Shoes dyed 101. (Formal, taken out for now: the Au
+// Outfits, worn by either ([item, first dye, second dye]). Pyjamas: Moon's own. Casual: the Au Ra's (White Moonfire
+// Happi, Street Handwear dyed 6, Neo-Ishgardian Bottoms of Healing dyed 102, Calfskin Rider's Shoes dyed 101). (Formal, taken out for now: the Au
 // Ra's design in black, [[36837, 6, {hide: ['_met_b.mtrl']}], [33563], [36828], [47277, 6], [44675, 0, 6]], the flat
 // cap's glasses without their lenses: its material b is white, where the game's are clear glass. A saved pick of it
 // falls back to the character's own outfit.)

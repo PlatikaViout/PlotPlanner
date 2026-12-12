@@ -22,7 +22,9 @@ const ANIMS = [  // [clip name, file, animation name]
   ['runLeft', 'move_b', 'cbnm_02l_lp0'], ['runRight', 'move_b', 'cbnm_02r_lp0'],
   ['turnLeft', 'move_b', 'cbnm_trn_l_lp'], ['turnRight', 'move_b', 'cbnm_trn_r_lp'],
 ];
-const SKIP = new Set(['characterocclusion.shpk', 'charactertattoo.shpk']);
+// Shaders that take the vertex colour (as glTF COLOR_0): hair.shpk multiplies its colour by it (dark lash roots), the
+// two overlays below mix by it.
+const VERTEX_COLOUR = new Set(['hair.shpk', 'charactertattoo.shpk', 'characterocclusion.shpk']);
 const pad4 = n => String(n).padStart(4, '0');
 const srgb = c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 
@@ -283,15 +285,49 @@ class CharaBuilder extends GlbBuilder {
         }, 'png')};
         mat.pbrMetallicRoughness.baseColorFactor = [...squared(m.color), 1];
         // Brows and lashes are soft strokes, mostly under half opacity: blended. Hair is cut out. One-sided, as in the
-        // game: hair is layered shells, and their back faces show through the gaps as dark panels.
-        if (path.includes('/obj/face/')) mat.alphaMode = 'BLEND';
-        else {
+        // game: hair is layered shells, and their back faces show through the gaps as dark panels. Brows and lashes
+        // shine as hair.shpk's G-buffer has it: the mask's red² (about 0.1 on lashes), as an intensity, so that it scales
+        // the edge-on shine too (three.js's default lit their edge-on cards white); roughness the mask's green.
+        if (path.includes('/obj/face/')) {
+          mat.alphaMode = 'BLEND';
+          if (mask) await maps(`${mask}|${m.shader}|face`, async () => {
+            const img = await tex(mask, CHARA_TEX_SIZE / 2), d = img.data, n = d.length;
+            const orm = new Uint8Array(n), spec = new Uint8Array(n).fill(255);
+            for (let i = 0; i < n; i += 4) {
+              orm[i] = 255; orm[i + 1] = Math.max(10, d[i + 1]); orm[i + 2] = 0; orm[i + 3] = 255;
+              spec[i + 3] = Math.round(d[i] * d[i] / 255);
+            }
+            return {orm: {...img, data: orm}, spec: {...img, data: spec}};
+          }, 1, true);
+        } else {
           mat.alphaMode = 'MASK'; mat.alphaCutoff = 0.5;
           await maskMaps();  // the strand shade (mask alpha) is already in the colour
           // The tail's fur runs another way on its texture: its shine stays plain.
           if (!path.includes('/obj/tail/')) this.extend(mat, 'KHR_materials_anisotropy', {anisotropyStrength: 0.6, anisotropyRotation: Math.PI / 2});
         }
       }
+    } else if (m.shader === 'charactertattoo.shpk') {
+      // A decal on the G-buffer's colour (charactertattoo.shpk): lerp(vertex colour, the feature colour², the normal
+      // map's blue) × g_DiffuseColor², blended in by the normal map's alpha × the vertex alpha. Faces use it on the
+      // lash texture with a black vertex colour: the dark lash line. The viewer draws it (extras.overlay, see
+      // charaOverlays): the texture carries the blue (as colour) and the alpha.
+      delete mat.normalTexture;
+      if (norm) mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${norm}|tattoo`, async () => {
+        const img = await tex(norm), d = img.data;
+        for (let i = 0; i < d.length; i += 4) d[i] = d[i + 1] = d[i + 2] = toSrgb(d[i + 2] / 255);
+        return img;
+      }, 'png')};
+      mat.alphaMode = 'BLEND';
+      Object.assign(mat.extras, {overlay: 'tattoo', tattoo: squared(this.colors.feature ?? [0, 0, 0]), gain: squared(m.color)});
+    } else if (m.shader === 'characterocclusion.shpk') {
+      // Shade under the eyelids (characterocclusion.shpk, chara/common/texture/eye/eyelids_shadow.tex): multiplies the
+      // G-buffer's colour by lerp(1, vertex green, a) (stored as a square root: the colour × that²) and its shine by
+      // lerp(1, vertex blue, a); a = the texture's alpha × the vertex alpha. The viewer multiplies the lit picture.
+      delete mat.normalTexture;
+      const t = m.textures[0];
+      if (t) mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${t}|occlusion`, () => tex(t), 'png')};
+      mat.alphaMode = 'BLEND';
+      mat.extras.overlay = 'occlusion';
     } else if (m.shader === 'iris.shpk') {
       // As iris.shpk has it: texture² × lerp(white, eye colour², the mask's blue (the iris)), the white of the eye
       // being the material's colour² × lerp(1, skin colour², t), t from the material's pair by the skin's brightness;
@@ -411,7 +447,6 @@ class CharaBuilder extends GlbBuilder {
     const prims = [];
     for (const i of lodMeshes(info)) {
       const m = info.meshes[i];
-      if (SKIP.has(this.mats[matIndex[m.mat]]?.extras?.shader)) continue;  // shadow and face-paint overlays
       if (hide.some(h => info.materials[m.mat].endsWith(h))) continue;     // a part left off (gear's `hide`: material name endings)
       const arrays = meshArrays(data, m, lod), {pos, nrm, uv, bin} = arrays;
       let idx = arrays.idx;
@@ -455,6 +490,11 @@ class CharaBuilder extends GlbBuilder {
       if (uv) attributes.TEXCOORD_0 = this._add(uv, 5126, 'VEC2', 34962);
       if (nrm && bin) attributes.TANGENT = this._add(tangents(nrm, bin, m.vc), 5126, 'VEC4', 34962);
       if (arrays.uv1 && this.mats[matIndex[m.mat]]?.extras?.decal) attributes.TEXCOORD_1 = this._add(arrays.uv1, 5126, 'VEC2', 34962);  // the face paint's
+      if (arrays.col && VERTEX_COLOUR.has(this.mats[matIndex[m.mat]]?.extras?.shader)) {
+        const rgb = new Float32Array(m.vc * 3);
+        for (let v = 0; v < m.vc; v++) rgb.set(arrays.col.subarray(v * 4, v * 4 + 3), v * 3);
+        attributes.COLOR_0 = this._add(rgb, 5126, 'VEC3', 34962);
+      }
       prims.push({attributes, indices: this._add(idx, 5123, 'SCALAR', 34963), material: matIndex[m.mat]});
     }
     if (!prims.length) return null;

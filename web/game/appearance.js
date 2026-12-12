@@ -49,13 +49,13 @@ export function specFromCustomize(c) {
     // Face paint: its number (chara/common/texture/decal_face/_decal_{n}.tex), the top bit mirroring it.
     facePaint: c[24] & 0x7F ? {id: c[24] & 0x7F, flip: !!(c[24] & 0x80)} : null,
     palette: {tribe, female: !!female, skin: c[8], hair: c[10], highlights: c[7] & 0x80 ? c[11] : null, eyes: c[9],
-              lips: c[19] & 0x80 ? c[20] : null, facePaint: c[24] & 0x7F ? c[25] : null},
+              lips: c[19] & 0x80 ? c[20] : null, facePaint: c[24] & 0x7F ? c[25] : null, feature: c[13]},
   };
 }
 
 /** Colours (0–1, as stored) for a spec's palette indices, from chara/xls/charamake/human.cmp: 256-colour blocks of
  *  RGBA. Shared blocks: 0 eyes, 1 highlights, 2 lips (index: the whole byte; alpha: how strongly they show), 3 feature
- *  colours, 4 face paint (as the lips); then 5 per tribe and gender (from block 18, tribe 1 male first): skin (index: the byte), hair (pairs:
+ *  colours (customize byte 13; checked: the game's g_CustomizeParameter[6] holds it squared), 4 face paint (as the lips); then 5 per tribe and gender (from block 18, tribe 1 male first): skin (index: the byte), hair (pairs:
  *  colour, then its sheen; index: twice the byte), …. Checked against the game's own values (LightDump: the
  *  CustomizeParameter buffer holds each colour squared, e.g. skin 244 → 0.916). */
 export async function paletteColors(repo, p) {
@@ -66,5 +66,5 @@ export async function paletteColors(repo, p) {
   const withAlpha = (block, i) => i === null || i === undefined ? null : [...raw(block, i), d[(block * 256 + i) * 4 + 3] / 255];
   return {skin: raw(group, p.skin), hair: raw(group + 1, p.hair * 2), eyes: eyes(0, p.eyes),
           highlights: p.highlights === null ? null : raw(1, p.highlights), lips: withAlpha(2, p.lips),
-          facePaint: withAlpha(4, p.facePaint), skinPalette: true};
+          facePaint: withAlpha(4, p.facePaint), feature: p.feature === undefined ? null : raw(3, p.feature), skinPalette: true};
 }

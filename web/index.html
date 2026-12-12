@@ -479,10 +479,16 @@ function compileCharaShadow() {
 }
 /** Run `f` with the character's meshes in their shadow materials, drawing into the shadow atlas. */
 function withCharaDepth(f) {
-  const swapped = [];
-  chara.root.traverse(o => { if (o.isMesh && !o.material.transparent) { swapped.push([o, o.material]); o.material = charaDepthMat(o.material); } });
+  // Blended meshes (brows, lashes, the face's overlays) cast none: drawn with their own material they read the atlas
+  // while drawing into it (GL_INVALID_OPERATION once per character load, before).
+  const swapped = [], hidden = [];
+  chara.root.traverse(o => {
+    if (!o.isMesh) return;
+    if (o.material.transparent) { if (o.visible) { hidden.push(o); o.visible = false; } }
+    else { swapped.push([o, o.material]); o.material = charaDepthMat(o.material); }
+  });
   try { renderer.setRenderTarget(charaShadow.atlas); return f(); }
-  finally { for (const [o, m] of swapped) o.material = m; renderer.setRenderTarget(null); }
+  finally { for (const [o, m] of swapped) o.material = m; for (const o of hidden) o.visible = true; renderer.setRenderTarget(null); }
 }
 const charaShadow = {slots: [...Array(CHARA_SLOTS).keys()].map(() => ({target: null, cam: new THREE.PerspectiveCamera(30, 1, 0.1, 10)})), depthMats: new Map(),
   held: new Set(), reach: new Map(), from: new THREE.Vector3(1e9, 0, 0), head: new THREE.Vector3(), seen: -1, walls: new Set(),  at: new THREE.Vector3(), lp: new THREE.Vector3(), td: new THREE.Vector3()};
@@ -2553,8 +2559,42 @@ function setView(v) {
 }
 function showCharacter() { if (chara.root) chara.root.visible = walking && view === 'third'; }
 /** Load the character once (built in the worker, cached in the browser like the furniture). */
+/** The face's overlays (chara.js extras.overlay), drawn over it as the game's G-buffer decals change its colour:
+ *  the tattoo (the dark lash line) blended in, lit but without shine (the shine under it is the face's); the eyelid
+ *  shade multiplying the picture by lerp(1, vertex green, the texture's alpha)². After the brows and lashes. */
+function charaOverlays(root) {
+  const offset = {polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, depthWrite: false, transparent: true};
+  root.traverse(o => {
+    if (!o.isMesh || !o.material.userData.overlay) return;
+    const m = o.material, u = m.userData;
+    if (!m.map) { o.visible = false; return; }  // its texture missing: nothing to shade by
+    if (u.overlay === 'occlusion') {
+      const occ = new THREE.MeshBasicMaterial({...offset, name: m.name, map: m.map, vertexColors: true, fog: false, blending: THREE.CustomBlending,
+        blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor});
+      occ.userData = u;
+      occ.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>',
+        'float occK = mix( 1.0, vColor.g, texture2D( map, vMapUv ).a );\n\tgl_FragColor = vec4( vec3( occK * occK ), 1.0 );'); };
+      occ.customProgramCacheKey = () => 'charaOcclusion';
+      o.material = occ; o.renderOrder = 2;
+    } else if (u.overlay === 'tattoo') {
+      Object.assign(m, offset); m.vertexColors = true; m.color.setRGB(1, 1, 1); m.normalMap = null;
+      const before = m.onBeforeCompile, key = m.customProgramCacheKey;
+      m.onBeforeCompile = (sh, r) => {
+        before.call(m, sh, r);
+        sh.uniforms.tattooColor = {value: new THREE.Vector3(...u.tattoo)}; sh.uniforms.tattooGain = {value: new THREE.Vector3(...u.gain)};
+        sh.fragmentShader = 'uniform vec3 tattooColor;\nuniform vec3 tattooGain;\n' + sh.fragmentShader
+          .replace('#include <map_fragment>', 'vec4 tattooT = texture2D( map, vMapUv );\n\tdiffuseColor = vec4( mix( vColor, tattooColor, tattooT.r ) * tattooGain, diffuseColor.a * tattooT.a );')
+          .replace('#include <color_fragment>', '')
+          .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.directSpecular = vec3( 0.0 ); reflectedLight.indirectSpecular = vec3( 0.0 );');
+      };
+      m.customProgramCacheKey = () => 'charaTattoo' + key.call(m);
+      m.needsUpdate = true; o.renderOrder = 1;
+    }
+  });
+}
 function prepCharacter(root) {
   root.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });
+  charaOverlays(root);
   // Masks with no shading and no metal in them (chara.js extras.plainOrm): bound for roughness only, a texture unit
   // each saved (skin with its lamps, shadows and face paint came to more than the 16 a GPU may have).
   root.traverse(o => { if (o.isMesh) for (const m of [o.material].flat()) if (m.userData.plainOrm) { m.metalnessMap = null; m.metalness = 0; m.aoMap = null; } });  // skinned: the rest-pose bounds don't follow the animation; shadows are redrawn only when furniture moves

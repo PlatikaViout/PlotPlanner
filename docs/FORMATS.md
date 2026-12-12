@@ -445,13 +445,19 @@ Built by `web/game/chara.js` (skeleton, meshes, animations into one skinned, ani
 
 **Character shaders** take their colours from the character's settings, not textures: `skin.shpk` (tinted `_base`), `hair.shpk` (hair, tail, brows: colour setting, cut out by the normal map's alpha; one-sided: the hair is layered shells; `_mask` alpha shades the strands), `iris.shpk`, `character.shpk` (colour table in the material). `characterocclusion.shpk` and `charactertattoo.shpk` meshes are overlays and are skipped. Hair highlights go where the hair normal map's blue channel is set.
 
+As the shaders compute the colour (disassembled; every colour setting is a palette byte / 255, squared by the game; textures are squared too, not sRGB-decoded):
+- skin: `_base`² × lerp(1, skin², normal blue), lerped to lips² by normal alpha × the lip colour's alpha.
+- hair: `_mask` alpha² × lerp(hair², highlight², saturate((normal blue − 0.015) × 1.015)) (× vertex colour × `g_DiffuseColor`²).
+- iris: `_base`² × lerp(white, eye colour², `_mask` blue); the white is tinted toward the skin colour by material values (cb0[8].zw) not read, and a ring blended in by distance from the eye's centre isn't drawn.
+- gear: table colour (linear) × `_d`² × vertex colour, × lerp(k, 1, `_mask` blue)² unless the row's entry in a per-row table (a structured buffer the shader reads) switches that off.
+
 **Face animations:** `chara/human/c{race}/animation/f{face skeleton}/resident/face.pap` (`cfxf_*` expressions, `cfxb_blink1`, `cfxl_lip_*`). They are additive (`blendHint` 1: translation added, rotation after the rest rotation, scale multiplied) and index the bones of the skeleton named in `originalSkeletonName` (face skeletons share one bone order). `cfxf_base` is an identity: the rest pose is the neutral face. Eye direction in the game comes from its look-at, not from these.
 
 **Gear** (`chara.js`, `dye.js`):
 - Item sheet: column 17 is EquipSlotCategory (3 head `met`, 4 body `top`, 5 hands `glv`, 7 legs `dwn`, 8 feet `sho`); column 47 is ModelMain (set in bits 0–15, variant in 16–31).
 - Model `chara/equipment/e{set}/model/c{race}e{set}_{slot}.mdl`: the race's own if it exists, else the Hyur female, else male one, reshaped by the race deformer.
 - `chara/equipment/e{set}/e{set}.imc`: `u16 count, u16 part mask`, then 5 × 6 bytes for the default and each variant: `u8 material folder` (`material/v{NNNN}`), `u8 decal, u16 attribute mask` (10 bits: `atr_{slot}_a` …), … Material names may be another race's (`mt_c0101e6169_top_a.mtrl` on a c0201 model).
-- `characterlegacy.shpk` / `character.shpk`: colour from the colour table, per pixel by the `_id` texture (red / 17 = row pair p; green from row 2p + 1 at 0 to row 2p at 255), times `_d` if present.
+- `characterlegacy.shpk` / `character.shpk`: colour from the colour table, per pixel by the `_id` texture (red / 17 = row pair p; green from row 2p + 1 at 0 to row 2p at 255), times `_d`² if present.
 - Dyes: the colour table's dye rows name a template and dye channel; colours come from `chara/base_material/stainingtemplate_gud.stm` (format in `dye.js`). Stain sheet ids: 1 Snow White, 2 Ash Grey, 101 Pure White.
 
 **Appearance** (`web/game/appearance.js`): the character creator saves `Documents/My Games/FINAL FANTASY XIV - A Realm Reborn/FFXIV_CHARA_NN.dat` (212 bytes: `u32 magic 0x2013FF14, u32 version, u32 checksum, u32 0`, the 26 customize bytes, then voice, timestamp, description). The byte meanings are listed in `appearance.js`. Notes:

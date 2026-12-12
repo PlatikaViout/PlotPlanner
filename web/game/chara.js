@@ -226,9 +226,9 @@ class CharaBuilder extends GlbBuilder {
       await maskMaps(undefined, 0.45);  // the game's skin is barely shiny; at the mask's full shine it looked oiled
       mat.extras.soft = true;  // lit through (the mask's blue): the viewer softens the light on it
     } else if (m.shader === 'hair.shpk') {
-      // Hair, tail, brows and lashes: the hair colour, with highlights where the normal map's blue says (when the
-      // character has them), shaded strand by strand by the mask's alpha and cut out by the normal map's alpha.
-      // Its shine runs along the strands (anisotropic, as hair's highlights do).
+      // Hair, tail, brows and lashes, as hair.shpk has it: mask alpha² × lerp(hair colour², highlight colour², t), t the
+      // normal map's blue (saturate((b - 0.015) × 1.015)), when the character has highlights; cut out by the normal
+      // map's alpha. Its shine runs along the strands (anisotropic, as hair's highlights do).
       mat.pbrMetallicRoughness.roughnessFactor = 0.45;
       const hair = this.colors.hair, hl = this.colors.highlights ?? hair;
       if (norm) {
@@ -236,8 +236,8 @@ class CharaBuilder extends GlbBuilder {
           const img = await tex(norm), d = img.data;
           const shade = mask ? await fit(mask, img.width, img.height) : null;
           for (let i = 0; i < d.length; i += 4) {
-            const v = shade ? 0.45 + 0.55 * shade[i + 3] / 255 : 1, t = d[i + 2] / 255;
-            for (let c = 0; c < 3; c++) d[i + c] = Math.round(255 * v * (hair[c] + (hl[c] - hair[c]) * t));
+            const a = shade ? shade[i + 3] / 255 : 1, t = Math.min(1, Math.max(0, (d[i + 2] / 255 - 0.015) * 1.015));
+            for (let c = 0; c < 3; c++) d[i + c] = toSrgb(a * a * (hair[c] ** 2 + (hl[c] ** 2 - hair[c] ** 2) * t));
           }
           return img;
         }, 'png')};
@@ -252,16 +252,16 @@ class CharaBuilder extends GlbBuilder {
         }
       }
     } else if (m.shader === 'iris.shpk') {
-      // The eye texture is colourless; the eye colour goes where the mask's blue marks the iris, scaled by the
-      // texture's brightness (the iris ring is light, the pupil dark). The white of the eye keeps the texture.
+      // As iris.shpk has it: texture² × lerp(1, eye colour², the mask's blue (the iris)). The white of the eye keeps
+      // the texture (the game tints it a little toward the skin colour, by material values not read here).
       // Wet: smooth and shiny, so the room shows in it.
       const eye = this.colors.eyes;
       if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${mask}|iris|${eye}`, async () => {
         const img = opaque(await tex(base)), d = img.data;
         const iris = mask ? await fit(mask, img.width, img.height) : null;
         for (let i = 0; i < d.length; i += 4) {
-          const t = iris ? iris[i + 2] / 255 : 1, lum = Math.min(1, 1.5 * (d[i] + d[i + 1] + d[i + 2]) / 765);
-          for (let c = 0; c < 3; c++) d[i + c] = Math.round(d[i + c] * (1 - t) + 255 * lum * eye[c] * t);
+          const t = iris ? iris[i + 2] / 255 : 1;
+          for (let c = 0; c < 3; c++) d[i + c] = toSrgb((d[i + c] / 255) ** 2 * (1 + (eye[c] ** 2 - 1) * t));
         }
         return img;
       }, 'png')};
@@ -270,7 +270,8 @@ class CharaBuilder extends GlbBuilder {
     } else if (m.shader.startsWith('character') && (table = colorTable(raw)) && (find('_id.tex') || norm)) {
       // Gear: each pixel's colour from the colour table (rows picked by the id texture: red / 17 the pair, green
       // from its second row (0) to its first (255); older materials without one by the normal map's alpha), dyed
-      // rows taking the dye's colour, times the diffuse texture if there is one. Its shine, roughness, metal and
+      // rows taking the dye's colour, times the diffuse texture² if there is one (squared, as character.shpk and
+      // characterlegacy.shpk read it; the table's colours are linear). Its shine, roughness, metal and
       // glow from the same rows, with the mask.
       const id = find('_id.tex'), cut = m.alpha > 0, legacy = m.shader === 'characterlegacy.shpk' || !table.wide;
       const rows = await Promise.all(table.rows.map(async (row, r) => {
@@ -305,7 +306,7 @@ class CharaBuilder extends GlbBuilder {
             if (fx === 0 || fx === 7 || fx === 10 || fx === 12 || fx >= 17) ao = mb;
           }
           for (let c = 0; c < 3; c++) {
-            out[i + c] = toSrgb(Math.max(0, a[c] + (b[c] - a[c]) * t) * (dif ? srgb(dif[i + c] / 255) : 1));
+            out[i + c] = toSrgb(Math.max(0, a[c] + (b[c] - a[c]) * t) * (dif ? (dif[i + c] / 255) ** 2 : 1));
             spec[i + c] = toSrgb(Math.max(0, at(4 + c)) * shine);
             if (emit) emit[i + c] = toSrgb(Math.max(0, at(8 + c)) / glow);
           }

@@ -8,7 +8,7 @@ import {GlbBuilder, normalMap, opaque} from './build.js';
 import {parseMdl, lodMeshes, meshArrays, meshSkin} from './mdl.js';
 import {parseMtrl, decodeTex, resize} from './textures.js';
 import {readSkeleton, readPap, splineAnimation} from './havok.js';
-import {specFromCustomize, paletteColors} from './appearance.js';
+import {specFromCustomize, paletteColors, bodySize} from './appearance.js';
 import {colorTable, stainDiffuse} from './dye.js';
 import {sheet} from './excel.js';
 
@@ -137,7 +137,7 @@ const C_SCLERA = 0x11C90091, C_SCLERA_TINT = 0x1A60F60E;
 const SKIN_SHINE_MAX = 1.5;  // the skin's shine map holds shine / this, so (0.7 + 0.8 × brightness) × mask can pass 1
 
 class CharaBuilder extends GlbBuilder {
-  constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; this.shapes = []; }
+  constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; this.shapes = []; this.boneScale = new Map(); }
 
   /** As GlbBuilder.image, at full size; normal maps are lossless (JPEG blocks show as dents up close). */
   image(path, mode) {
@@ -584,8 +584,10 @@ function materialPath(name, variant = 1) {
 /** The .glb of a character: {race (e.g. 801), face, hair, tail, colors, features (facial feature letters, 'a'–'g')},
  *  or {customize: the game's 26 appearance bytes (appearance.js)}, which the other fields then override. */
 export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
+  let size = null;  // the height and bust size the game gives these customize bytes
   if (spec.customize) {
     const {customize, ...over} = spec, from = specFromCustomize(customize);
+    size = await bodySize(repo, customize);
     spec = {...from, ...over, colors: {...await paletteColors(repo, from.palette), ...over.colors}};
   }
   const race = spec.race ?? 801, r = pad4(race), face = spec.face ?? 1, hair = spec.hair ?? 1, tail = spec.tail ?? 1;
@@ -605,6 +607,11 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
     b.nodes.push({name, translation: p.t, rotation: p.r, scale: p.s});
   });
   sk.names.forEach((_, i) => { const p = sk.parents[i]; if (p >= 0) (b.nodes[p].children ??= []).push(i); });
+  // Bust size scales the breast bones, over whatever the animations do (their scale tracks are multiplied by it too).
+  if (size?.bust) for (const n of ['j_mune_l', 'j_mune_r']) {
+    const i = sk.names.indexOf(n);
+    if (i >= 0) { b.nodes[i].scale = b.nodes[i].scale.map((s, k) => s * size.bust[k]); b.boneScale.set(i, size.bust); }
+  }
   const roots = sk.names.map((_, i) => i).filter(i => sk.parents[i] < 0);
   const jointOf = name => { const j = sk.names.indexOf(name); return j < 0 ? sk.names.indexOf('j_kao') : j; };
 
@@ -678,7 +685,8 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   if (blink) addClip(b, 'blink', splineAnimation(facePap.container.bindings[blink.index]),
     bone => { const n = sk.names.indexOf(sk.faceNames[bone]); return n >= sk.bodyBones ? n : -1; }, sk.pose);
 
-  b.nodes.push({name: `c${r}`, children: [...roots, ...meshNodes]});
+  // Height: the whole character scaled about its feet, as the game scales the draw object.
+  b.nodes.push({name: `c${r}`, children: [...roots, ...meshNodes], ...(size ? {scale: [size.height, size.height, size.height]} : {})});
   return {glb: b.write(b.nodes.length - 1), warnings: b.warnings, bones: sk.names.length};
 }
 
@@ -700,6 +708,8 @@ function addClip(b, clip, an, node, rest = null, retarget = null) {
         const out = new Float32Array(frames * size);
         samples.forEach((pose, f) => out.set(rest ? addPose(rest[target], pose[k], key)
           : retarget ? retargetPose(retarget, bone, target, pose[k], key) : pose[k][key].slice(0, size), f * size));
+        const extra = key === 's' && b.boneScale?.get(target);  // bust size, kept under the animation
+        if (extra) for (let i = 0; i < out.length; i++) out[i] *= extra[i % 3];
         samplers.push({input, output: b._add(out, 5126, size === 4 ? 'VEC4' : 'VEC3'), interpolation: 'LINEAR'});
         channels.push({sampler: samplers.length - 1, target: {node: target, path}});
       }

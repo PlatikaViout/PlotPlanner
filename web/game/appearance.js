@@ -53,6 +53,24 @@ export function specFromCustomize(c) {
   };
 }
 
+/** Size for customize bytes `c` (3 height, 23 bust, 0–100), from the game's racial scaling table: human.cmp after
+ *  the colour blocks (18 shared + 5 per tribe and gender), 10 rows per race (its two tribes first), each 14 floats: a
+ *  man's height at 0 and 100, his tail's, a woman's height and tail, then bust x y z at 0 and at 100. E.g. Au Ra
+ *  women 0.93–1.01, men 1.16–1.24; Viera women 1.111–1.189. Checked against the game: an Au Ra woman at height 0 and
+ *  a Miqo'te at 0 stood as tall as in screenshots of them (LightDump + rig.py match).
+ *  {height: the whole body's scale, bust: the breast bones' scale [x, y, z] (women; null for men)}, or null. */
+export async function bodySize(repo, c) {
+  const d = await repo.read('chara/xls/charamake/human.cmp');
+  const [race, female, , height, tribe] = c, bust = c[23];
+  const at = (18 + 5 * 32) * 1024 + ((race - 1) * 10 + (tribe - 1) % 2) * 56;
+  if (!race || !tribe || at + 56 > d.length) return null;
+  const v = new DataView(d.buffer, d.byteOffset + at, 56), f = i => v.getFloat32(i * 4, true);
+  const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t / 100));
+  const h = female ? lerp(f(4), f(5), height) : lerp(f(0), f(1), height);
+  if (!(h > 0.5 && h < 1.5)) return null;  // not the table this reads: the layout moved
+  return {height: h, bust: female ? [0, 1, 2].map(i => lerp(f(8 + i), f(11 + i), bust)) : null};
+}
+
 /** Colours (0–1, as stored) for a spec's palette indices, from chara/xls/charamake/human.cmp: 256-colour blocks of
  *  RGBA. Shared blocks: 0 eyes, 1 highlights, 2 lips (index: the whole byte; alpha: how strongly they show), 3 feature
  *  colours (customize byte 13; checked: the game's g_CustomizeParameter[6] holds it squared), 4 face paint (as the lips); then 5 per tribe and gender (from block 18, tribe 1 male first): skin (index: the byte), hair (pairs:

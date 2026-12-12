@@ -126,7 +126,6 @@ const shown = (attributes, features, imcMask = 0x3FF) => attributes.every(a => {
   const m = /^atr_[a-z]{3}_([a-j])$/.exec(a);
   return !m || !!(imcMask >> (m[1].charCodeAt(0) - 97) & 1);
 });
-const SKIN_GAIN = 2.4;  // see the skin bake (skin.shpk)
 const toSrgb = c => Math.round(255 * Math.min(1, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
 
 class CharaBuilder extends GlbBuilder {
@@ -192,27 +191,24 @@ class CharaBuilder extends GlbBuilder {
 
     if (m.shader === 'skin.shpk') {
       // As the game's skin shader (skin.shpk, disassembled): texture² × lerp(1, skin colour², normal map's blue), then on
-      // the face lerp to the lip colour² by the normal map's alpha × the lip colour's own alpha. Squared: the game's
-      // own conversion to linear (its colour buffer holds the palette's colours squared). Skin is the blue at full;
-      // Au Ra scales and horns at about half keep most of their own colour.
+      // the face lerp to the lip colour² by the normal map's alpha × the lip colour's own alpha, all × the material's
+      // colour² (g_DiffuseColor, 1.4 on every skin material). Squared: the game's own conversion to linear (its colour
+      // buffer holds the palette's colours squared). Skin is the blue at full; Au Ra scales and horns at about half
+      // keep most of their own colour.
       // Cut out where the texture's alpha is under the material's threshold (0.5 on every face, none on bodies): the
       // pointed scale pieces beside an Au Ra's brows are cards, shaped by it.
       const sq = c => c.slice(0, 3).map(x => x * x), cut = m.alpha > 0;
-      const f = [...sq(this.colors.skin), 1];
+      const f = [...sq(this.colors.skin), 1], gain = sq(m.color);
       const lips = path.includes('/obj/face/') ? this.colors.lips : null;
       if (base && norm) {
-        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|${SKIN_GAIN}|${cut}`, async () => {
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|${gain}|${cut}`, async () => {
           const img = await tex(base), d = img.data, nm = await fit(norm, img.width, img.height);
           const lc = lips ? sq(lips) : null;
-          // One overall lift, the same for every skin texture and colour (face and body alike: no seam at the neck):
-          // the game's own numbers alone came out far too dark under our lighting. The game's ratios between skin,
-          // scales and horns stay as they are. SKIN_GAIN: about what brings plain skin to the skin colour.
-          const gain = SKIN_GAIN;
           for (let i = 0; i < d.length; i += 4) {
             const nb = nm[i + 2] / 255, t = lips ? nm[i + 3] / 255 * lips[3] : 0;
             for (let c = 0; c < 3; c++) {
-              const b = d[i + c] / 255, skin = gain * b * b * (1 + nb * (f[c] - 1));
-              d[i + c] = toSrgb(skin + (t ? (lc[c] - skin) * t : 0));
+              const b = d[i + c] / 255, skin = b * b * (1 + nb * (f[c] - 1));
+              d[i + c] = toSrgb(gain[c] * (skin + (t ? (lc[c] - skin) * t : 0)));
             }
             // Alpha: 0 cut out; else 0.75 to 1, how much is skin, for the skin blur (scales and horns stay sharp).
             d[i + 3] = cut && d[i + 3] < 128 ? 0 : Math.round(255 * (0.75 + 0.25 * Math.max(0, 2 * nb - 1)));
@@ -222,7 +218,7 @@ class CharaBuilder extends GlbBuilder {
         if (cut) { mat.alphaMode = 'MASK'; mat.alphaCutoff = 0.5; }
       } else {
         if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgb')};
-        mat.pbrMetallicRoughness.baseColorFactor = f;
+        mat.pbrMetallicRoughness.baseColorFactor = [...f.slice(0, 3).map((x, c) => x * gain[c]), 1];
       }
       mat.pbrMetallicRoughness.roughnessFactor = 0.55;
       // The face's relief at half: the room's lamps are overhead, and at full strength they hollowed the cheeks.

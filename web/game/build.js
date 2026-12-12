@@ -4,7 +4,7 @@
 // data (RGBA)} and kind 'png' (keeps alpha) or 'jpg': a canvas in the browser (see encode.js), anything in tests.
 
 import {parseMdl, lodMeshes, meshArrays} from './mdl.js';
-import {parts, lights, toggled, eulerToQuat, AVFX_ORDERS} from './sgb.js';
+import {parts, lights, toggled, obset, obsetOn, eulerToQuat, AVFX_ORDERS} from './sgb.js';
 import {parseAvfx, curveAt, VFX_MODEL, VFX_LIGHT_MODEL, VFX_QUAD} from './avfx.js';
 import {parseMtrl, decodeTex, emissiveMaskChannel, resize, shrink, K_LAYERS, V_LAYERS_MULTI} from './textures.js';
 const latin1 = new TextDecoder('latin1');
@@ -364,6 +364,14 @@ export class GlbBuilder {
       // the viewer to animate.
       const door = inDoor || latin1.decode(data).includes('_open.scd');
       const ids = toggled(data);
+      // Windows, skylights and the house's doors glow by day only: their scene file names an object set the game
+      // switches by time of day (bg.shpk multiplies each glow by the instance's emissive power). Its state at noon and
+      // at midnight (Fair Skies) goes in the extras, for the viewer's Day and Night.
+      const ob = obset(data);
+      if (ob) try {
+        const o = await this.repo.read(ob), day = obsetOn(o, 12 * 3600), night = obsetOn(o, 0);
+        if (day !== null && night !== null) node.extras = {...node.extras, glowTime: {day, night}};
+      } catch (e) { this.warnings.push(`${ob}: ${e.message}`); }
       for (const p of parts(data)) {
         if (p.path.includes('lightshaft')) continue;
         const kid = await this.nodeFor(p.path, p.t, p.r, p.s, depth + 1, door, switched || ids.has(p.id));

@@ -819,16 +819,19 @@ const hemi = new THREE.HemisphereLight(0xffffff, 0x555560, 1.8); scene.add(hemi)
 const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(10, 20, 6); scene.add(sun);
 const gameLights = [];  // three.js lights that came from the game (furniture, ceiling lamps, windows)
 // Glowing materials (lamp shades, bulbs, screens): g_EmissiveColor masked by the specular map, baked into the
-// glb's emissive texture. They glow in Lit mode only; Flat mode shows plain textures.
+// glb's emissive texture. They glow in Lit mode only; Flat mode shows plain textures. A glow the game switches by
+// time of day (windows, skylights, doors: their object set, glowTime {day, night} on the group) follows Day and Night.
 const glowMats = new Set();
 const GLOW_SCALE = 0.6;  // Classic: with FURN_DIRECT, lamps look bright but light the room softly (Game: the game's own glow)
 function registerGlow(obj) {
   obj.traverse(m => {
     if (!m.isMesh || !m.material.emissiveMap || m.material.emissiveMap.userData.neutral) return;
     m.material.userData.glow ??= m.material.emissiveIntensity;
+    for (let p = m; p && !m.material.userData.glowTime; p = p.parent) if (p.userData.glowTime) m.material.userData.glowTime = p.userData.glowTime;
     glowMats.add(m.material);
   });
 }
+const glowOn = m => !m.userData.glowTime || m.userData.glowTime[night ? 'night' : 'day'];
 // The interior's own ambient light: the level's environment probe (spherical harmonics from the game's .amb).
 // It carries the warm fill the game adds everywhere. In a room lit by its ceiling lights it is brighter from below
 // (the lit floor), as the room's own cubemap is.
@@ -1276,7 +1279,7 @@ function applyLighting() {
       : u.room ? room * ROOM_DIRECT : furn * FURN_DIRECT);  // lampsStep puts it in the lamp table
     if (gm && u.room && u.gameModel?.reach) setReach(l, u.gameModel.reach(room));  // the ceiling lights' reach follows the level
   }
-  for (const m of glowMats) m.emissiveIntensity = lit ? m.userData.glow * (gm ? 1 : GLOW_SCALE) * furn : 0;
+  for (const m of glowMats) m.emissiveIntensity = lit && (!gm || glowOn(m)) ? m.userData.glow * (gm ? 1 : GLOW_SCALE) * furn : 0;
   probe.visible = lit && hasProbe;
   // Ambient follows the Room level: little fill with the room lights off, more with them on (Game: a tenth left at 0,
   // as in game; Classic: none). The Ambient slider scales it overall.

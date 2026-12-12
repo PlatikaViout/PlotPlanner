@@ -25,6 +25,38 @@ export function parts(data) {
   return out;
 }
 
+/** The object set (.obsb) a scene file names, or null: the game switches the group's glow by time of day and weather
+ *  with it (windows, skylights and the house's doors name obset_day_noon: they glow by day only). */
+export function obset(data) {
+  const m = latin1.decode(data).match(/bgcommon\/env\/obset\/[a-z0-9_/]+\.obsb/);
+  return m ? m[0] : null;
+}
+
+/** Whether an object set (.obsb) has its objects on at a time of day (Eorzea seconds) in a weather (2: Fair Skies;
+ *  the first entry if that weather isn't listed): the state of the last key at or before that time, round the clock.
+ *  'OBSB', 'ENVS' at 12, the entry count at 0x1C, 16-byte entries from 0x24 (offset from the entry, 1, weather id).
+ *  A weather's block: the offset to its key offsets, the key count, the property (29: the glow, bg.shpk's per-instance
+ *  emissive power), then keys {f32 time, u16, u8 state}. Null if unreadable or another property. */
+export function obsetOn(data, secs, weather = 2) {
+  if (data.length < 0x24 || latin1.decode(data.subarray(0, 4)) !== 'OBSB' || latin1.decode(data.subarray(12, 16)) !== 'ENVS') return null;
+  const v = dv(data), n = v.getUint32(0x1C, true);
+  let e = -1;
+  for (let i = 0; i < n && 0x24 + 16 * i + 16 <= data.length; i++) if (v.getUint32(0x24 + 16 * i + 8, true) === weather) { e = 0x24 + 16 * i; break; }
+  if (e < 0) { if (!n) return null; e = 0x24; }
+  const b = e + v.getUint32(e, true);
+  if (b + 12 > data.length || v.getUint32(b + 8, true) !== 29) return null;
+  const keys = b + v.getUint32(b, true), count = v.getUint32(b + 4, true);
+  let now = null, last = null;
+  for (let j = 0; j < count; j++) {
+    if (keys + 4 * j + 4 > data.length) return null;
+    const k = keys + v.getUint32(keys + 4 * j, true);
+    if (k + 7 > data.length) return null;
+    last = data[k + 6];
+    if (v.getFloat32(k, true) <= secs) now = last;
+  }
+  return last === null ? null : !!(now ?? last);
+}
+
 /** Ids of the instances an item's on/off switch drives: those listed by its timelines named "on" and "off" (the
  *  steam on a meal, a lamp's glow, the Hand-poured Coffee's steam). A timeline entry: id, name (from the entry),
  *  binders (offset, count; 8 bytes each, the instance id second), then at +20 its TMLB data (from the entry). */

@@ -284,7 +284,9 @@ class CharaBuilder extends GlbBuilder {
       const bake = () => (baked ??= (async () => {
         const src = await tex(id ?? norm), s = src.data, w = src.width, h = src.height;
         const dif = base ? await fit(base, w, h) : null;
-        const alpha = cut ? (dif ?? (id && norm ? await fit(norm, w, h) : s)) : null;
+        // Cut out by the normal map's blue, as character.shpk and characterlegacy.shpk both do (not the diffuse's alpha,
+        // nor the normal map's: the pyjamas' round buttons are a circle in its blue, on a square card).
+        const opacity = cut && norm ? (id ? await fit(norm, w, h) : s) : null;
         const mk = mask ? await fit(mask, w, h) : null;
         const out = new Uint8Array(s.length), orm = new Uint8Array(s.length), spec = new Uint8Array(s.length);
         const emit = glow > 0 ? new Uint8Array(s.length) : null, last = rows.length - 1;
@@ -311,7 +313,7 @@ class CharaBuilder extends GlbBuilder {
             if (emit) emit[i + c] = toSrgb(Math.max(0, at(8 + c)) / glow);
           }
           orm[i] = Math.round(255 * ao); orm[i + 1] = Math.round(255 * Math.max(0.04, rough)); orm[i + 2] = Math.round(255 * metal);
-          out[i + 3] = alpha ? alpha[i + 3] : 255; orm[i + 3] = spec[i + 3] = 255;
+          out[i + 3] = opacity ? opacity[i + 2] : 255; orm[i + 3] = spec[i + 3] = 255;
           if (emit) emit[i + 3] = 255;
         }
         const half = img => w > CHARA_TEX_SIZE / 2 ? resize(img, w >> 1, h >> 1) : img;

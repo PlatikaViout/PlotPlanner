@@ -168,8 +168,10 @@ class CharaBuilder extends GlbBuilder {
     if (norm && m.shader !== 'iris.shpk') {
       try { mat.normalTexture = {index: await this.image(norm, 'normal')}; } catch (e) { this.warnings.push(`normal ${norm}: ${e.message}`); }
     }
-    // The masks' maps: `make()` bakes {orm, spec} (each {width, height, data}) once for both textures.
-    const maps = (key, make, intensity = 0) => {
+    // The masks' maps: `make()` bakes {orm, spec} (each {width, height, data}) once for both textures. `plain`: no
+    // shading (red) and no metal (blue) in the orm map, so the viewer binds it for roughness only (extras.plainOrm):
+    // a texture unit each, and the Au Ra's face with its paint ran out of them.
+    const maps = (key, make, intensity = 0, plain = false) => {
       let baked;
       const get = () => (baked ??= make());
       return Promise.all([
@@ -178,8 +180,9 @@ class CharaBuilder extends GlbBuilder {
       ]).then(([orm, spec]) => {
         if (orm !== null) {
           mat.pbrMetallicRoughness.metallicRoughnessTexture = {index: orm};
-          Object.assign(mat.pbrMetallicRoughness, {metallicFactor: 1, roughnessFactor: 1});
-          mat.occlusionTexture = {index: orm};
+          Object.assign(mat.pbrMetallicRoughness, {metallicFactor: plain ? 0 : 1, roughnessFactor: 1});
+          if (plain) mat.extras.plainOrm = true;
+          else mat.occlusionTexture = {index: orm};
         }
         // As a colour it scales the reflectance head-on only; as an intensity (its alpha × the factor) the whole
         // highlight, grazing angles too, as the game's character passes scale theirs.
@@ -188,15 +191,15 @@ class CharaBuilder extends GlbBuilder {
       });
     };
     // Mask-only maps (skin, hair): red shine, green roughness, `ao(px)` the shading.
-    const maskMaps = (ao = () => 255, shine = 1) => mask && maps(`${mask}|${m.shader}|${shine}`, async () => {
+    const maskMaps = (ao = null, shine = 1) => mask && maps(`${mask}|${m.shader}|${shine}`, async () => {
       const img = await tex(mask, CHARA_TEX_SIZE / 2), d = img.data, n = d.length;
       const orm = new Uint8Array(n), spec = new Uint8Array(n);
       for (let i = 0; i < n; i += 4) {
-        orm[i] = ao(d, i); orm[i + 1] = Math.max(10, d[i + 1]); orm[i + 2] = 0; orm[i + 3] = 255;
+        orm[i] = ao ? ao(d, i) : 255; orm[i + 1] = Math.max(10, d[i + 1]); orm[i + 2] = 0; orm[i + 3] = 255;
         spec[i] = spec[i + 1] = spec[i + 2] = toSrgb(d[i] / 255 * shine); spec[i + 3] = 255;
       }
       return {orm: {...img, data: orm}, spec: {...img, data: spec}};
-    });
+    }, 0, !ao);
 
     if (m.shader === 'skin.shpk') {
       // As the game's skin shader (skin.shpk, disassembled): texture² × lerp(1, skin colour², normal map's blue), then on
@@ -250,8 +253,17 @@ class CharaBuilder extends GlbBuilder {
           spec[i + 3] = Math.round(255 * Math.min(1, d[i] / 255 * (0.7 + 0.8 * luma(al)) / SKIN_SHINE_MAX));
         }
         return {orm: {...img, data: orm}, spec: {...img, data: spec}};
-      }, SKIN_SHINE_MAX);
+      }, SKIN_SHINE_MAX, true);
       mat.extras.soft = true;  // lit through (the mask's blue): the viewer softens the light on it
+      // Face paint, as skin.shpk draws it: lerp(colour, paint colour², the decal's red × the colour's alpha) on the
+      // face's second UV set, before × g_DiffuseColor² (so the paint colour carries the gain here, as the map does).
+      // The viewer mixes it in (material extras.decal, see maskCharacter); mirrored paints by 1 - u (a guess).
+      const paint = this.facePaint, pc = this.colors.facePaint;
+      if (paint && pc && path.includes('/obj/face/')) {
+        const index = await this._texture(`decal_face|${paint.id}`, () => tex(`chara/common/texture/decal_face/_decal_${paint.id}.tex`), 'png')
+          .catch(e => { this.warnings.push(`face paint ${paint.id}: ${e.message}`); return null; });
+        if (index !== null) mat.extras.decal = {texture: index, color: [...pc.slice(0, 3).map((x, c) => x * x * gain[c]), pc[3]], flip: paint.flip};
+      }
     } else if (m.shader === 'hair.shpk') {
       // Hair, tail, brows and lashes, as hair.shpk has it: mask alpha² × lerp(hair colour², highlight colour², t), t the
       // normal map's blue (saturate((b - 0.015) × 1.015)), when the character has highlights, × the vertex colour (1 on
@@ -303,7 +315,7 @@ class CharaBuilder extends GlbBuilder {
         const img = await tex(mask, CHARA_TEX_SIZE / 2), d = img.data, orm = new Uint8Array(d.length);
         for (let i = 0; i < d.length; i += 4) { orm[i] = 255; orm[i + 1] = Math.max(10, d[i + 1]); orm[i + 2] = 0; orm[i + 3] = 255; }
         return {orm: {...img, data: orm}, spec: null};
-      });
+      }, 0, true);
       this.extend(mat, 'KHR_materials_specular', {specularFactor: 1, specularColorFactor: [2, 2, 2]});
     } else if (m.shader.startsWith('character') && (table = colorTable(raw)) && (find('_id.tex') || norm)) {
       // Gear: each pixel's colour from the colour table (rows picked by the id texture: red / 17 the pair, green
@@ -442,6 +454,7 @@ class CharaBuilder extends GlbBuilder {
       if (nrm) attributes.NORMAL = this._add(nrm, 5126, 'VEC3', 34962);
       if (uv) attributes.TEXCOORD_0 = this._add(uv, 5126, 'VEC2', 34962);
       if (nrm && bin) attributes.TANGENT = this._add(tangents(nrm, bin, m.vc), 5126, 'VEC4', 34962);
+      if (arrays.uv1 && this.mats[matIndex[m.mat]]?.extras?.decal) attributes.TEXCOORD_1 = this._add(arrays.uv1, 5126, 'VEC2', 34962);  // the face paint's
       prims.push({attributes, indices: this._add(idx, 5123, 'SCALAR', 34963), material: matIndex[m.mat]});
     }
     if (!prims.length) return null;
@@ -543,6 +556,7 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   const b = new CharaBuilder(repo, {encodeImage, images}, colors, spec.features ?? ['a']);  // a: the brows
   b.race = r;
   b.shapes = spec.shapes ?? [];
+  b.facePaint = spec.facePaint ?? null;
   const sk = await skeleton(repo, race, face, hair);
 
   // Bones as nodes (local rest pose), joint i = node i.

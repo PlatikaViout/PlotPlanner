@@ -562,26 +562,47 @@ function charaShadowStep() {
     for (const [o, m] of swapped) { if (m) o.material = m; else o.visible = true; }
   }
 }
+/** The face paint's texture (chara.js puts its index in the face material's extras, beside the colour). */
+async function faceDecals(gltf) {
+  const mats = new Set();
+  gltf.scene.traverse(o => { if (o.isMesh) for (const m of [o.material].flat()) if (m.userData.decal) mats.add(m); });
+  for (const m of mats) {
+    const t = await gltf.parser.getDependency('texture', m.userData.decal.texture).catch(() => null);
+    if (!t) { delete m.userData.decal; continue; }
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true;
+    m.userData.decalMap = t;
+  }
+}
 function maskCharacter(root) {
   root.traverse(m => {
     if (!m.isMesh) return;
     for (const mat of [m.material].flat()) {
       if (mat.transparent) continue;
-      const before = mat.onBeforeCompile, key = mat.customProgramCacheKey, soft = !!mat.userData.soft;
+      const soft = !!mat.userData.soft;
+      if (soft && ![m.material].flat().some(x => x.transparent)) m.layers.enable(SKIN_LAYER);
+      if (mat.userData.charaMasked) continue;  // a material shared by several meshes: patched once
+      mat.userData.charaMasked = true;
+      const before = mat.onBeforeCompile, key = mat.customProgramCacheKey;
       const hair = mat.userData.shader === 'hair.shpk' && mat.anisotropy > 0;
       if (soft) mat.defines = {...mat.defines, CHARA_SKIN: ''};
       if (hair) mat.defines = {...mat.defines, CHARA_HAIR: HAIR_TANGENT};
+      const decal = soft && mat.userData.decalMap ? mat.userData.decal : null;  // (a mesh without the second UV set reads 0, 0: no paint)
       mat.onBeforeCompile = (sh, r) => {
         before.call(mat, sh, r);
         sh.uniforms.charaMask = CHARA_MASK;
+        if (decal) {  // face paint, as skin.shpk mixes it in (see chara.js): on the second UV set, after the colour map
+          sh.uniforms.decalMap = {value: mat.userData.decalMap}; sh.uniforms.decalColor = {value: new THREE.Vector4(...decal.color)};
+          sh.vertexShader = '#ifndef USE_UV1\nattribute vec2 uv1;\n#endif\nvarying vec2 vDecalUv;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n\tvDecalUv = uv1;');
+          sh.fragmentShader = 'uniform sampler2D decalMap;\nuniform vec4 decalColor;\nvarying vec2 vDecalUv;\n' + sh.fragmentShader.replace('#include <map_fragment>',
+            `#include <map_fragment>\n\tdiffuseColor.rgb = mix( diffuseColor.rgb, decalColor.rgb, texture2D( decalMap, ${decal.flip ? 'vec2( 1.0 - vDecalUv.x, vDecalUv.y )' : 'vDecalUv'} ).r * decalColor.a );`);
+        }
         sh.uniforms.sssPower = SSS_POWER;
         sh.fragmentShader = 'uniform float charaMask;\nlayout( location = 1 ) out highp vec4 skinInfo;\n' + (soft ? 'uniform float sssPower;\n' : '')
           + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;\n skinInfo = vec4( 0.0 );' + (soft ? SKIN_OUT : ''))
           .replace('#include <lights_physical_pars_fragment>', charaShading());  // built now: the lamp table and camera light are patched in after this point
       };
-      mat.customProgramCacheKey = () => 'charaMask9' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + key.call(mat);
+      mat.customProgramCacheKey = () => 'charaMask9' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + (decal ? 'Decal' + (decal.flip ? 'Flip' : '') : '') + key.call(mat);
       mat.needsUpdate = true;
-      if (soft && ![m.material].flat().some(x => x.transparent)) m.layers.enable(SKIN_LAYER);
     }
   });
 }
@@ -2526,7 +2547,10 @@ function setView(v) {
 function showCharacter() { if (chara.root) chara.root.visible = walking && view === 'third'; }
 /** Load the character once (built in the worker, cached in the browser like the furniture). */
 function prepCharacter(root) {
-  root.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });  // skinned: the rest-pose bounds don't follow the animation; shadows are redrawn only when furniture moves
+  root.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });
+  // Masks with no shading and no metal in them (chara.js extras.plainOrm): bound for roughness only, a texture unit
+  // each saved (skin with its lamps, shadows and face paint came to more than the 16 a GPU may have).
+  root.traverse(o => { if (o.isMesh) for (const m of [o.material].flat()) if (m.userData.plainOrm) { m.metalnessMap = null; m.metalness = 0; m.aoMap = null; } });  // skinned: the rest-pose bounds don't follow the animation; shadows are redrawn only when furniture moves
   maskCharacter(root);
   root.traverse(o => { if (o.isMesh && o.material?.isMeshStandardMaterial) { o.material.defines = {...o.material.defines, CHARA_FILL: ''}; o.material.needsUpdate = true; } });  // the camera light
 }
@@ -2542,6 +2566,7 @@ function loadCharacter() {
     const t1 = performance.now();
     const gltf = await parseGlb(buf);
     if (key !== JSON.stringify(charaSpec())) { chara.loading = null; return; }  // changed while loading: built again when shown
+    await faceDecals(gltf);
     prepCharacter(gltf.scene);
     chara.root = gltf.scene; chara.mixer = new THREE.AnimationMixer(gltf.scene); chara.actions = {}; chara.cur = null;
     for (const clip of gltf.animations) chara.actions[clip.name] = chara.mixer.clipAction(clip);

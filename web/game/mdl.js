@@ -116,7 +116,7 @@ const READ = {
   14: [4, (v, o, k) => half(v.getUint16(o + k * 2, true))],
   17: [8, (v, o, k) => v.getUint8(o + k)],  // 8 bytes: up to eight bone weights or indices
 };
-const KEEP = {0: ['pos', 3], 3: ['nrm', 3], 4: ['uv', 2], 7: ['col', 4]};  // usage -> [name, components kept]
+const KEEP = {0: ['pos', 3], 3: ['nrm', 3], 4: ['uv', 2], 6: ['bin', 4], 7: ['col', 4]};  // usage -> [name, components kept]; 6: the bitangent, w its handedness
 
 /** A mesh's bone weights and bone-table indices: {weights, joints} with `n` (4 or 8) per vertex, or null. */
 export function meshSkin(data, m, lod) {
@@ -131,12 +131,12 @@ export function meshSkin(data, m, lod) {
   return out.weights && out.joints ? out : null;
 }
 
-/** One mesh's arrays: {pos, nrm, uv, col} (Float32Array or null) and idx (Uint16Array). */
+/** One mesh's arrays: {pos, nrm, uv, bin, col} (Float32Array or null) and idx (Uint16Array). */
 export function meshArrays(data, m, lod) {
   const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  const out = {pos: null, nrm: null, uv: null, uv1: null, col: null};
+  const out = {pos: null, nrm: null, uv: null, uv1: null, bin: null, col: null};
   for (const {stream, offset, type, usage, usageIndex} of m.decl) {
-    if (!(usage in KEEP) || ((usage === 4 || usage === 7) && usageIndex !== 0)) continue;
+    if (!(usage in KEEP) || ((usage === 4 || usage === 6 || usage === 7) && usageIndex !== 0)) continue;
     const [name, keep] = KEEP[usage], [n, read] = READ[type];
     const base = lod.vtxOff + m.vbo[stream] + offset, stride = m.strides[stream];
     const k = Math.min(keep, n), arr = new Float32Array(m.vc * k);

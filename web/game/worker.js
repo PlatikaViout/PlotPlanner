@@ -12,7 +12,7 @@ import {decodeTex} from './textures.js';
 
 const FORMAT = 40;  // bump when the builder's output changes, so old cached files are not used
 const PREFIX = 'plot-planner-game/';
-const CHARA_FORMAT = 31;  // bump when chara.js output changes (characters only, the furniture cache stays)
+const CHARA_FORMAT = 33;  // bump when chara.js output changes (characters only, the furniture cache stays)
 let lib = null, store = null, version = null;
 const inflight = new Map();  // cache key -> Promise, so the same model asked for twice is built once
 
@@ -94,10 +94,12 @@ const OPS = {
     });
   },
   /** The renderer's own lookup textures (common/graphics/texture, named in the game's executable), raw:
-   *  attenuation: the lights' falloff table, 256 bytes over d² / range² (pointlighting.shpk g_SamplerAttenuation). */
+   *  attenuation: the lights' falloff table, 256 bytes over d² / range² (pointlighting.shpk g_SamplerAttenuation);
+   *  sssKernel: the skin blur's kernels, 32×64 RGBA half floats (a row per subsurface profile; see SSS_KERNEL). */
   async tables() {
     const raw = async path => { const d = await lib.repo.read(path); return d.subarray(new DataView(d.buffer, d.byteOffset).getUint32(0x1C, true) || 0x50); };
-    return {attenuation: (await raw('common/graphics/texture/-attenuation.tex')).slice(0, 256)};
+    return {attenuation: (await raw('common/graphics/texture/-attenuation.tex')).slice(0, 256),
+            sssKernel: (await raw('common/graphics/texture/-sss_kernel_ssst.tex')).slice(0, 32 * 64 * 8)};
   },
   async shell(spec) {
     // v: bump when the shells change but the furniture doesn't (2: apartments, which were built as a medium house).

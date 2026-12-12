@@ -237,6 +237,7 @@ import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {SMAAPass} from 'three/addons/postprocessing/SMAAPass.js';
 import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
+import {Pass, FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {RectAreaLightUniformsLib} from 'three/addons/lights/RectAreaLightUniformsLib.js';
@@ -389,7 +390,9 @@ THREE.ShaderChunk.aomap_fragment += `
 #if defined( STANDARD ) && defined( OPAQUE )
 if ( gameAO.on > 0.5 ) {
 	float gameOcc = texture2D( gameAO.map, gl_FragCoord.xy / vec2( textureSize( gameAO.map, 0 ) ) ).r;
+	#ifndef CHARA_FILL  // characters: their shader types (32 and up) are left out of the light passes' AO
 	reflectedLight.directDiffuse *= gameOcc; reflectedLight.directSpecular *= gameOcc;
+	#endif
 	reflectedLight.indirectDiffuse *= gameOcc * gameOcc; reflectedLight.indirectSpecular *= gameOcc * gameOcc;
 }
 #endif
@@ -401,19 +404,14 @@ const CHARA_MASK = {value: 1};
 // characters from the G-buffer by shader type, in the same form as Unreal's character shading):
 // - Skin: two specular lobes, 85% at the skin's roughness and 15% much sharper (roughness squared), the soft sheen
 //   on cheeks and nose. Its diffuse light is plain, softened afterwards by a screen-space blur (its "subsurface
-//   kernel", see SSS_SHADER).
+//   kernel", see SSS_KERNEL).
 // - Hair: the Marschner strand model (shift 0.035, lobe widths from the roughness, the same constants): a white
 //   shine (R), light passing through the strand, tinted by the hair colour (TT), and a second, coloured shine
 //   further down the strand (TRT). three.js's stretched highlight stood in for it before.
-// - Soft falloff: the game's light wraps round a character's forms (a lamp can't carve a face into hard planes there,
-//   however it's placed); plain physical light falls off sharply and sculpted cheeks into a V. CHARA_WRAP of the light
-//   reaches past the edge where it turns away.
-const CHARA_WRAP = 0.6;
-const charaShading = () => THREE.ShaderChunk.lights_physical_pars_fragment.replace('vec3 irradiance = dotNL * directLight.color;',
-  `vec3 irradiance = dotNL * directLight.color;
-	vec3 irradianceSoft = saturate( ( dot( geometryNormal, directLight.direction ) + ${CHARA_WRAP.toFixed(2)} ) / ${(1 + CHARA_WRAP).toFixed(2)} ) * directLight.color;  // soft falloff (CHARA_WRAP): the diffuse light only`)
-  // Only the matte light wraps: shine from a light behind the surface blew up at grazing angles (bright specks on the nose and along the jaw).
-  .replace('reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );', 'reflectedLight.directDiffuse += irradianceSoft * BRDF_Lambert( material.diffuseColor );').replace('void RE_Direct_Physical(', `
+// - No wrap: the game's light passes light characters with plain N·L, like everything else (a wrap of 0.6 stood in here,
+//   by eye). What softens skin is the skin blur; light through thin parts (ears, nose, from the shadow's depth) is not
+//   drawn yet.
+const charaShading = () => THREE.ShaderChunk.lights_physical_pars_fragment.replace('void RE_Direct_Physical(', `
 float hairG( float B, float t ) { return exp( - 0.5 * t * t / ( B * B ) ) / ( 2.5066283 * B ); }
 float hairF( float c ) { float x = 1.0 - c, x2 = x * x; return 0.046521 + 0.953479 * x2 * x2 * x; }
 vec3 hairMarschner( vec3 L, vec3 V, vec3 T, vec3 colour, float rough, float spec ) {
@@ -576,47 +574,114 @@ function maskCharacter(root) {
       mat.onBeforeCompile = (sh, r) => {
         before.call(mat, sh, r);
         sh.uniforms.charaMask = CHARA_MASK;
-        sh.fragmentShader = 'uniform float charaMask;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;' + (soft ? '\n#ifdef USE_MAP\n if ( charaMask == 0.0 ) gl_FragColor.a = - step( 0.875, texture2D( map, vMapUv ).a );  // skin, for the skin blur (SSS): the map\'s alpha over 0.75 says how much (not the scales or horns); under 0.5 is cut out\n#else\n if ( charaMask == 0.0 ) gl_FragColor.a = - 1.0;\n#endif' : ''))
+        sh.uniforms.sssPower = SSS_POWER;
+        sh.fragmentShader = 'uniform float charaMask;\nlayout( location = 1 ) out highp vec4 skinInfo;\n' + (soft ? 'uniform float sssPower;\n' : '')
+          + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;\n skinInfo = vec4( 0.0 );' + (soft ? SKIN_OUT : ''))
           .replace('#include <lights_physical_pars_fragment>', charaShading());  // built now: the lamp table and camera light are patched in after this point
       };
-      mat.customProgramCacheKey = () => 'charaMask7' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + key.call(mat);
+      mat.customProgramCacheKey = () => 'charaMask9' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + key.call(mat);
       mat.needsUpdate = true;
+      if (soft && ![m.material].flat().some(x => x.transparent)) m.layers.enable(SKIN_LAYER);
     }
   });
 }
+// What the skin writes. While the composer draws (charaMask 0): alpha -1 marks skin for the skin blur (the map's alpha
+// over 0.75: not the scales or horns; under 0.5 is cut out). In the skin pass (charaMask 2): the light the blur
+// spreads, as skin.shpk's LightDiffuse holds it (the lights' diffuse light without the colour; not the camera light
+// or the ambient light, added after the blur in game), with the depth; and the colour with how much the blur takes
+// (SubSurfacePower × the mask's blue, which the shine texture's red carries).
+const SKIN_OUT = `
+#ifdef USE_MAP
+ float skinCut = step( 0.875, texture2D( map, vMapUv ).a );
+#else
+ float skinCut = 1.0;
+#endif
+ if ( charaMask == 0.0 ) gl_FragColor.a = - skinCut;
+ if ( charaMask == 2.0 ) {
+#ifdef USE_SPECULAR_INTENSITYMAP
+	float sssMask = texture2D( specularIntensityMap, vSpecularIntensityMapUv ).r;
+#else
+	float sssMask = 0.6;
+#endif
+	vec3 skinLight = reflectedLight.directDiffuse;
+#ifdef CHARA_FILL
+	skinLight -= charaCamDiffuse;
+#endif
+	skinLight *= vec3( 1.0 + 0.08 * lamps.warmth, 1.0 - 0.01 * lamps.warmth, 1.0 - 0.2 * lamps.warmth );  // as the Warmth slider tints the picture
+	gl_FragColor = vec4( max( skinLight, 0.0 ) / max( material.diffuseColor, vec3( 1e-4 ) ), vViewPosition.z );
+	skinInfo = vec4( material.diffuseColor, skinCut * sssMask * sssPower );
+ }`;
 const isIn = (o, g) => { for (let p = o; p; p = p.parent) if (p === g) return true; return false; };
 const isChara = o => isIn(o, chara.root);
-// The game's skin blur (screen-space subsurface scattering): after lighting, it blurs the light on skin over a few
-// millimetres (its "subsurface kernel", sum-of-Gaussians widths in the ratio of its 40.07, 10.30 and 1.585: red
-// spreads furthest), which is what makes skin read soft instead of painted. Two passes, across and down, over the
-// skin pixels only (the skin writes alpha -1 while the composer draws), sized by the character's distance.
-const SSS_SHADER = {
-  uniforms: {tDiffuse: {value: null}, dir: {value: new THREE.Vector2(1, 0)}, px: {value: 0}, last: {value: 0}},
-  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 dir; uniform float px, last; varying vec2 vUv;
-// Skin's spread in metres per colour (red the widest), and how much of each colour is spread.
-const vec3 SIGMA = vec3( 0.0016, 0.0011, 0.0008 ), STRENGTH = vec3( 0.6, 0.5, 0.4 );
+// The game's skin blur (shader package 0xe6c2a79d, screen-space subsurface scattering, Jimenez's separable kind):
+// after the lights, it spreads the light on skin (LightDiffuse: the light only, not the colour, so the texture stays
+// sharp) across and then down, with the kernel of the skin's subsurface profile (-sss_kernel_ssst.tex, row 0: the
+// human profile; its 9-tap kernel, columns 13-21: weights per colour, red spreading furthest, and offsets 2(i/8)²).
+// One offset unit is SubSurfaceWidth × proj[0][0] × 0.01 / depth of the screen (at most 1/36; across × proj[0][0] /
+// proj[1][1]); a tap from other than skin, or (in part) from more than a few centimetres nearer or further, counts as
+// the centre; each pass mixes in the blurred light by SubSurfacePower × the mask's blue. The character is drawn once
+// more for it (SKIN_LAYER, charaMask 2: SKIN_OUT), then the light is blurred across (skinPass) and down (sssMix),
+// and the picture gets colour × (blurred − unblurred light).
+// SubSurfaceWidth and SubSurfacePower (ShaderTypeParameter) are set while the game runs: not known, set by eye.
+const SKIN_LAYER = 2, SSS_WIDTH = 1, SSS_POWER = {value: 1};
+const SSS_KERNEL = {w: Array.from({length: 9}, () => new THREE.Vector3()), o: new Array(9).fill(0), ready: false};
+function setSssKernel(raw) {
+  const h = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1), at = (x, c) => THREE.DataUtils.fromHalfFloat(h[(0 * 32 + x) * 4 + c]);
+  for (let i = 0; i < 9; i++) { SSS_KERNEL.w[i].set(at(13 + i, 0), at(13 + i, 1), at(13 + i, 2)); SSS_KERNEL.o[i] = at(13 + i, 3); }
+  SSS_KERNEL.ready = true;
+}
+const SSS_BLUR = (last) => `uniform sampler2D tDiffuse, tLight, tInfo${last ? ', tBlur' : ''}; uniform vec3 kw[ 9 ]; uniform float ko[ 9 ]; uniform vec2 dirScale; uniform float sw;
+varying vec2 vUv;
+bool isSkin( vec2 uv ) { return texture2D( tInfo, uv ).a > 0.0 && texture2D( tDiffuse, uv ).a < - 0.5; }
 void main() {
-	vec4 c = texture2D( tDiffuse, vUv );
-	float alpha = last > 0.5 ? 1.0 : c.a;
-	if ( c.a > - 0.5 || px <= 0.0 ) { gl_FragColor = vec4( c.rgb, alpha ); return; }
-	vec2 texel = 1.0 / vec2( textureSize( tDiffuse, 0 ) );
-	float reach = min( 3.0 * SIGMA.r * px, 40.0 );  // pixels
-	vec3 sum = c.rgb, wsum = vec3( 1.0 );
-	vec3 sig = max( SIGMA * px, vec3( 0.3 ) ), inv = 1.0 / ( 2.0 * sig * sig );
-	for ( int i = 1; i <= 8; i ++ ) {
-		float d = reach * float( i ) / 8.0;
-		vec3 w = exp( - d * d * inv );
+	vec4 col = texture2D( tDiffuse, vUv ), info = texture2D( tInfo, vUv ), c = texture2D( ${last ? 'tBlur' : 'tLight'}, vUv );
+	${last ? 'gl_FragColor = vec4( col.rgb, 1.0 );' : 'gl_FragColor = c;'}
+	if ( info.a <= 0.0 || col.a > - 0.5 ) return;
+	float z = c.a;
+	vec2 stp = dirScale * min( sw * 0.01 / z, 1.0 / 36.0 );
+	vec3 acc = c.rgb * kw[ 0 ];
+	for ( int i = 1; i < 9; i ++ ) {
 		for ( int s = - 1; s <= 1; s += 2 ) {
-			vec4 t = textureLod( tDiffuse, vUv + dir * texel * d * float( s ), 0.0 );
-			if ( t.a < - 0.5 ) { sum += t.rgb * w; wsum += w; }  // skin only: no bleed from hair, eyes or the room
+			vec2 uv = vUv + float( s ) * ko[ i ] * stp;
+			vec3 t = c.rgb;
+			if ( isSkin( uv ) ) { vec4 n = texture2D( ${last ? 'tBlur' : 'tLight'}, uv ); t = mix( n.rgb, c.rgb, clamp( abs( n.a - z ) * sw * 30.0, 0.0, 1.0 ) ); }
+			acc += kw[ i ] * t;
 		}
 	}
-	gl_FragColor = vec4( mix( c.rgb, sum / wsum, STRENGTH ), alpha );
-}`};
-const sssH = new ShaderPass(SSS_SHADER), sssV = new ShaderPass(SSS_SHADER);
-sssV.uniforms.dir.value.set(0, 1); sssV.uniforms.last.value = 1;
-composer.addPass(sssH); composer.addPass(sssV);
+	vec3 L = mix( c.rgb, acc, info.a );
+	${last ? 'gl_FragColor.rgb = col.rgb + info.rgb * ( L - texture2D( tLight, vUv ).rgb );' : 'gl_FragColor = vec4( L, z );'}
+}`;
+const sssUniforms = () => ({tDiffuse: {value: null}, tLight: {value: null}, tInfo: {value: null}, tBlur: {value: null},
+  kw: {value: SSS_KERNEL.w}, ko: {value: SSS_KERNEL.o}, dirScale: {value: new THREE.Vector2()}, sw: {value: 0}});
+const SSS_VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+class SkinLightPass extends Pass {
+  constructor() {
+    super(); this.needsSwap = false; this.width = SSS_WIDTH;
+    this.rt = new THREE.WebGLRenderTarget(1, 1, {count: 2, type: THREE.HalfFloatType});
+    this.blurRT = new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, depthBuffer: false});
+    this.quad = new FullScreenQuad(new THREE.ShaderMaterial({uniforms: sssUniforms(), vertexShader: SSS_VERT, fragmentShader: SSS_BLUR(false)}));
+    this._clear = new THREE.Color();
+  }
+  setSize(w, h) { this.rt.setSize(w, h); this.blurRT.setSize(w, h); }
+  render(renderer, writeBuffer, readBuffer) {
+    const bg = scene.background, layers = cam.layers.mask, mask = CHARA_MASK.value, ca = renderer.getClearAlpha();
+    renderer.getClearColor(this._clear);
+    for (const l of [...gameLights, ...spareRoot.children, sun, hemi, probe]) l.layers.enable(SKIN_LAYER);
+    scene.background = null; cam.layers.set(SKIN_LAYER); CHARA_MASK.value = 2;
+    renderer.setRenderTarget(this.rt); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(scene, cam);
+    scene.background = bg; cam.layers.mask = layers; CHARA_MASK.value = mask; renderer.setClearColor(this._clear, ca);
+    const u = this.quad.material.uniforms, p = cam.projectionMatrix.elements;
+    u.tDiffuse.value = readBuffer.texture; u.tLight.value = this.rt.textures[0]; u.tInfo.value = this.rt.textures[1];
+    u.sw.value = this.width * p[0]; u.dirScale.value.set(p[0] / p[5], 0);
+    renderer.setRenderTarget(this.blurRT); this.quad.render(renderer);
+    const m = sssMix.uniforms;
+    m.tLight.value = this.rt.textures[0]; m.tInfo.value = this.rt.textures[1]; m.tBlur.value = this.blurRT.texture;
+    m.sw.value = u.sw.value; m.dirScale.value.set(0, 1);
+  }
+}
+const skinPass = new SkinLightPass();
+const sssMix = new ShaderPass(new THREE.ShaderMaterial({uniforms: sssUniforms(), vertexShader: SSS_VERT, fragmentShader: SSS_BLUR(true)}));  // a material: a shader's uniforms would be copied, without the kernel
+composer.addPass(skinPass); composer.addPass(sssMix);
 const outputPass = new OutputPass(); outputPass.uniforms.toneAdj = {value: TONE};
 composer.addPass(outputPass);
 // Edge smoothing on the finished picture as well: multisampling smooths only the edges of triangles, so cut-out
@@ -803,7 +868,7 @@ const MAX_LAMPS = 128, LAMP_TEXELS = 6, ATT_ROWS = Math.ceil(256 / (4 * LAMP_TEX
 // with its falloff table (common/graphics/texture/-attenuation.tex, 256 steps over distance² / reach²: full strength
 // to half of that, then down to nothing), read from the game folder (setAttenuation) and kept in the lamp table's last
 // rows. Packed into one number, as three.js has a single decay: -(n · 1000 + F).
-THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace('float getDistanceAttenuation(', `struct LampTable { int count; sampler2D tex; float warmth; vec3 charaFill; float lightUnit; };
+THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace('float getDistanceAttenuation(', `struct LampTable { int count; sampler2D tex; float warmth; vec3 charaFill; float charaSpec; float lightUnit; };
 uniform LampTable lamps;
 float gameAttTexel( int i ) { vec4 v = texelFetch( lamps.tex, ivec2( ( i >> 2 ) % ${LAMP_TEXELS}, ${MAX_LAMPS} + ( i >> 2 ) / ${LAMP_TEXELS} ), 0 ); int c = i & 3; return c == 0 ? v.x : c == 1 ? v.y : c == 2 ? v.z : v.w; }
 float gameAttTable( float x ) {  // sampled as the game's linear filter does: texel centres at ( i + 0.5 ) / 256
@@ -836,7 +901,7 @@ function setAttenuation(bytes) {
 }
 function attTable(x) { const f = THREE.MathUtils.clamp(x * 256 - 0.5, 0, 255), i = Math.floor(f); return ATT_LUT[i] + (ATT_LUT[Math.min(i + 1, 255)] - ATT_LUT[i]) * (f - i); }
 setAttenuation(null);
-const LAMPS = {count: 0, tex: lampTex, warmth: 0, charaFill: new THREE.Color(0, 0, 0), lightUnit: 0.5};  // shared by every material (a plain object is not copied per material)
+const LAMPS = {count: 0, tex: lampTex, warmth: 0, charaFill: new THREE.Color(0, 0, 0), charaSpec: 0, lightUnit: 0.5};  // shared by every material (a plain object is not copied per material)
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.lamps = {value: LAMPS};
 // Environment reflection stops growing past a moderate angle: three.js's Fresnel lets a semi-gloss surface seen
 // edge-on mirror most of the room (the game's Dawntrail specular maps give paint and plaster roughness around 0.4),
@@ -1086,8 +1151,16 @@ for ( int i = 0; i < min( lamps.count, ${MAX_LAMPS} ); i ++ ) {
 }
 #endif
 #ifdef CHARA_FILL
-// The character's camera light (see CHARA_FILL): soft light from the viewer's side, on characters only.
-reflectedLight.indirectDiffuse += lamps.charaFill * BRDF_Lambert( material.diffuseColor ) * ( 0.5 + 0.5 * saturate( dot( geometryNormal, geometryViewDir ) ) );
+vec3 charaCamDiffuse = vec3( 0.0 );
+// The character's camera light (see CHARA_FILL), as skin.shpk's second pass has it: from 0.2 m above the camera, its
+// diffuse × (saturate(0.5 N·L + 0.3)² + 0.36), never quite dark and softest facing away, and its shine as a light's.
+{
+	vec3 camL = normalize( - geometryPosition + vec3( 0.0, 0.2, 0.0 ) );
+	float camN = dot( geometryNormal, camL );
+	charaCamDiffuse = lamps.charaFill * BRDF_Lambert( material.diffuseColor ) * ( pow2( saturate( 0.5 * camN + 0.3 ) ) + 0.36 );
+	reflectedLight.directDiffuse += charaCamDiffuse;  // not blurred: the skin pass takes it out again (SKIN_OUT)
+	reflectedLight.directSpecular += lamps.charaSpec * saturate( camN ) * BRDF_GGX( camL, geometryViewDir, geometryNormal, material );
+}
 #endif
 `;
 // Light model Classic only, up to ROOM_DIRECT (Game: below).
@@ -1112,9 +1185,9 @@ const GAME_LIGHT = Math.PI;
 // for everything keeps the lights' ratios as the game has them.
 // The game lights characters with a light of their own from the camera's side (the engine's CameraLight), so a face
 // stays readable under a ceiling light or in a dark room, where the room's own ambient light is weak. Light model
-// Game only (Classic's stronger ambient light does that job); the strength is matched by eye, then halved: at 0.35 the face
-// was lit so evenly from the front that it looked flat.
-const CHARA_FILL = 0.03 * GAME_LIGHT;  // the engine's own: InstanceParameter.CameraLight.DiffuseSpecular (LightDump, 0.03 0.03 0.03 0.034)
+// Game only (Classic's stronger ambient light does that job). Its strength is the engine's own:
+// InstanceParameter.CameraLight.DiffuseSpecular (LightDump: 0.03 0.03 0.03 0.034; z diffuse, w shine).
+const CHARA_FILL = 0.03 * GAME_LIGHT, CHARA_SPEC = 0.034 * GAME_LIGHT;
 // The room's ambient light follows the light level as the game's does: × (0.1 + 0.9 × level / 5), an ambient term in
 // the game's environment manager that LightDump shows at 0.1, 0.28, 0.64 and 1 for off, 1, 3 and 5. How strong the
 // ambient light, the reflections and the exposure are is set while the game runs (unknown so far): fitted to the
@@ -1190,7 +1263,7 @@ function applyLighting() {
   renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
   renderer.toneMappingExposure = lit ? (gm ? - GAME_EXPOSURE : EXPOSURE) : 1;  // negative: the game's tone curve
   LAMPS.warmth = lit ? +$('warmLvl').value + (lightModel === 'game' ? GAME_WARMTH : 0) : 0;
-  LAMPS.charaFill.setScalar(lit && gm ? CHARA_FILL : 0);
+  LAMPS.charaFill.setScalar(lit && gm ? CHARA_FILL : 0); LAMPS.charaSpec = lit && gm ? CHARA_SPEC : 0;
   $('lit').classList.toggle('on', lit); $('expoRow').hidden = !lit;
 }
 function setupGameLight(l, room) {
@@ -1322,7 +1395,7 @@ let game = null, gameSource = null;
 async function startGame(source, label) {
   const g = new GameClient();
   try { const {version} = await g.init(source); await g.textureSize(texSize); game?.close(); game = g;
-    g.tables().then(t => setAttenuation(t.attenuation)).catch(e => console.warn('the game\'s light falloff table', e)); gameSource = [source, label]; $('gameVer').textContent = version; $('gameVer').title = `Folder: ${label}`; }
+    g.tables().then(t => { setAttenuation(t.attenuation); setSssKernel(t.sssKernel); }).catch(e => console.warn('the game\'s light falloff table', e)); gameSource = [source, label]; $('gameVer').textContent = version; $('gameVer').title = `Folder: ${label}`; }
   catch (e) { g.close(); throw e; }
 }
 /** Ask for the game folder until one works (or reuse last visit's, where the browser allows). */
@@ -3530,7 +3603,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
-window.__v = {get together() { return together; }, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, composer, get shadows() { return shadows; }, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
+window.__v = {get together() { return together; }, skinPass, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, composer, get shadows() { return shadows; }, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
   toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
   // For testing: a fresh game reader (new code in game/*.js, no page reload) and your character built again from it.
   async rebuildCharacter() {
@@ -3909,22 +3982,15 @@ composer.render();  // compile the composer's own shaders now, while the scene i
   frameNo++;
   if (fxOn && vfxMats.size && fxInView()) softPass();
   charaShadowStep();
-  const skin = lit && !!chara.root?.visible;  // the skin blur runs in the composer, so it draws with the character in view
+  const skin = lit && !!chara.root?.visible && SSS_KERNEL.ready;  // the skin blur runs in the composer, so it draws with the character in view
   if (skin || aoPass.enabled) {  // and the ambient occlusion
-    sssH.enabled = sssV.enabled = skin;
-    if (skin)
-    {  // pixels per metre at the character's distance
-      const d = Math.max(0.1, cam.position.distanceTo(chara.root.getWorldPosition(_sssAt).setY(chara.root.position.y + 1.4)));
-      const p = renderer.getDrawingBufferSize(_sssSize).y / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) * d);
-      sssH.uniforms.px.value = sssV.uniforms.px.value = p;
-    }
+    skinPass.enabled = sssMix.enabled = skin;
     GAME_AO.on = aoPass.enabled ? 1 : 0; CHARA_MASK.value = 0;
     composer.render();
     CHARA_MASK.value = 1; GAME_AO.on = 0;
   } else renderer.render(scene, cam);
 })();
 
-const _sssAt = new THREE.Vector3(), _sssSize = new THREE.Vector2();
 
 // ---------- Together (together.js): what it needs from the editor ----------
 /** A friend's new item: built and put in, as placing one would (no undo step: it's theirs). */

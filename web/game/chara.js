@@ -127,6 +127,12 @@ const shown = (attributes, features, imcMask = 0x3FF) => attributes.every(a => {
   return !m || !!(imcMask >> (m[1].charCodeAt(0) - 97) & 1);
 });
 const toSrgb = c => Math.round(255 * Math.min(1, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
+const luma = c => 0.29891 * c[0] + 0.58661 * c[1] + 0.11448 * c[2];  // the game's weights (its shaders use these)
+const squared = c => c.slice(0, 3).map(x => x * x);
+// iris.shpk's material values: the white of the eye's colour (squared in the shader) and how far it takes on the skin
+// colour, from the first value at black skin to the second at white (0.3 and 0 on the eyes read).
+const C_SCLERA = 0x11C90091, C_SCLERA_TINT = 0x1A60F60E;
+const SKIN_SHINE_MAX = 1.5;  // the skin's shine map holds shine / this, so (0.7 + 0.8 × brightness) × mask can pass 1
 
 class CharaBuilder extends GlbBuilder {
   constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; this.shapes = []; }
@@ -163,7 +169,7 @@ class CharaBuilder extends GlbBuilder {
       try { mat.normalTexture = {index: await this.image(norm, 'normal')}; } catch (e) { this.warnings.push(`normal ${norm}: ${e.message}`); }
     }
     // The masks' maps: `make()` bakes {orm, spec} (each {width, height, data}) once for both textures.
-    const maps = (key, make) => {
+    const maps = (key, make, intensity = 0) => {
       let baked;
       const get = () => (baked ??= make());
       return Promise.all([
@@ -175,7 +181,10 @@ class CharaBuilder extends GlbBuilder {
           Object.assign(mat.pbrMetallicRoughness, {metallicFactor: 1, roughnessFactor: 1});
           mat.occlusionTexture = {index: orm};
         }
-        if (spec !== null) this.extend(mat, 'KHR_materials_specular', {specularColorTexture: {index: spec}});
+        // As a colour it scales the reflectance head-on only; as an intensity (its alpha × the factor) the whole
+        // highlight, grazing angles too, as the game's character passes scale theirs.
+        if (spec !== null) this.extend(mat, 'KHR_materials_specular', intensity ? {specularTexture: {index: spec}, specularFactor: intensity}
+                                                                               : {specularColorTexture: {index: spec}});
       });
     };
     // Mask-only maps (skin, hair): red shine, green roughness, `ao(px)` the shading.
@@ -220,15 +229,34 @@ class CharaBuilder extends GlbBuilder {
         if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this.image(base, 'rgb')};
         mat.pbrMetallicRoughness.baseColorFactor = [...f.slice(0, 3).map((x, c) => x * gain[c]), 1];
       }
-      mat.pbrMetallicRoughness.roughnessFactor = 0.55;
-      // The face's relief at half: the room's lamps are overhead, and at full strength they hollowed the cheeks.
-      if (mat.normalTexture && path.includes('/obj/face/')) mat.normalTexture.scale = 0.5;
-      await maskMaps(undefined, 0.45);  // the game's skin is barely shiny; at the mask's full shine it looked oiled
+      mat.pbrMetallicRoughness.roughnessFactor = 0.55;  // without a mask
+      // Roughness the mask's green; shine as skin.shpk's second pass scales it: the mask's red × the vertex colour's
+      // blue (1 over the face's skin) × (0.7 + 0.8 × the colour's brightness), on the whole highlight. The face's relief
+      // at full, as the game has it (the vertex colour's red, ~0 on the face, would flatten it toward the muscle setting).
+      if (mask) await maps(`${mask}|${base}|${norm}|skin|${f}|${lips}|${gain}`, async () => {
+        const img = await tex(mask, CHARA_TEX_SIZE / 2), d = img.data, n = d.length;
+        const bs = base ? await fit(base, img.width, img.height) : null, nm = norm ? await fit(norm, img.width, img.height) : null;
+        const lc = lips ? sq(lips) : null, orm = new Uint8Array(n), spec = new Uint8Array(n), al = [0, 0, 0];
+        for (let i = 0; i < n; i += 4) {
+          const nb = nm ? nm[i + 2] / 255 : 1, t = lips && nm ? nm[i + 3] / 255 * lips[3] : 0;
+          for (let c = 0; c < 3; c++) {
+            const b = bs ? bs[i + c] / 255 : 1, skin = b * b * (1 + nb * (f[c] - 1));
+            al[c] = gain[c] * (skin + (t ? (lc[c] - skin) * t : 0));
+          }
+          orm[i] = 255; orm[i + 1] = Math.max(10, d[i + 1]); orm[i + 2] = 0; orm[i + 3] = 255;
+          // The shine's colour channels are unused (an intensity reads only alpha): red carries the mask's blue, how
+          // much the skin blur takes (skin.shpk's G-buffer passes it on for the blur pass).
+          spec[i] = d[i + 2]; spec[i + 1] = spec[i + 2] = 255;
+          spec[i + 3] = Math.round(255 * Math.min(1, d[i] / 255 * (0.7 + 0.8 * luma(al)) / SKIN_SHINE_MAX));
+        }
+        return {orm: {...img, data: orm}, spec: {...img, data: spec}};
+      }, SKIN_SHINE_MAX);
       mat.extras.soft = true;  // lit through (the mask's blue): the viewer softens the light on it
     } else if (m.shader === 'hair.shpk') {
       // Hair, tail, brows and lashes, as hair.shpk has it: mask alpha² × lerp(hair colour², highlight colour², t), t the
-      // normal map's blue (saturate((b - 0.015) × 1.015)), when the character has highlights; cut out by the normal
-      // map's alpha. Its shine runs along the strands (anisotropic, as hair's highlights do).
+      // normal map's blue (saturate((b - 0.015) × 1.015)), when the character has highlights, × the vertex colour (1 on
+      // the hair read) × the material's g_DiffuseColor² (1.4², as the factor: light hair passes 1); cut out by the
+      // normal map's alpha. Its shine runs along the strands (anisotropic, as hair's highlights do).
       mat.pbrMetallicRoughness.roughnessFactor = 0.45;
       const hair = this.colors.hair, hl = this.colors.highlights ?? hair;
       if (norm) {
@@ -241,6 +269,7 @@ class CharaBuilder extends GlbBuilder {
           }
           return img;
         }, 'png')};
+        mat.pbrMetallicRoughness.baseColorFactor = [...squared(m.color), 1];
         // Brows and lashes are soft strokes, mostly under half opacity: blended. Hair is cut out. One-sided, as in the
         // game: hair is layered shells, and their back faces show through the gaps as dark panels.
         if (path.includes('/obj/face/')) mat.alphaMode = 'BLEND';
@@ -252,20 +281,29 @@ class CharaBuilder extends GlbBuilder {
         }
       }
     } else if (m.shader === 'iris.shpk') {
-      // As iris.shpk has it: texture² × lerp(1, eye colour², the mask's blue (the iris)). The white of the eye keeps
-      // the texture (the game tints it a little toward the skin colour, by material values not read here).
-      // Wet: smooth and shiny, so the room shows in it.
-      const eye = this.colors.eyes;
-      if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${mask}|iris|${eye}`, async () => {
+      // As iris.shpk has it: texture² × lerp(white, eye colour², the mask's blue (the iris)), the white of the eye
+      // being the material's colour² × lerp(1, skin colour², t), t from the material's pair by the skin's brightness;
+      // its second pass multiplies by g_DiffuseColor² (1.4², the factor). Roughness the mask's green (about 0.27 on
+      // the eyes read). Shine: by eye.
+      const eye = this.colors.eyes, skin = this.colors.skin.slice(0, 3).map(x => x * x);
+      const white = (m.constants.get(C_SCLERA) ?? [1, 1, 1]).map(x => x * x), [t0, t1] = m.constants.get(C_SCLERA_TINT) ?? [0, 0];
+      const ts = t0 + (t1 - t0) * luma(skin), sclera = white.map((w, c) => w * (1 + ts * (skin[c] - 1)));
+      if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${mask}|iris|${eye}|${sclera}`, async () => {
         const img = opaque(await tex(base)), d = img.data;
         const iris = mask ? await fit(mask, img.width, img.height) : null;
         for (let i = 0; i < d.length; i += 4) {
           const t = iris ? iris[i + 2] / 255 : 1;
-          for (let c = 0; c < 3; c++) d[i + c] = toSrgb((d[i + c] / 255) ** 2 * (1 + (eye[c] ** 2 - 1) * t));
+          for (let c = 0; c < 3; c++) d[i + c] = toSrgb((d[i + c] / 255) ** 2 * (sclera[c] + (eye[c] ** 2 - sclera[c]) * t));
         }
         return img;
       }, 'png')};
-      mat.pbrMetallicRoughness.roughnessFactor = 0.08;
+      mat.pbrMetallicRoughness.baseColorFactor = [...squared(m.color), 1];
+      mat.pbrMetallicRoughness.roughnessFactor = 0.08;  // without a mask
+      if (mask) await maps(`${mask}|iris`, async () => {
+        const img = await tex(mask, CHARA_TEX_SIZE / 2), d = img.data, orm = new Uint8Array(d.length);
+        for (let i = 0; i < d.length; i += 4) { orm[i] = 255; orm[i + 1] = Math.max(10, d[i + 1]); orm[i + 2] = 0; orm[i + 3] = 255; }
+        return {orm: {...img, data: orm}, spec: null};
+      });
       this.extend(mat, 'KHR_materials_specular', {specularFactor: 1, specularColorFactor: [2, 2, 2]});
     } else if (m.shader.startsWith('character') && (table = colorTable(raw)) && (find('_id.tex') || norm)) {
       // Gear: each pixel's colour from the colour table (rows picked by the id texture: red / 17 the pair, green
@@ -363,7 +401,7 @@ class CharaBuilder extends GlbBuilder {
       const m = info.meshes[i];
       if (SKIP.has(this.mats[matIndex[m.mat]]?.extras?.shader)) continue;  // shadow and face-paint overlays
       if (hide.some(h => info.materials[m.mat].endsWith(h))) continue;     // a part left off (gear's `hide`: material name endings)
-      const arrays = meshArrays(data, m, lod), {pos, nrm, uv} = arrays;
+      const arrays = meshArrays(data, m, lod), {pos, nrm, uv, bin} = arrays;
       let idx = arrays.idx;
       // The shape keys switched on (the face's chosen eye shape, nose, mouth…): their indices point at other vertices.
       for (const shape of info.shapes ?? []) {
@@ -389,7 +427,7 @@ class CharaBuilder extends GlbBuilder {
           const w = sk.weights[v * n + k];
           if (w) inf.push([joint(info.bones[table[sk.joints[v * n + k]]]), w]);
         }
-        if (deform) deformVertex(deform, inf, pos, nrm, v);
+        if (deform) deformVertex(deform, inf, pos, nrm, v, bin);
         inf.sort((a, b) => b[1] - a[1]); inf.length = Math.min(inf.length, 4);
         const total = inf.reduce((s, x) => s + x[1], 0) || 1;
         let left = 255;
@@ -403,6 +441,7 @@ class CharaBuilder extends GlbBuilder {
       this.accs[attributes.WEIGHTS_0].normalized = true;
       if (nrm) attributes.NORMAL = this._add(nrm, 5126, 'VEC3', 34962);
       if (uv) attributes.TEXCOORD_0 = this._add(uv, 5126, 'VEC2', 34962);
+      if (nrm && bin) attributes.TANGENT = this._add(tangents(nrm, bin, m.vc), 5126, 'VEC4', 34962);
       prims.push({attributes, indices: this._add(idx, 5123, 'SCALAR', 34963), material: matIndex[m.mat]});
     }
     if (!prims.length) return null;
@@ -443,19 +482,37 @@ async function imcEntry(repo, e, slot, variant) {
 }
 
 /** Moves vertex `v` (and turns its normal) by the deformer matrices of its bones, blended by weight. */
-function deformVertex(deform, inf, pos, nrm, v) {
+function deformVertex(deform, inf, pos, nrm, v, bin) {
   const total = inf.reduce((s, x) => s + x[1], 0);
   if (!total) return;
   const p = [0, 0, 0], q = [0, 0, 0], x = pos.slice(v * 3, v * 3 + 3), nx = nrm?.slice(v * 3, v * 3 + 3);
+  const bq = [0, 0, 0], bx = bin && [0, 1, 2].map(c => bin[v * 4 + c] * 2 - 1);
   for (const [j, w] of inf) {
     const m = deform[j] ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], f = w / total;
     for (let r = 0; r < 3; r++) {
       p[r] += f * (m[r * 4] * x[0] + m[r * 4 + 1] * x[1] + m[r * 4 + 2] * x[2] + m[r * 4 + 3]);
       if (nx) q[r] += f * (m[r * 4] * nx[0] + m[r * 4 + 1] * nx[1] + m[r * 4 + 2] * nx[2]);
+      if (bx) bq[r] += f * (m[r * 4] * bx[0] + m[r * 4 + 1] * bx[1] + m[r * 4 + 2] * bx[2]);
     }
   }
   pos.set(p, v * 3);
   if (nx) { const l = Math.hypot(...q) || 1; nrm.set(q.map(c => c / l), v * 3); }
+  if (bx) { const l = Math.hypot(...bq) || 1; bin.set(bq.map(c => (c / l + 1) / 2), v * 4); }
+}
+
+/** glTF tangents from the game's vertex data, as its vertex shaders build the frame: the stored bitangent B (×2 − 1,
+ *  w its handedness h) and T = h × cross(B, N); the normal map's green goes along B. three.js takes its bitangent as
+ *  cross(N, T) × w = h·w·B, and normalMap() flips the green, so w = −h. (Left to three.js, the frame was guessed from
+ *  the UVs, which turned the face's relief inside out: its stored frame runs the other way.) */
+function tangents(nrm, bin, n) {
+  const out = new Float32Array(n * 4);
+  for (let v = 0; v < n; v++) {
+    const N = nrm.subarray(v * 3, v * 3 + 3), B = [0, 1, 2].map(c => bin[v * 4 + c] * 2 - 1), h = bin[v * 4 + 3] > 0.5 ? 1 : -1;
+    let t = [h * (B[1] * N[2] - B[2] * N[1]), h * (B[2] * N[0] - B[0] * N[2]), h * (B[0] * N[1] - B[1] * N[0])], l = Math.hypot(...t);
+    if (l < 1e-6) { t = Math.abs(N[0]) < 0.9 ? [0, -N[2], N[1]] : [N[2], 0, -N[0]]; l = Math.hypot(...t) || 1; }  // no bitangent: any frame
+    out.set([t[0] / l, t[1] / l, t[2] / l, -h], v * 4);
+  }
+  return out;
 }
 
 /** Where a character material lives, from its name: `/mt_c0201h0195_hir_a.mtrl` is in

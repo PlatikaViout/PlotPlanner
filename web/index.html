@@ -830,7 +830,8 @@ function registerGlow(obj) {
   });
 }
 // The interior's own ambient light: the level's environment probe (spherical harmonics from the game's .amb).
-// It carries the warm fill the game adds everywhere: brighter from above, so ceilings and undersides stay dark.
+// It carries the warm fill the game adds everywhere. In a room lit by its ceiling lights it is brighter from below
+// (the lit floor), as the room's own cubemap is.
 const probe = new THREE.LightProbe(); probe.visible = false; scene.add(probe);
 let hasProbe = false;
 function setAmbient(sh) {
@@ -839,9 +840,11 @@ function setAmbient(sh) {
   // The terms the game's room composite uses: L0 and the three L1 terms (its ambient zones hold float4 × 3, one per
   // colour: the .amb's L2 terms are not used). The .amb is in the standard order (L0; L1 y, z, x; L2…) in the game's
   // own axes, y up: its L2 terms of a room lit from above stand in the ratio that order predicts (h1i2: 0.058 / 0.034
-  // = 1.7 against 1.73). The game's basis carries the Condon-Shortley sign (Y1-1 = -0.488 y, Y11 = -0.488 x); three.js's
-  // doesn't, so those two are negated. Checked against an in-game screenshot: the ceiling under the upper floor is dark.
-  probe.sh.coefficients.forEach((c, i) => c.set(...(i === 0 ? sh[0] : i === 1 || i === 3 ? (sh[i] ?? [0, 0, 0]).map(x => -x) : i === 2 ? (sh[2] ?? [0, 0, 0]) : [0, 0, 0])));
+  // = 1.7 against 1.73). Its basis is three.js's (no Condon-Shortley sign), so the terms go in as stored: h1i2's
+  // negative L1 y (brighter from below) has the same sign and per-channel trend as its cubemap's (+y face rgb² 0.27,
+  // −y face 0.56), and with it flipped the six in-game shots of 2026-12-12 had floors and counter tops 1.65× too
+  // bright and undersides about 2.4× too dark against the walls.
+  probe.sh.coefficients.forEach((c, i) => c.set(...(i < 4 ? (sh[i] ?? [0, 0, 0]) : [0, 0, 0])));
 }
 // Reflections: the room's own cubemap from the game (its EnvLocation .tex, a capture of the lit room), as the
 // scene's environment. It only gives reflections: the diffuse ambient stays the game's probe above (or the flat
@@ -1213,8 +1216,6 @@ const ROOM_DIRECT = 0.5;
 // that lights directly, and their reach shrinks with it, as the game works the reach out from the strength (LightDump
 // at off, 1, 3 and 5: strength × 0, 0.2, 0.6, 1, reach 0, 12.8, 22.1, 28.6 m). Placed lamps and glows stay as they are.
 const GAME_LIGHT = Math.PI;
-// With the lights at the game's strengths, the room's ambient light (its probe) is much weaker than the earlier
-// tuning had it: in game, at the darkest light level and at night, a room is lit almost only by its lamps.
 // Reflections are dimmed where little light falls, per pixel, as the game's room composite does (GAME_BG). One exposure
 // for everything keeps the lights' ratios as the game has them.
 // The game lights characters with a light of their own from the camera's side (the engine's CameraLight), so a face
@@ -1222,16 +1223,18 @@ const GAME_LIGHT = Math.PI;
 // Game only (Classic's stronger ambient light does that job). Its strength is the engine's own:
 // InstanceParameter.CameraLight.DiffuseSpecular (LightDump: 0.03 0.03 0.03 0.034; z diffuse, w shine).
 const CHARA_FILL = 0.03 * GAME_LIGHT, CHARA_SPEC = 0.034 * GAME_LIGHT;
-// The room's ambient light follows the light level as the game's does: × (0.1 + 0.9 × level / 5), an ambient term in
-// the game's environment manager that LightDump shows at 0.1, 0.28, 0.64 and 1 for off, 1, 3 and 5. How strong the
-// ambient light, the reflections and the exposure are is set while the game runs (unknown so far). Ambient and
-// reflections as the earlier tuning had them in its final picture (matched to in-game screenshots of a kitchen at
-// night, then tuned by eye, at its exposure of 2.5). The exposure keeps the mid-tones of the six clean in-game shots
-// (2026-12-12) where that tuning had them once the tone chain is the game's (gamma 1.12 in place of 1.32 overall):
-// 2.5 × 0.666.
-const GAME_EXPOSURE = 1.665, GAME_AMBIENT = 2.09 / 2.5, GAME_REFLECT = 0.67 / 2.5;
-// Windows (plane lights, by day): not in the game's units yet (planelighting.shpk not read), by eye as before.
-const GAME_WINDOW = 0.5 * 4.79 / 2.5;
+// The room's ambient light in the game's units. The room composite (0xcc18b55f) adds the zone's SH(n) × albedo² to the
+// light passes' sum with no 1/π, as the lights have none (GAME_LIGHT): × π here, where three.js's probe divides by it.
+// It follows the light level as the game's does: × (0.1 + 0.9 × level / 5), an ambient term in the game's environment
+// manager that LightDump shows at 0.1, 0.28, 0.64 and 1 for off, 1, 3 and 5. The zone's own scale (shRecipScale) is
+// set at run time and taken as 1: six in-game shots without ReShade (2026-12-12) put it at 1.0–1.2 against this form.
+// The exposure is fitted to those shots (the median brightness of their flat areas); the game's own (eye adaptation)
+// is set at run time.
+const GAME_EXPOSURE = 1.07, GAME_AMBIENT = Math.PI;
+// Reflections and windows are not in the game's units yet (the zones' reflection scale and offset are set at run
+// time; planelighting.shpk not read): by eye as the earlier tuning had them in its final picture, so they keep that
+// strength on screen whatever the exposure (÷ it; 0.67 and 2.4 at that tuning's tone chain and exposure of 2.5).
+const GAME_REFLECT = 0.446 / GAME_EXPOSURE, GAME_WINDOW = 1.595 / GAME_EXPOSURE;
 const lightModel = 'game';  // the earlier Classic model is gone from the menu; its code paths stay for now
 // Brightness (the Lighting panel, 0-5 like the game's light level) sets Room as the game's light level, in even steps;
 // everything else starts from LIGHT_DEFAULTS. All of them can be fine-tuned under Settings -> Lighting.

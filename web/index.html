@@ -388,12 +388,19 @@ for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.gameAO =
 THREE.ShaderChunk.lights_pars_begin += '\n#ifdef STANDARD\nstruct GameAO { sampler2D map; float on; };\nuniform GameAO gameAO;\n#endif\n';
 THREE.ShaderChunk.aomap_fragment += `
 #if defined( STANDARD ) && defined( OPAQUE )
+#ifdef CHARA_SKIN  // skin.shpk's second pass: the ambient light at 0.75
+reflectedLight.indirectDiffuse *= 0.75;
+#endif
 if ( gameAO.on > 0.5 ) {
 	float gameOcc = texture2D( gameAO.map, gl_FragCoord.xy / vec2( textureSize( gameAO.map, 0 ) ) ).r;
 	#ifndef CHARA_FILL  // characters: their shader types (32 and up) are left out of the light passes' AO
 	reflectedLight.directDiffuse *= gameOcc; reflectedLight.directSpecular *= gameOcc;
 	#endif
+	#ifdef CHARA_SKIN  // skin.shpk: AO^(1 - min(colour, 0.7)) on the ambient light (lighter skin shades less), AO on reflections
+	reflectedLight.indirectDiffuse *= pow( vec3( gameOcc ), 1.0 - min( material.diffuseColor, vec3( 0.7 ) ) ); reflectedLight.indirectSpecular *= gameOcc;
+	#else
 	reflectedLight.indirectDiffuse *= gameOcc * gameOcc; reflectedLight.indirectSpecular *= gameOcc * gameOcc;
+	#endif
 }
 #endif
 `;

@@ -336,18 +336,21 @@ composer.addPass(new RenderPass(scene, cam));
 // can't be copied out on Windows, Direct3D underneath), but drawn with each material's cut-out and sides: three.js
 // draws that pass with one material for all, hair strands and leaves as solid cards.
 // The game's setting here is "GTAO: Quality" (the user's SSAO_DX11 = 6), compute shader 0x1d6c9c2: Intel's XeGTAO with
-// the game's own changes. Its tunables are its cConstant0 (cb1 below), set while the game runs. Nobody has read them
-// yet (LightDump doesn't, ClientStructs has no struct for them), so until LightDump reads them (/lightdump ao) these
-// are Intel's published XeGTAO defaults: placeholders, and not the game's (its exe holds neither 1.457 nor 0.615).
+// the game's own changes. Its tunables are its cConstant0 (cb1 below), set while the game runs: read from the game's
+// memory by LightDump (/lightdump ao, 2026-12-13, 3440 × 1369, in the house; 15 identical copies, the game seen
+// rewriting them; ClientStructs has no struct for them). Not read by this shader: cb1[0].w 5, cb1[1].xy (−0.1, 0),
+// cb1[5].zw (1, 1).
 const GAME_GTAO = {
-  radius: 0.5,       // cb1[0].x: the reach in metres
-  farScale: 1.457,   // cb1[0].y: the reach × this from 2.5 m out, falling to × 0.25 at 0.5 m from the camera
-  falloff: 0.615,    // cb1[0].z: the outer part of the reach over which a sample's weight fades to nothing
-  distPower: 2.0,    // cb1[1].z: how the 3 steps of a slice bunch toward the centre
-  thin: 0,           // cb1[1].w: depth gaps to samples count × (1 + this): thin things in front occlude less
-  finalPower: 2.2,   // cb1[4].y
-  charaStretch: 0,   // cb1[5].x: more of that for samples on characters, seen from anything but a character
-  type7Stretch: 0,   // cb1[5].y: the same for the game's shader type 7; nothing in the editor is marked type 7 (unused)
+  radius: 1,         // cb1[0].x: the reach in metres
+  farScale: 3,       // cb1[0].y: the reach × this from 2.5 m out, falling to × 0.25 at 0.5 m from the camera
+  falloff: 0.43,     // cb1[0].z: the outer part of the reach over which a sample's weight fades to nothing
+  distPower: 3.04,   // cb1[1].z: how the 3 steps of a slice bunch toward the centre
+  thin: 1.5,         // cb1[1].w: depth gaps to samples count × (1 + this): thin things in front occlude less
+  finalPower: 2.48,  // cb1[4].y
+  charaStretch: 6,   // cb1[5].x: more of that for samples on characters, seen from anything but a character or type 7
+  type7Stretch: 30,  // cb1[5].y: the same for samples of the game's shader type 7 (marked in the normals pass by
+                     // userData.aoType7). Nothing in a house is: every housing material has g_ShaderID 0 (type 4 in the
+                     // G-buffer), so the path is the game's rule with nothing marked.
   // Not the game's: whether the further samples read the prefiltered depth as the game's do (GAME_GTAO_MIP_FRAG). Off:
   // without the game's 64-frame accumulation it showed as grain on plain walls (the headshots' wall: high-pass of the
   // AO × 5), and at the placeholder reach as a faint halo round a character half a metre from a wall: the prefilter
@@ -373,7 +376,7 @@ uniform highp sampler2D tMip1, tMip2, tMip3, tMip4;  // the prefiltered depth, h
 uniform float cameraNear;
 uniform float cameraFar;
 uniform vec4 ndcToView;  // cb1[3]: view-space x, y per unit depth = uv × .xy + .zw (uv from the bottom here)
-struct GameGTAO { float radius; float farScale; float falloff; float distPower; float thin; float finalPower; float charaStretch; bool mips; };
+struct GameGTAO { float radius; float farScale; float falloff; float distPower; float thin; float finalPower; float charaStretch; float type7Stretch; bool mips; };
 uniform GameGTAO gtao;
 #include <common>
 #include <packing>
@@ -412,18 +415,24 @@ float sampleDepth( ivec2 p, vec2 uv, int level ) {
 	else z = mipAt( tMip4, uv );
 	return z;
 }
-// The character flag: the normals pass writes alpha 0.5 on characters (the game: shader type 1, normal-map alpha >> 5
-// of 1, ids 32-63). Off the picture: not one (the game's ld reads 0 there).
-bool charaAt( ivec2 p ) { return all( greaterThanEqual( p, ivec2( 0 ) ) ) && all( lessThan( p, ivec2( resolution ) ) ) && texelFetch( tNormal, p, 0 ).a < 0.75; }
+// The shader type, as the game reads it from its normals' alpha (id >> 5): the normals pass writes alpha 0.5 on
+// characters (type 1, ids 32-63) and 0.25 on what the game draws as type 7 (ids 224-255), 1 on the rest. Off the
+// picture: 0 (the game's ld reads 0 there).
+int typeAt( ivec2 p ) {
+	if ( any( lessThan( p, ivec2( 0 ) ) ) || any( greaterThanEqual( p, ivec2( resolution ) ) ) ) return 0;
+	float a = texelFetch( tNormal, p, 0 ).a;
+	return a < 0.375 ? 7 : a < 0.75 ? 1 : 0;
+}
 // One sample [213-305 for the first step]: its place, its weight by distance in 3D with the depth gap stretched
-// (thin compensation, and more on a character seen from anything else), and the horizon it raises, lerped from the
-// slice's low horizon by that weight in angle (Intel's code lerps the cosines and names this as better but dearer).
-float horizon( float hc, float lowAngle, ivec2 pix, vec2 off, int level, vec3 P, vec3 V, bool charaTerm, float falloffMul, float falloffAdd ) {
+// (thin compensation, and more on a character or type 7 seen from anything but those two [150-155, 214-235]), and the
+// horizon it raises, lerped from the slice's low horizon by that weight in angle (Intel's code lerps the cosines and
+// names this as better but dearer).
+float horizon( float hc, float lowAngle, ivec2 pix, vec2 off, int level, vec3 P, vec3 V, bool typeTerm, float falloffMul, float falloffAdd ) {
 	ivec2 p = pix + ivec2( off );
 	vec2 uv = ( vec2( pix ) + 0.5 + off ) / resolution;
 	vec3 d = viewAt( uv, sampleDepth( p, uv, level ) ) - P;
 	float stretch = 1.0 + gtao.thin;
-	if ( charaTerm ) { if ( charaAt( p ) ) stretch += gtao.charaStretch; }
+	if ( typeTerm ) { int t = typeAt( p ); stretch += t == 1 ? gtao.charaStretch : t == 7 ? gtao.type7Stretch : 0.0; }
 	float w = saturate( length( vec3( d.xy, d.z * stretch ) ) * falloffMul + falloffAdd );
 	float shc = clamp( dot( normalize( d ), V ), - 1.0, 1.0 );
 	return max( hc, cos( mix( lowAngle, acos( shc ), w ) ) );
@@ -447,9 +456,10 @@ void main() {
 	// The reach [143-153]: radius × lerp(0.25, farScale, by distance 0.5 to 2.5 m), and the weight's fade.
 	float R = gtao.radius * mix( 0.25, gtao.farScale, saturate( ( P.z - 0.5 ) * 0.5 ) );
 	float falloffMul = - 1.0 / ( gtao.falloff * R ), falloffAdd = R * ( 1.0 - gtao.falloff ) / ( gtao.falloff * R ) + 1.0;
-	// Characters as samples stretch only for a centre that isn't one [154-161] (and the samples' flags aren't read while
-	// that stretch is 0).
-	bool charaTerm = gtao.charaStretch > 0.0 && ! charaAt( pix );
+	// Characters and type 7 as samples stretch only for a centre that is neither [150-155] (and the samples' types
+	// aren't read while both stretches are 0).
+	int centreType = typeAt( pix );
+	bool typeTerm = ( gtao.charaStretch > 0.0 || gtao.type7Stretch > 0.0 ) && centreType != 1 && centreType != 7;
 	// The reach in pixels (cb1[4].z: a pixel's size at depth 1) [162-166], a small term while it's under 10 px, and
 	// the nearest step 1.3 px out (no use sampling the centre).
 	float sr = R / ( P.z * ndcToView.x / resolution.x );
@@ -475,8 +485,8 @@ void main() {
 			float stepNoise = fract( noise.y + float( slice + j * 3 ) * 0.6180339887498948 );
 			vec2 at = ( pow( ( float( j ) + stepNoise ) / 3.0, gtao.distPower ) + minS ) * omega, off = roundEven( at );
 			int level = gtao.mips ? min( int( floor( clamp( log2( length( at ) ) - 3.3, 0.0, 5.0 ) + 0.5 ) ), 4 ) : 0;
-			hc0 = horizon( hc0, low0, pix, off, level, P, V, charaTerm, falloffMul, falloffAdd );
-			hc1 = horizon( hc1, low1, pix, - off, level, P, V, charaTerm, falloffMul, falloffAdd );
+			hc0 = horizon( hc0, low0, pix, off, level, P, V, typeTerm, falloffMul, falloffAdd );
+			hc1 = horizon( hc1, low1, pix, - off, level, P, V, typeTerm, falloffMul, falloffAdd );
 		}
 		// XeGTAO's visibility over the slice [479-511]: the arcs from the normal to each horizon, by the projected
 		// normal's length (lerped 5% toward 1). No clamp of the horizons to n ± 90°: Intel's is switched off, and the game's too.
@@ -547,13 +557,14 @@ class CutAO extends GTAOPass {
     super.renderPass(renderer, material, target, clearColor, clearAlpha);
   }
   normalFor(m) {  // view-space normals, as GTAO's own pass draws them, with the material's cut-out
-    // Characters write alpha 0.5 (the game's main pass reads their shader type from its normal map's alpha), still
+    // The shader type in the alpha (the game's main pass reads it from its normals' alpha, see typeAt): characters
+    // 0.5 (type 1), what the game draws as type 7 0.25 (materials marked userData.aoType7), the rest 1; all still
     // drawn as opaque. No blending: three.js sets an opaque material's alpha to 1.
-    const chara = m.defines?.CHARA_FILL !== undefined;
-    const cut = m.alphaTest > 0 && m.map ? m.map : null, key = (cut?.uuid ?? '') + '|' + (m.alphaTest || 0) + '|' + m.side + '|' + chara;
+    const type = m.defines?.CHARA_FILL !== undefined ? 1 : m.userData?.aoType7 ? 7 : 0;
+    const cut = m.alphaTest > 0 && m.map ? m.map : null, key = (cut?.uuid ?? '') + '|' + (m.alphaTest || 0) + '|' + m.side + '|' + type;
     let nm = (this.cutMats ??= new Map()).get(key);
     if (!nm) {
-      this.cutMats.set(key, nm = new THREE.MeshNormalMaterial({side: m.side, blending: THREE.NoBlending, opacity: chara ? 0.5 : 1}));
+      this.cutMats.set(key, nm = new THREE.MeshNormalMaterial({side: m.side, blending: THREE.NoBlending, opacity: type === 1 ? 0.5 : type === 7 ? 0.25 : 1}));
       if (cut) {
         nm.defines = {USE_UV: ''};
         nm.onBeforeCompile = sh => {
@@ -590,17 +601,31 @@ class CutAO extends GTAOPass {
 // 16 and 4 it showed as a speckled grain up close. (The game's: two 3 × 3 edge-aware passes and 64 frames.)
 const aoPass = new CutAO(scene, cam, innerWidth, innerHeight, undefined, undefined, {radius: 8, rings: 2, samples: 32});
 // The game uses its occlusion light by light (room composite 0xcc18b55f, pointlighting.shpk and the other light passes):
-// each light × min(its shadows, AO) (pointlighting_0049.asm 466-516, and the same in the spot and plane light passes),
-// the ambient light and reflections × AO², glow not at all (all × the material's g_SSAOMask, 1 on the housing
-// materials read). So the AO is worked out first, before the scene is drawn (normals and depth, GTAO, denoise), and
-// every lit opaque material reads it at its own pixel (GAME_AO, in lights_fragment_begin: see GAME_OCC_LIGHTS), in
-// place of laying it over the finished picture (which darkened glows and lit surfaces alike, at 0.85 by eye).
+// the lights that take it × min(their shadows, lerp(1, AO, mask)) (pointlighting_0049.asm 466-516, and the same in the
+// spot and plane light passes; which lights take it: GAME_OCC_LIGHTS), the ambient light and reflections
+// × lerp(1, AO², mask) (0xcc18b55f_0001.asm 419-430), glow not at all. The mask is the material's g_SSAOMask (GAME_MAT).
+// So the AO is worked out first, before the scene is drawn (normals and depth, GTAO, denoise), and every lit opaque
+// material reads it at its own pixel (GAME_AO, in lights_fragment_begin: see GAME_OCC_LIGHTS), in place of laying it
+// over the finished picture (which darkened glows and lit surfaces alike, at 0.85 by eye).
 aoPass.output = GTAOPass.OUTPUT.Off; aoPass.needsSwap = false;
 aoPass.enabled = localStorage.getItem('ssao') !== '0';
 composer.insertPass(aoPass, 0);
-const GAME_AO = {map: aoPass.pdRenderTarget.texture, on: 0};  // on only while the composer draws (this frame's AO)
-for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.gameAO = {value: GAME_AO};
-THREE.ShaderChunk.lights_pars_begin += '\n#ifdef STANDARD\nstruct GameAO { sampler2D map; float on; };\nuniform GameAO gameAO;\n#endif\n';
+// zone: the ambient zone's own SSAO mask, which the room composite multiplies into the ambient light's (cb2[zone × 12 + 15].y,
+// AMBIENT_LIGHT_ARRAY param[].ssaoMask, 0xcc18b55f_0001.asm 419-425). Set while the game runs: no file holds it (the
+// house's .amb, .envb and lgb don't), and LightDump doesn't read it yet. 0.5 is fitted, not the game's: with the game's
+// GTAO constants, masks and light rule in, the six reference shots matched best near it (ΔE kitchen_aura 5.64 at 1,
+// 3.82 at 0.5, 3.71 at 0; frontdoor_aura 4.01, 3.32, 3.78; headshot_aura 2.24, 1.85, 1.97). See tools/PLAN fudge ledger.
+const GAME_AO = {map: aoPass.pdRenderTarget.texture, on: 0, zone: 0.5};  // on only while the composer draws (this frame's AO)
+// The AO mask of the material being drawn (its glb extras: g_SSAOMask, and g_MultiSSAOMask for the second layer of a
+// two-layer material; see game/build.js), 1 where it has none (characters, the editor's own). One uniform shared by
+// every material, set from each material just before it draws (onBeforeRender): three.js uploads a material's
+// uniforms whenever the material changes, so each draw sees its own, with no shader of its own per value.
+const GAME_MAT = {mask: 1, multi: 1};
+for (const id of ['standard', 'physical']) Object.assign(THREE.ShaderLib[id].uniforms, {gameAO: {value: GAME_AO}, gameMat: {value: GAME_MAT}});
+THREE.MeshStandardMaterial.prototype.onBeforeRender = function () {
+  GAME_MAT.mask = this.userData.ssaoMask ?? 1; GAME_MAT.multi = this.userData.ssaoMaskMulti ?? GAME_MAT.mask;
+};
+THREE.ShaderChunk.lights_pars_begin += '\n#ifdef STANDARD\nstruct GameAO { sampler2D map; float on; float zone; };\nuniform GameAO gameAO;\nstruct GameMat { float mask; float multi; };\nuniform GameMat gameMat;\n#endif\n';
 // gameOcc: the AO at this pixel, read once at the top of lights_fragment_begin (GAME_OCC_LIGHTS). Shaders built
 // before that patch (the stand-in reflections' room, pmrem below) have none.
 THREE.ShaderChunk.aomap_fragment += `
@@ -612,8 +637,8 @@ reflectedLight.indirectDiffuse *= 0.75;
 if ( gameAO.on > 0.5 ) {
 	#ifdef CHARA_SKIN  // skin.shpk: AO^(1 - min(colour, 0.7)) on the ambient light (lighter skin shades less), AO on reflections
 	reflectedLight.indirectDiffuse *= pow( vec3( gameOcc ), 1.0 - min( material.diffuseColor, vec3( 0.7 ) ) ); reflectedLight.indirectSpecular *= gameOcc;
-	#else
-	reflectedLight.indirectDiffuse *= gameOcc * gameOcc; reflectedLight.indirectSpecular *= gameOcc * gameOcc;
+	#else  // the room composite: lerp(1, AO², the ambient zone's SSAO mask × the material's) (GAME_AO.zone)
+	reflectedLight.indirectDiffuse *= mix( 1.0, gameOcc * gameOcc, gameMask * gameAO.zone ); reflectedLight.indirectSpecular *= mix( 1.0, gameOcc * gameOcc, gameMask * gameAO.zone );
 	#endif
 }
 #endif
@@ -1192,6 +1217,7 @@ for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.lamps = 
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.charaSh = {value: CHARA_SH};
 const FLOOR_CLIP = Object.fromEntries([0, 1, 2, 3].flatMap(k => [[`v${k}`, new THREE.Vector3(1e9, 0, 0)], [`b${k}`, new THREE.Vector2(-1e9, 1e9)]]));
 FLOOR_CLIP.spec = new THREE.Vector4(1, 1, 1, 1);  // the shadow lamps' "specular highlights" switch (lampsStep)
+FLOOR_CLIP.ao = new THREE.Vector4(1, 1, 1, 1);  // whether they take the AO (gameTakesAO, GAME_OCC_LIGHTS)
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.floorClip = {value: FLOOR_CLIP};
 // The room composite (shpk 0xcc18b55f) on game background materials (GAME_BG):
 // - Reflections are dimmed where little light falls: × (0.35 + 0.65 × saturate(r + g + b of the direct light that
@@ -1252,7 +1278,7 @@ float charaShadowAt( sampler2D map, vec2 tile, mat4 m, vec2 nf, vec3 pos, vec3 n
 // Each floor's ceiling lights reach a band of heights, as in game: from the underside of their own floor up to the floor
 // above (floorBands). The shadow lamps' bands, matched by place in the world (not the view: from the camera's last
 // frame the match missed while it moved, and those lights lit and shadowed below the line); the lamp table carries its own.
-struct FloorClip { vec3 v0; vec2 b0; vec3 v1; vec2 b1; vec3 v2; vec2 b2; vec3 v3; vec2 b3; vec4 spec; };
+struct FloorClip { vec3 v0; vec2 b0; vec3 v1; vec2 b1; vec3 v2; vec2 b2; vec3 v3; vec2 b3; vec4 spec; vec4 ao; };
 uniform FloorClip floorClip;
 vec3 worldPoint( vec3 viewPos ) { return transpose( mat3( viewMatrix ) ) * ( viewPos - viewMatrix[ 3 ].xyz ); }
 float worldHeight( vec3 viewPos ) { return worldPoint( viewPos ).y; }
@@ -1264,9 +1290,12 @@ float inBand( vec2 band, float y ) { return smoothstep( band.x - 0.01, band.x + 
 	else if ( distance( worldPoint( place ), floorClip.v3 ) < 0.05 ) light.color *= inBand( floorClip.b3, worldHeight( geometryPosition ) );
 // Whether a shadow lamp makes highlights (the game's per-light switch; most placed lamps don't).
 #define FLOOR_SPEC( place ) ( distance( worldPoint( place ), floorClip.v0 ) < 0.05 ? floorClip.spec.x : distance( worldPoint( place ), floorClip.v1 ) < 0.05 ? floorClip.spec.y : distance( worldPoint( place ), floorClip.v2 ) < 0.05 ? floorClip.spec.z : distance( worldPoint( place ), floorClip.v3 ) < 0.05 ? floorClip.spec.w : 1.0 )
+// A shadow lamp's AO: gameOccDirect if it takes the AO, else none (GAME_OCC_LIGHTS); a light not matched takes it.
+#define FLOOR_OCC( place ) ( ( distance( worldPoint( place ), floorClip.v0 ) < 0.05 ? floorClip.ao.x : distance( worldPoint( place ), floorClip.v1 ) < 0.05 ? floorClip.ao.y : distance( worldPoint( place ), floorClip.v2 ) < 0.05 ? floorClip.ao.z : distance( worldPoint( place ), floorClip.v3 ) < 0.05 ? floorClip.ao.w : 1.0 ) > 0.5 ? gameOccDirect : 1.0 )
 #else
 #define FLOOR_CLIP_VIEW( light, place )
 #define FLOOR_SPEC( place ) 1.0
+#define FLOOR_OCC( place ) gameOccDirect
 #endif
 `;
 // The earlier soft shadows (localStorage shadowFilter = 'soft'). three.js samples a point shadow on a fixed 3 × 3 grid,
@@ -1411,10 +1440,12 @@ for ( int i = 0; i < min( lamps.count, ${MAX_LAMPS} ); i ++ ) {
 	la *= inBand( lpD.yz, lampY );
 	charaVis = 1.0;
 	CHARA_SHADE_WORLD( lpA.xyz )
-	lampLight.color = lpB.rgb * la * min( charaVis, gameOccDirect );  // no house shadow: min(the character's, AO) (GAME_OCC_LIGHTS)
+	// No house shadow: min(the character's, AO) for a lamp that takes the AO (lpD.w + 2, see lampsStep), the
+	// character's alone for one that doesn't (GAME_OCC_LIGHTS).
+	lampLight.color = lpB.rgb * la * min( charaVis, lpD.w > 1.5 ? gameOccDirect : 1.0 );
 	vec3 spec0 = reflectedLight.directSpecular;
 	RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
-	if ( lpD.w < 0.5 ) reflectedLight.directSpecular = spec0;  // the light's "specular highlights" switch off: light, no shine
+	if ( mod( lpD.w, 2.0 ) < 0.5 ) reflectedLight.directSpecular = spec0;  // the light's "specular highlights" switch off: light, no shine
 }
 #endif
 #ifdef CHARA_FILL
@@ -1431,28 +1462,45 @@ vec3 charaCamDiffuse = vec3( 0.0 );
 #endif
 `;
 // GAME_OCC_LIGHTS: the AO on the lights as the game's light passes have it (pointlighting_0049.asm 466-516, the same
-// in spotlighting and planelighting): each light × the least of its shadows and the AO, not their product, so a face
-// in a shadow by a contact isn't darkened twice. A shadow lamp's shadows are the house's and the character's (the
-// game's static and dynamic maps, min_sat at 501, then min with the AO at 514; charaVis here, CHARA_SHADE_*); a light
-// without a shadow: × AO. Characters (shader type 1, normal-map alpha >> 5 of 1: ids 32-63) are left out of the AO.
+// in spotlighting and planelighting): a light that takes it × the least of its shadows and lerp(1, AO, mask) (507-514),
+// not their product, so a face in a shadow by a contact isn't darkened twice; the mask is the material's g_SSAOMask
+// (GAME_MAT). A shadow lamp's shadows are the house's and the character's (the game's static and dynamic maps,
+// min_sat at 501; charaVis here, CHARA_SHADE_*). Characters (shader type 1, normal-map alpha >> 5 of 1: ids 32-63) are
+// left out of the AO.
+// Which lights take it: the light pass the game picks by its scene key ApplyOmniShadow (ffxiv_dx11.exe 0x1402c6e80).
+// A light with no shadows, or with the character's only, takes the AO; one with shadows from objects takes its shadow
+// alone, unless it has the SSAO flag too (LightFlags 0x20, the scene file's +85: the Map_SSAO passes). So
+// takesAO = SSAO flag || no shadows from objects (gameTakesAO): the house's ceiling lights take it (both flags), the
+// windows don't (shadows from objects, no SSAO flag), and of the furniture lamps those without shadows from objects
+// (the Glade Lantern, the kitchen pendant) do and those with them (candles, braziers) don't, whether or not they are
+// one of the editor's shadow lamps (the game's would hold a shadow slot). Lights with no game data take it.
+// The lamp table carries it per lamp (lampsStep), the shadow lamps per light matched by place (FLOOR_OCC, as
+// FLOOR_SPEC); the editor's spot and directional lights have no game data (the game's spots are in the lamp table)
+// and take it; its area lights are all windows (planeLights) and don't.
 // The AO is read once, here at the top, at most 1 (the AO target holds up to 1.5, see GAME_GTAO_FRAG; the game's
 // light passes take min(…, 1) or min with a shadow); the ambient light and reflections take it in aomap_fragment.
+// The mask: for a two-layer material lerp(g_SSAOMask, g_MultiSSAOMask, saturate(vertex alpha)) (bg_0188.asm 284-288),
+// where the editor has that alpha (layerMaterial: GAME_LAYERS); elsewhere g_SSAOMask (two-layer materials whose
+// layers name the same textures have no vertex alpha here).
 {
   let chunk = THREE.ShaderChunk.lights_fragment_begin, n = 0;
   chunk = chunk.replace(/(#if defined\( USE_SHADOWMAP \) && \( UNROLLED_LOOP_INDEX < NUM_(POINT|SPOT|DIR)_LIGHT_SHADOWS \)\n\s*\w+ = \w+\[ i \];\n\s*directLight\.color \*= )(.+ : 1\.0);\n(\s*)#endif/g,
-    (m, head, kind, shadow, ind) => {  // the character's shadow on the shadow lamps (point lights) only
-      const chara = kind === 'POINT'; n++;
-      return `${head}min( ${chara ? `min( ${shadow}, charaVis )` : shadow}, gameOccDirect );\n${ind}#else\n${ind}directLight.color *= ${chara ? 'min( charaVis, gameOccDirect )' : 'gameOccDirect'};\n${ind}#endif`;
+    (m, head, kind, shadow, ind) => {  // the character's shadow and the light's own AO rule on the shadow lamps (point lights) only
+      const chara = kind === 'POINT', occ = chara ? 'FLOOR_OCC( pointLight.position )' : 'gameOccDirect'; n++;
+      return `${head}min( ${chara ? `min( ${shadow}, charaVis )` : shadow}, ${occ} );\n${ind}#else\n${ind}directLight.color *= ${chara ? `min( charaVis, ${occ} )` : occ};\n${ind}#endif`;
     });
   if (n !== 3) console.warn(`three.js light chunk changed: AO on ${n} of 3 kinds of shadowed lights`);
-  if (chunk.includes('rectAreaLight = rectAreaLights[ i ];')) chunk = chunk.replace('rectAreaLight = rectAreaLights[ i ];', 'rectAreaLight = rectAreaLights[ i ];\n\t\trectAreaLight.color *= gameOccDirect;');
-  else console.warn('three.js light chunk changed: no AO on area lights');
-  THREE.ShaderChunk.lights_fragment_begin = `float gameOcc = 1.0, gameOccDirect = 1.0, charaVis = 1.0;
+  THREE.ShaderChunk.lights_fragment_begin = `float gameOcc = 1.0, gameOccDirect = 1.0, gameMask = 1.0, charaVis = 1.0;
 #define GAME_OCC
 #if defined( STANDARD ) && defined( OPAQUE )
+#ifdef GAME_LAYERS
+gameMask = mix( gameMat.mask, gameMat.multi, saturate( vLayerBlend ) );
+#else
+gameMask = gameMat.mask;
+#endif
 if ( gameAO.on > 0.5 ) gameOcc = min( texture2D( gameAO.map, gl_FragCoord.xy / vec2( textureSize( gameAO.map, 0 ) ) ).r, 1.0 );
 #ifndef CHARA_FILL
-gameOccDirect = gameOcc;
+gameOccDirect = mix( 1.0, gameOcc, gameMask );
 #endif
 #endif
 ` + chunk;
@@ -1770,7 +1818,8 @@ function layerMaterial(mesh, L) {
     Object.assign(sh.uniforms, uni);
     sh.vertexShader = 'attribute vec2 layerUv; attribute float layerBlend; varying vec2 vLayerUv; varying float vLayerBlend;\n' +
       sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n vLayerUv = layerUv; vLayerBlend = layerBlend;');
-    sh.fragmentShader = 'uniform sampler2D layerMap, layerNormal, layerOrm; varying vec2 vLayerUv; varying float vLayerBlend;\n' + sh.fragmentShader
+    // GAME_LAYERS: the AO mask is lerped by the blend weight too (GAME_OCC_LIGHTS).
+    sh.fragmentShader = '#define GAME_LAYERS\nuniform sampler2D layerMap, layerNormal, layerOrm; varying vec2 vLayerUv; varying float vLayerBlend;\n' + sh.fragmentShader
       .replace('#include <map_fragment>', `#ifdef USE_MAP
            vec4 sampledDiffuseColor = mix( texture2D( map, vMapUv ), texture2D( layerMap, vLayerUv ), vLayerBlend );
            sampledDiffuseColor.rgb = GAMMA2( sampledDiffuseColor.rgb );
@@ -3933,7 +3982,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
-window.__v = {get together() { return together; }, skinPass, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, composer, get shadows() { return shadows; }, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
+window.__v = {get together() { return together; }, skinPass, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, composer, get shadows() { return shadows; }, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
   toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
   // For testing: a fresh game reader (new code in game/*.js, no page reload) and your character built again from it.
   async rebuildCharacter() {
@@ -4108,15 +4157,18 @@ function floorBands() {
     l.userData.band = [under.get(y), above ?? 1e9];
   }
 }
+/** Whether a light takes the AO, as the game's light passes pick it (GAME_OCC_LIGHTS): it has the SSAO flag or no
+ *  shadows from objects. Lights with no game data (or from older files, no SSAO flag read) take it. */
+const gameTakesAO = l => !l.userData.game?.objectShadows || l.userData.game.ssao !== false;
 function lampsStep() {
   floorBands();
   let k = 0;
   for (const l of gameLights) if (l.castShadow && l.isPointLight && k < 4) {
     FLOOR_CLIP['v' + k].copy(l.getWorldPosition(_lampW));  // world: matched in the shader by the light's world place
     const band = l.userData.band; FLOOR_CLIP['b' + k].set(band ? band[0] : -1e9, band ? band[1] : 1e9);
-    FLOOR_CLIP.spec.setComponent(k, l.userData.game?.specular === false ? 0 : 1); k++;
+    FLOOR_CLIP.spec.setComponent(k, l.userData.game?.specular === false ? 0 : 1); FLOOR_CLIP.ao.setComponent(k, +gameTakesAO(l)); k++;
   }
-  for (; k < 4; k++) { FLOOR_CLIP['v' + k].set(1e9, 0, 0); FLOOR_CLIP['b' + k].set(-1e9, 1e9); FLOOR_CLIP.spec.setComponent(k, 1); }
+  for (; k < 4; k++) { FLOOR_CLIP['v' + k].set(1e9, 0, 0); FLOOR_CLIP['b' + k].set(-1e9, 1e9); FLOOR_CLIP.spec.setComponent(k, 1); FLOOR_CLIP.ao.setComponent(k, 1); }
   const list = [];
   // Lamps whose reach doesn't touch the view light no pixel in it: left out, every pixel loops over fewer lamps.
   // Windows (rect lights) always stay in.
@@ -4139,7 +4191,8 @@ function lampsStep() {
     lampData[o + 4] = l.color.r * f; lampData[o + 5] = l.color.g * f; lampData[o + 6] = l.color.b * f;
     lampData[o + 7] = l.isRectAreaLight ? 1 : l.decay;  // a window already fades with the square of the distance
     const band = l.userData.band; lampData[o + 13] = band ? band[0] : -1e9; lampData[o + 14] = band ? band[1] : 1e9;
-    lampData[o + 15] = l.userData.game?.specular === false ? 0 : 1;  // the game's "specular highlights" switch
+    // The game's "specular highlights" switch (1), and whether the light takes the AO (+ 2).
+    lampData[o + 15] = (l.userData.game?.specular === false ? 0 : 1) + (gameTakesAO(l) ? 2 : 0);
     if (l.isRectAreaLight) {  // facing its -Z; width along its X, height along its Y
       const e = l.matrixWorld.elements, ax = (c, len) => _lampT.set(e[c], e[c + 1], e[c + 2]).normalize().multiplyScalar(len);
       const nz = ax(8, -1); lampData[o + 8] = nz.x; lampData[o + 9] = nz.y; lampData[o + 10] = nz.z; lampData[o + 11] = -3;

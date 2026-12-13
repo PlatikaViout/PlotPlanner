@@ -15,6 +15,12 @@ const SKIP_SHADERS = new Set(['lightshaft.shpk']);
 const W_COLOR = 0xBA163700, W_DEEP = 0xD315E728, W_TILE = 0x4AD899B7, W_SPEED = 0x0FF95B0C;
 // Shader key that makes bg materials multiply the diffuse by vertex colour (e.g. tinted flowers).
 const K_VERTEX_TINT = 0x4F4F0636, V_VERTEX_TINT = 0xBD94649A;
+// g_SSAOMask and g_MultiSSAOMask (the second layer's): how much of the AO a surface takes, 1 by default in bg.shpk,
+// bgcolorchange, bgprop, bguvscroll and crystal. The G-buffer pass writes min(sky sign, g_SSAOMask) to GBuffer3's
+// alpha, or for two-layer materials lerp(g_SSAOMask, g_MultiSSAOMask, saturate(vertex alpha)) (bg_0065.asm 209-211,
+// bg_0188.asm 284-288). The Minimalist shell's walls and the placeholder wall and floor 0.4, its wood 0.5; most
+// fixtures and furniture 1, some furniture 0-0.8.
+const C_SSAO_MASK = 0xB7FA33E2, C_SSAO_MASK_MULTI = 0x926E860D;
 const NORMAL_MAP_SIZE = 256, EMISSIVE_MAP_SIZE = 256;
 export const WALL_SLOT = '/dyna/mat/wl/', FLOOR_SLOT = '/dyna/mat/fl/';
 const k4 = k => String(k).padStart(4, '0');
@@ -237,6 +243,11 @@ export class GlbBuilder {
     if (m.shader === 'water.shpk') return this.waterMaterial(mat, m);
     const dyeable = m.shader === 'bgcolorchange.shpk';
     mat.extras = {dyeable, shader: m.shader, vertexTint: m.keys.some(([k, v]) => k === K_VERTEX_TINT && v === V_VERTEX_TINT)};
+    // The AO mask (C_SSAO_MASK): the material's own, so a swapped wall or floor carries its fixture's (`name` is that
+    // fixture's by now).
+    const twoLayers = m.keys.some(([k, v]) => k === K_LAYERS && v === V_LAYERS_MULTI);
+    mat.extras.ssaoMask = r3(m.constants.get(C_SSAO_MASK)?.[0] ?? 1);
+    if (twoLayers) mat.extras.ssaoMaskMulti = r3(m.constants.get(C_SSAO_MASK_MULTI)?.[0] ?? 1);
     if (m.diffuse) {
       try {
         // Dyeable textures keep alpha: it is the dye mask (1 = takes the dye/default colour), never a cut-out, whatever
@@ -262,7 +273,7 @@ export class GlbBuilder {
     // Two-layer materials (bg.shpk "multi"): a second colour, normal and specular map over the second UV set,
     // blended in by the vertex colour's alpha (0 = first layer only). Many name the same textures twice: nothing to do.
     const L = m.layer1, real = t => t && !/dummy_[dns]\.tex$/.test(t);
-    if (L && m.shader === 'bg.shpk' && m.keys.some(([k, v]) => k === K_LAYERS && v === V_LAYERS_MULTI) && real(L.diffuse) &&
+    if (L && m.shader === 'bg.shpk' && twoLayers && real(L.diffuse) &&
         (L.diffuse !== m.diffuse || L.normal !== m.normal || L.specular !== m.specular)) {
       try {
         const layer = {map: await this.image(L.diffuse, 'rgb')};
@@ -320,7 +331,7 @@ export class GlbBuilder {
   lightNode(L) {
     const light = {type: 'point', color: L.color.map(c => r4(srgbToLinear(c))), intensity: L.intensity,
       extras: {game: {type: L.type, intensity: L.intensity, range: L.range, attenuation: L.attenuation, cone: L.cone, soft: L.soft,
-        size: L.s.slice(0, 2).map(r4), specular: L.specular, objectShadows: L.objectShadows, charaShadows: L.charaShadows}}};  // plane lights: the scale is the rectangle's width and height
+        size: L.s.slice(0, 2).map(r4), specular: L.specular, objectShadows: L.objectShadows, charaShadows: L.charaShadows, ssao: L.ssao}}};  // plane lights: the scale is the rectangle's width and height
     let flip = null;
     if (L.type === 'spot' || L.type === 'plane') {
       // Game spots/plane lights shine along local +Z; glTF spots along -Z: turn the light 180° about Y.

@@ -135,9 +135,29 @@ const squared = c => c.slice(0, 3).map(x => x * x);
 // colour, from the first value at black skin to the second at white (0.3 and 0 on the eyes read).
 const C_SCLERA = 0x11C90091, C_SCLERA_TINT = 0x1A60F60E;
 const SKIN_SHINE_MAX = 1.5;  // the skin's shine map holds shine / this, so (0.7 + 0.8 × brightness) × mask can pass 1
+// skin.shpk's material values: the layer of its tile textures (chara/common/texture/tile_orb_array.tex and
+// tile_norm_array.tex, 64 layers of 64²), how much of the tile the skin takes, and the lips' roughness factor. Every
+// skin material read (faces and bodies) has layer 63, 1 and 0.7 (the shader's defaults: 0, 1, 0.7).
+const C_TILE_INDEX = 0x4255F2F4, C_TILE_ALPHA = 0x12C6AC9F, C_LIP_ROUGHNESS = 0x3632401A;
+// skin.shpk's G-buffer pass blends the mask's green (roughness) with the tile's green as a soft light: 0.5 keeps it,
+// above it rises toward √roughness, below toward roughness². Layer 63's green is 0.99, so skin is rougher than its mask.
+const softLight = (g, t) => t <= 0.5 ? 2 * g * t + (1 - 2 * t) * g * g : 2 * g * (1 - t) + (2 * t - 1) * Math.sqrt(g);
 
 class CharaBuilder extends GlbBuilder {
   constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; this.shapes = []; this.boneScale = new Map(); }
+
+  /** The skin tile's layer as its average (red, green, blue, alpha, 0-1): the game tiles it 20 times over a face and
+   *  100 over a body (on the second UV set), and layer 63, the one skin uses, is flat to within 1-2%, so its average
+   *  stands for it. Unreadable: the neutral tile (1, 0.5, 1, 1). */
+  tileOrb(layer) {
+    return (this.tiles ??= new Map()).get(layer) ?? this.tiles.set(layer, (async () => {
+      try {
+        const d = decodeTex(await this.repo.read('chara/common/texture/tile_orb_array.tex', {allLods: true}), 64, layer).data, s = [0, 0, 0, 0];
+        for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 4; c++) s[c] += d[i + c];
+        return s.map(x => x / (d.length / 4) / 255);
+      } catch (e) { this.warnings.push(`skin tile ${layer}: ${e.message}`); return [1, 0.5, 1, 1]; }
+    })()).get(layer);
+  }
 
   /** As GlbBuilder.image, at full size; normal maps are lossless (JPEG blocks show as dents up close). */
   image(path, mode) {
@@ -214,15 +234,21 @@ class CharaBuilder extends GlbBuilder {
       const sq = c => c.slice(0, 3).map(x => x * x), cut = m.alpha > 0;
       const f = [...sq(this.colors.skin), 1], gain = sq(m.color);
       const lips = path.includes('/obj/face/') ? this.colors.lips : null;
+      // The skin tile (see tileOrb), as the G-buffer pass mixes it in: by the normal map's blue (the skin) × the
+      // material's tile share (× the vertex alpha, 1 here), its blue on the colour, alpha on the shine, green on the
+      // roughness (softLight); its red goes to the skin blur's share, its normal map (flat on layer 63) to the relief.
+      const tile = await this.tileOrb(Math.trunc(m.constants.get(C_TILE_INDEX)?.[0] ?? 0)), tileShare = m.constants.get(C_TILE_ALPHA)?.[0] ?? 1;
+      const lipRough = m.constants.get(C_LIP_ROUGHNESS)?.[0] ?? 0.7, tileW = nb => Math.min(1, Math.max(0, nb * tileShare));
+      const tk = `${tile.map(x => x.toFixed(3))}|${tileShare}`;
       if (base && norm) {
-        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|${gain}|${cut}`, async () => {
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|${gain}|${cut}|${tk}`, async () => {
           const img = await tex(base), d = img.data, nm = await fit(norm, img.width, img.height);
           const lc = lips ? sq(lips) : null;
           for (let i = 0; i < d.length; i += 4) {
-            const nb = nm[i + 2] / 255, t = lips ? nm[i + 3] / 255 * lips[3] : 0;
+            const nb = nm[i + 2] / 255, t = lips ? nm[i + 3] / 255 * lips[3] : 0, tb = 1 + tileW(nb) * (tile[2] - 1);
             for (let c = 0; c < 3; c++) {
               const b = d[i + c] / 255, skin = b * b * (1 + nb * (f[c] - 1));
-              d[i + c] = toSrgb(gain[c] * (skin + (t ? (lc[c] - skin) * t : 0)));
+              d[i + c] = toSrgb(gain[c] * tb * (skin + (t ? (lc[c] - skin) * t : 0)));
             }
             // Alpha: 0 cut out; else 0.75 to 1, how much is skin, for the skin blur (scales and horns stay sharp).
             d[i + 3] = cut && d[i + 3] < 128 ? 0 : Math.round(255 * (0.75 + 0.25 * Math.max(0, 2 * nb - 1)));
@@ -235,24 +261,27 @@ class CharaBuilder extends GlbBuilder {
         mat.pbrMetallicRoughness.baseColorFactor = [...f.slice(0, 3).map((x, c) => x * gain[c]), 1];
       }
       mat.pbrMetallicRoughness.roughnessFactor = 0.55;  // without a mask
-      // Roughness the mask's green; shine as skin.shpk's second pass scales it: the mask's red × the vertex colour's
-      // blue (1 over the face's skin) × (0.7 + 0.8 × the colour's brightness), on the whole highlight. The face's relief
-      // at full, as the game has it (the vertex colour's red, ~0 on the face, would flatten it toward the muscle setting).
-      if (mask) await maps(`${mask}|${base}|${norm}|skin|${f}|${lips}|${gain}`, async () => {
+      // Roughness as skin.shpk's G-buffer pass writes it: the mask's green, × lerp(1, 0.7, the lips), soft-lit by the
+      // tile's green (on skin about its square root: rougher than the mask). Shine as its second pass scales it: the
+      // mask's red × the tile's alpha × the vertex colour's blue (1 over the face's skin) × (0.7 + 0.8 × the colour's
+      // brightness), on the whole highlight. The face's relief at full, as the game has it (the vertex colour's red, ~0
+      // on the face, would flatten it toward the muscle setting).
+      if (mask) await maps(`${mask}|${base}|${norm}|skin|${f}|${lips}|${gain}|${tk}|${lipRough}`, async () => {
         const img = await tex(mask, CHARA_TEX_SIZE / 2), d = img.data, n = d.length;
         const bs = base ? await fit(base, img.width, img.height) : null, nm = norm ? await fit(norm, img.width, img.height) : null;
         const lc = lips ? sq(lips) : null, orm = new Uint8Array(n), spec = new Uint8Array(n), al = [0, 0, 0];
         for (let i = 0; i < n; i += 4) {
-          const nb = nm ? nm[i + 2] / 255 : 1, t = lips && nm ? nm[i + 3] / 255 * lips[3] : 0;
+          const nb = nm ? nm[i + 2] / 255 : 1, t = lips && nm ? nm[i + 3] / 255 * lips[3] : 0, w = tileW(nb), tb = 1 + w * (tile[2] - 1);
           for (let c = 0; c < 3; c++) {
             const b = bs ? bs[i + c] / 255 : 1, skin = b * b * (1 + nb * (f[c] - 1));
-            al[c] = gain[c] * (skin + (t ? (lc[c] - skin) * t : 0));
+            al[c] = gain[c] * tb * (skin + (t ? (lc[c] - skin) * t : 0));
           }
-          orm[i] = 255; orm[i + 1] = Math.max(10, d[i + 1]); orm[i + 2] = 0; orm[i + 3] = 255;
+          const rough = softLight(d[i + 1] / 255 * (1 + t * (lipRough - 1)), 0.5 + w * (tile[1] - 0.5));
+          orm[i] = 255; orm[i + 1] = Math.max(10, Math.round(255 * rough)); orm[i + 2] = 0; orm[i + 3] = 255;
           // The shine's colour channels are unused (an intensity reads only alpha): red carries the mask's blue, how
           // much the skin blur takes (skin.shpk's G-buffer passes it on for the blur pass).
           spec[i] = d[i + 2]; spec[i + 1] = spec[i + 2] = 255;
-          spec[i + 3] = Math.round(255 * Math.min(1, d[i] / 255 * (0.7 + 0.8 * luma(al)) / SKIN_SHINE_MAX));
+          spec[i + 3] = Math.round(255 * Math.min(1, d[i] / 255 * (1 + w * (tile[3] - 1)) * (0.7 + 0.8 * luma(al)) / SKIN_SHINE_MAX));
         }
         return {orm: {...img, data: orm}, spec: {...img, data: spec}};
       }, SKIN_SHINE_MAX, true);

@@ -800,23 +800,29 @@ function charaShadowStep() {
     swapped.push([o, o.material]); o.material = charaDepthMat(o.material);
   });
   const rt = renderer.getRenderTarget(), ac = renderer.autoClear, vp = renderer.getViewport(new THREE.Vector4()), st = renderer.getScissorTest();
+  // Each tile by the atlas's own viewport and scissor, which setRenderTarget applies in the atlas's pixels: the
+  // renderer's setViewport and setScissor scale by its pixel ratio (0.7 when the resolution drops, 1.25-2 on a sharp
+  // screen), which drew the character at that scale in its tile while the light passes read the whole tile: no
+  // shadow, or one in the wrong place.
+  const atlas = charaShadow.atlas;
   try {
-    renderer.setRenderTarget(charaShadow.atlas); renderer.setScissorTest(false); renderer.clear(); renderer.autoClear = false;
-    renderer.setScissorTest(true);
+    atlas.viewport.set(0, 0, 4096, 4096); atlas.scissorTest = false;
+    renderer.setRenderTarget(atlas); renderer.clear(); renderer.autoClear = false;
     picks.slice(0, CHARA_SLOTS).forEach(([, l], k) => {
       const sc = charaShadow.slots[k].cam, tx = (k % 2) * 2048, ty = (k >> 1) * 2048;
       const lp = l.getWorldPosition(charaShadow.lp), d = lp.distanceTo(at);
       sc.position.copy(lp); sc.lookAt(at);
       sc.near = Math.max(0.05, d - 1.4); sc.far = d + 12;  // far: its shadow on the floor and walls behind it
       sc.fov = THREE.MathUtils.radToDeg(2 * Math.atan(1.25 / Math.max(d, 0.6))); sc.updateProjectionMatrix(); sc.updateMatrixWorld();
-      renderer.setViewport(tx, ty, 2048, 2048); renderer.setScissor(tx, ty, 2048, 2048);
-      renderer.render(chara.root, sc);
+      atlas.viewport.set(tx, ty, 2048, 2048); atlas.scissor.set(tx, ty, 2048, 2048); atlas.scissorTest = true;
+      renderer.setRenderTarget(atlas); renderer.render(chara.root, sc);
       CHARA_SH['m' + k].multiplyMatrices(sc.projectionMatrix, sc.matrixWorldInverse).multiply(cam.matrixWorld);  // from view space
       CHARA_SH['w' + k].copy(lp); CHARA_SH['v' + k].copy(lp).applyMatrix4(cam.matrixWorldInverse);  // where three.js puts the light: view space
       CHARA_SH['nf' + k].set(sc.near, sc.far); CHARA_SH['on' + k] = 1;
     });
     CHARA_SH.map = charaShadow.atlas.depthTexture;
   } finally {
+    atlas.viewport.set(0, 0, 4096, 4096); atlas.scissorTest = false;
     renderer.setRenderTarget(rt); renderer.autoClear = ac; renderer.setViewport(vp); renderer.setScissorTest(st);
     for (const [o, m] of swapped) { if (m) o.material = m; else o.visible = true; }
   }
@@ -1255,8 +1261,11 @@ uniform CharaShadows charaSh;
 // As the game's light passes sample a character's (dynamic omni) shadow (pointlighting_0049.asm 427-500):
 // - The point moves off the surface along its normal by the bias × (1 - saturate(|N·L| / angle threshold)): the
 //   most on a surface edge-on to the light, none on one facing it (m_CharaShadowBias, m_AngleThreshold: set while the
-//   game runs; 1.2 cm and 1 here). A constant 1.2 cm, with 1 cm on the compare, lifted the point clear of the bangs
-//   (1-3 cm in front of the forehead) and of the chin's shadow on the neck: the face and neck were lit almost evenly.
+//   game runs; 1.2 cm and 1 here), half of it on skin-type pixels as the game has it (pointlighting_0049 416-424,
+//   cb4.x × 0.5 where the type table says skin): 1.2 cm on skin pushed the point out of the bangs' shadow, which under
+//   a steep ceiling light is a thin wedge in front of the face, and left a lit ring around the eyes and under them.
+//   A constant 1.2 cm, with 1 cm on the compare, lifted the point clear of the bangs (1-3 cm in front of the
+//   forehead) and of the chin's shadow on the neck: the face and neck were lit almost evenly.
 //   3 mm on the compare, for the editor's linear distances (1 mm showed acne on the chest).
 // - Nine taps on a disc one texel of the game's map across (its offsets, 448-500), turned per pixel by its hash of the
 //   screen position. One of the game's texels: 2 of these (about 2.4 mm at the character), which gives the character's
@@ -1264,8 +1273,13 @@ uniform CharaShadows charaSh;
 //   game averages the turn out over frames; the editor has no frame averaging, so the nine taps mirrored too.
 const vec2 CHARA_PCF[ 9 ] = vec2[]( vec2( - 0.205112, - 0.843033 ), vec2( 0.30699, - 0.014699 ), vec2( - 0.429899, - 0.070626 ), vec2( 0.940512, - 0.147715 ),
 	vec2( - 0.323208, 0.625727 ), vec2( 0.553924, 0.67985 ), vec2( - 0.823675, - 0.528816 ), vec2( 0.42881, - 0.748754 ), vec2( - 0.929465, 0.29627 ) );
+#ifdef CHARA_SKIN
+const float CHARA_SHADOW_BIAS = 0.006;  // skin: half (pointlighting_0049: m_CharaShadowBias × 0.5 for skin-type pixels)
+#else
+const float CHARA_SHADOW_BIAS = 0.012;
+#endif
 float charaShadowAt( sampler2D map, vec2 tile, mat4 m, vec2 nf, vec3 pos, vec3 n, vec3 light ) {  // tile: its corner in the atlas; light: in view space
-	vec4 c = m * vec4( pos + n * 0.012 * ( 1.0 - saturate( abs( dot( n, normalize( light - pos ) ) ) ) ), 1.0 );
+	vec4 c = m * vec4( pos + n * CHARA_SHADOW_BIAS * ( 1.0 - saturate( abs( dot( n, normalize( light - pos ) ) ) ) ), 1.0 );
 	vec3 p = c.xyz / c.w * 0.5 + 0.5;
 	if ( c.w <= 0.0 || any( lessThan( p.xy, vec2( 0.0 ) ) ) || any( greaterThan( p.xy, vec2( 1.0 ) ) ) || c.w > nf.y ) return 1.0;
 	vec2 texel = 1.0 / vec2( textureSize( map, 0 ) ), half_ = 0.5 * texel;

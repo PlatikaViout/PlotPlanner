@@ -358,9 +358,9 @@ const GAME_GTAO = {
   // (with charaStretch 1-3 still 0.91-0.94 beside the Miqo'te's head; none with a far reach of 0.5 m).
   mips: false,
   beta: 5,           // cb1[0].w: the denoise's centre weight (its last pass; the passes before it × 0.2)
-  // How many denoise passes: the game has both kinds of pass (0x2a037e7d before the last, 0xb5b7b8a the last), how many
-  // it runs is decided on the CPU, not read. XeGTAO runs one per step of its "denoise passes" setting (1 sharp, 2
-  // medium, 3 soft); 2 here (the six reference shots come out the same with 1: the frame averaging outweighs it).
+  // How many denoise passes: 2, the game's (its frame's dispatch list, read 2026-12-13 with `/lightdump extra ring`:
+  // prefilter, main pass, denoise, denoise, frame averaging). XeGTAO runs one per step of its "denoise passes" setting
+  // (1 sharp, 2 medium, 3 soft).
   denoisePasses: 2,
   frame: 0,          // cb1[4].x: the frame's noise index (& 63 in the shader), set by CutAO
 };
@@ -573,19 +573,22 @@ void main() {
 // was last frame (the game: its velocity buffer; here: the camera's own move, from the last frame's view and lens),
 // the last result is kept if that spot was on screen, under 256 pixels away, and the surface is no further away than
 // it was there (0.001 in the game's depth, 0.1 / metres), clamped to the mean ± gamma × the spread of the 3 × 3
-// around it this frame, and mixed in by a confidence that grows 1/2, 2/3, 3/4 … (1 / (2 − last)), less the further
-// the pixel moved: with the game's blend constants at 1, an even mean of the frames so far. Otherwise (the surface
-// came out from behind something, or onto the screen) this frame's AO, blurred 4:1:1:1:1 with its diagonals, at
-// confidence 1/2.
+// around it this frame, gamma 6 when still, down toward 0.75 as the move nears 256 pixels (by the square of how
+// still: 1 − pixels / 256); then mixed in by (confidence × how still × 0.99)^1, the confidence growing 1/2, 2/3, 3/4 …
+// (1 / (2 − last × how still)) toward 1: about an even mean of the frames so far, then each new frame in at no less
+// than 1 %. Otherwise (the surface came out from behind something, or onto the screen) this frame's AO, blurred
+// 4:1:1:1:1 with its diagonals, at confidence 1/2. At the right and bottom edges the game's 3 × 3 reads 0 past the
+// picture; here the edge pixel repeats. The constants are the game's own: cConstant1, read 2026-12-13 from its
+// frame's dispatch list, bound with the GTAO constants. [0] = 0, 0, 1, 0, the first two a pixel offset for the last
+// frame's depth, unused here; [1] = 0.99, 1, 0.75, 6.
 // Here: the depth is compared where the camera's move puts the surface (the game compares raw depths, so backing away
 // fast loses the history there), and both ways: what moves by itself (a character, a piece being dragged) is
 // reprojected as if it stood still, onto what was behind it last frame, and the game's one-sided test (with its
-// velocity buffer, the same surface) would let that through. The confidence stops at 64 frames, the noise's cycle.
-// The game's blend constants (cConstant1: the weight's scale and power, gamma still and moving) are set at run time,
-// not read: 1, 1 and gamma 1 here.
+// velocity buffer, the same surface) would let that through.
 const GAME_GTAO_TEMPORAL_FRAG = /* glsl */`
 uniform highp sampler2D tCur, tHist, tDepth;  // this frame's denoised AO (red); the last result (AO, confidence, depth); the depth
-uniform float cameraNear, cameraFar, gamma, confMax;
+uniform float cameraNear, cameraFar;
+uniform vec4 blend;      // the game's cConstant1[1]: the weight's scale and power, gamma when moving and when still
 uniform mat4 reproject;  // this frame's NDC to the last frame's clip space
 uniform bool keep;       // there is a last result (not the first frame, nor the first after a resize)
 #include <packing>
@@ -598,7 +601,7 @@ void main() {
 	ivec2 c = ivec2( gl_FragCoord.xy );
 	vec2 size = vec2( textureSize( tCur, 0 ) ), uv = gl_FragCoord.xy / size;
 	float raw = texelFetch( tDepth, c, 0 ).x, cur = curAt( c );
-	if ( raw >= 1.0 ) { gl_FragColor = vec4( cur, 0.5, 1e4, 1.0 ); return; }  // nothing drawn here
+	if ( raw >= 1.0 ) { gl_FragColor = vec4( cur, 1.0, 1e4, 1.0 ); return; }  // nothing drawn here: AO 1, and the game's sky settles at confidence 1
 	float z = - perspectiveDepthToViewZ( raw, cameraNear, cameraFar );
 	if ( ! keep ) { gl_FragColor = fresh( c, cur, z ); return; }
 	vec4 p = reproject * vec4( uv * 2.0 - 1.0, raw * 2.0 - 1.0, 1.0 );
@@ -608,12 +611,12 @@ void main() {
 	float hz = inside ? texelFetch( tHist, ivec2( prevUV * size ), 0 ).z : 0.0;  // the depth there, unfiltered (the game's gather)
 	if ( ! inside || velW <= 0.0 || abs( 0.1 / p.w - 0.1 / hz ) > 0.001 ) { gl_FragColor = fresh( c, cur, z ); return; }
 	vec2 h = texture2D( tHist, prevUV ).xy;  // AO and confidence, filtered
-	float g = gamma, sum = 0.0, sum2 = 0.0;
+	float g = mix( blend.z, blend.w, velW * velW ), sum = 0.0, sum2 = 0.0;
 	for ( int y = - 1; y <= 1; y ++ ) for ( int x = - 1; x <= 1; x ++ ) { float a = curAt( c + ivec2( x, y ) ); sum += a; sum2 += a * a; }
 	float m = sum / 9.0, sig = sqrt( max( sum2 / 9.0 - m * m, 0.0 ) );
 	float hc = min( m + g * sig, max( m - g * sig, h.x ) );
-	float conf = velW * h.y;  // the game's weight: (conf × k)^p, with k = p = 1
-	gl_FragColor = vec4( mix( cur, hc, conf ), min( 1.0 / ( 2.0 - conf ), confMax ), z, 1.0 );
+	float conf = velW * h.y, w = conf > 0.0 ? clamp( pow( conf * blend.x, blend.y ), 0.0, 1.0 ) : 0.0;
+	gl_FragColor = vec4( mix( cur, hc, w ), clamp( 1.0 / ( 2.0 - conf ), 0.0, 1.0 ), z, 1.0 );
 }`;
 const GAME_AO_PX = new THREE.Vector2(1, 1);  // one pixel of the full picture, in the screen's 0-1 (the AO is half its size)
 class CutAO extends GTAOPass {
@@ -641,7 +644,7 @@ class CutAO extends GTAOPass {
       uniforms: {tAO: {value: null}, tEdges: {value: this.gtaoRenderTarget.texture}, blur: {value: 1}, scale: {value: 1}}, ...flat});
     this.temporalMaterial = new THREE.ShaderMaterial({vertexShader: m.vertexShader, fragmentShader: GAME_GTAO_TEMPORAL_FRAG,
       uniforms: {tCur: {value: this.pdRenderTarget.texture}, tHist: {value: null}, tDepth: {value: this.depthTexture}, cameraNear: {value: 0},
-        cameraFar: {value: 0}, gamma: {value: 1}, confMax: {value: 64 / 65}, reproject: {value: new THREE.Matrix4()}, keep: {value: false}}, ...flat});
+        cameraFar: {value: 0}, blend: {value: new THREE.Vector4(0.99, 1, 0.75, 6)}, reproject: {value: new THREE.Matrix4()}, keep: {value: false}}, ...flat});
     const half = () => new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, depthBuffer: false});
     this.dnTargets = [half(), half()]; this.hist = [half(), half()];
     // The lights read the AO with a filtering sampler, so the half-size picture is stretched smoothly over the screen.
@@ -783,10 +786,10 @@ aoPass.enabled = localStorage.getItem('ssao') !== '0';
 composer.insertPass(aoPass, 0);
 // zone: the ambient zone's own SSAO mask, which the room composite multiplies into the ambient light's (cb2[zone × 12 + 15].y,
 // AMBIENT_LIGHT_ARRAY param[].ssaoMask, 0xcc18b55f_0001.asm 419-425). Set while the game runs: no file holds it (the
-// house's .amb, .envb and lgb don't), and LightDump doesn't read it yet. 0.5 is fitted, not the game's: with the game's
-// GTAO constants, masks and light rule in, the six reference shots matched best near it (ΔE kitchen_aura 5.64 at 1,
-// 3.82 at 0.5, 3.71 at 0; frontdoor_aura 4.01, 3.32, 3.78; headshot_aura 2.24, 1.85, 1.97). See tools/PLAN fudge ledger.
-const GAME_AO = {map: aoPass.hist[0].texture, on: 0, zone: 0.5, px: GAME_AO_PX};  // on only while the composer draws (this frame's AO)
+// house's .amb, .envb and lgb don't). 0.4 is the game's, read from its memory (2026-12-13, `/lightdump extra ring`: the
+// frame's binding of the 772-float4 table, one zone in this house, byte 244 = 0.4 in every copy). The earlier fit
+// against the six reference shots had landed near it (0.5: ΔE kitchen_aura 5.64 at 1, 3.82 at 0.5, 3.71 at 0).
+const GAME_AO = {map: aoPass.hist[0].texture, on: 0, zone: 0.4, px: GAME_AO_PX};  // on only while the composer draws (this frame's AO)
 // The AO mask of the material being drawn (its glb extras: g_SSAOMask, and g_MultiSSAOMask for the second layer of a
 // two-layer material; see game/build.js), 1 where it has none (characters, the editor's own). One uniform shared by
 // every material, set from each material just before it draws (onBeforeRender): three.js uploads a material's

@@ -654,14 +654,17 @@ const CHARA_MASK = {value: 1};
 //   kernel", see SSS_KERNEL).
 // - Hair: the Marschner strand model (shift 0.035, lobe widths from the roughness, the same constants): a white
 //   shine (R), light passing through the strand, tinted by the hair colour (TT), and a second, coloured shine
-//   further down the strand (TRT). three.js's stretched highlight stood in for it before.
+//   further down the strand (TRT). three.js's stretched highlight stood in for it before. All three × the hair's
+//   shine as hair.shpk has it: its G-buffer pass stores the mask's red² (hair_0283.asm), and its second pass
+//   multiplies the whole light-pass highlight by that × (1 + 2 × the colour's brightness) (hair_0195.asm): light hair
+//   shines more, dark hair less. (Here before: the mask's red on the white shine only, by eye.)
 // - No wrap: the game's light passes light characters with plain N·L, like everything else (a wrap of 0.6 stood in here,
 //   by eye). What softens skin is the skin blur; light through thin parts (ears, nose, from the shadow's depth) is not
 //   drawn yet.
 const charaShading = () => THREE.ShaderChunk.lights_physical_pars_fragment.replace('void RE_Direct_Physical(', `
 float hairG( float B, float t ) { return exp( - 0.5 * t * t / ( B * B ) ) / ( 2.5066283 * B ); }
 float hairF( float c ) { float x = 1.0 - c, x2 = x * x; return 0.046521 + 0.953479 * x2 * x2 * x; }
-vec3 hairMarschner( vec3 L, vec3 V, vec3 T, vec3 colour, float rough, float spec ) {
+vec3 hairMarschner( vec3 L, vec3 V, vec3 T, vec3 colour, float rough ) {
 	float r2 = pow2( clamp( rough, 1.0 / 255.0, 1.0 ) ), shift = 0.035;
 	float sinL = clamp( dot( T, L ), - 1.0, 1.0 ), sinV = clamp( dot( T, V ), - 1.0, 1.0 );
 	float cosThetaD = max( cos( 0.5 * abs( asin( sinV ) - asin( sinL ) ) ), 1e-3 );
@@ -670,7 +673,7 @@ vec3 hairMarschner( vec3 L, vec3 V, vec3 T, vec3 colour, float rough, float spec
 	float cosHalfPhi = sqrt( saturate( 0.5 + 0.5 * cosPhi ) );
 	float thetaH = sinL + sinV, a = 1.0 / ( 1.19 / cosThetaD + 0.36 * cosThetaD );
 	vec3 c = max( colour, vec3( 1e-4 ) );
-	float R = hairG( r2 * 1.4142136 * cosHalfPhi, thetaH + 2.0 * shift ) * 0.25 * cosHalfPhi * hairF( sqrt( saturate( 0.5 + 0.5 * dot( V, L ) ) ) ) * spec * 2.0;
+	float R = hairG( r2 * 1.4142136 * cosHalfPhi, thetaH + 2.0 * shift ) * 0.25 * cosHalfPhi * hairF( sqrt( saturate( 0.5 + 0.5 * dot( V, L ) ) ) );
 	float h = cosHalfPhi * ( 1.0 + a * ( 0.6 - 0.8 * cosPhi ) ), f = hairF( cosThetaD * sqrt( saturate( 1.0 - h * h ) ) );
 	vec3 TT = hairG( r2 * 0.5, thetaH - shift ) * exp( - 3.65 * cosPhi - 3.98 ) * pow2( 1.0 - f ) * pow( c, vec3( 0.5 * sqrt( saturate( 1.0 - pow2( h * a ) ) ) / cosThetaD ) );
 	f = hairF( cosThetaD * 0.5 );
@@ -680,7 +683,9 @@ vec3 hairMarschner( vec3 L, vec3 V, vec3 T, vec3 colour, float rough, float spec
 void RE_Direct_Physical(`).replace(
   'reflectedLight.directSpecular += irradiance * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material );',
   `#if defined( CHARA_HAIR ) && defined( USE_ANISOTROPY )
-	reflectedLight.directSpecular += irradiance * hairMarschner( directLight.direction, geometryViewDir, normalize( material.CHARA_HAIR ), material.diffuseColor, material.roughness, saturate( material.specularColor.g * 12.5 ) );
+	float hairShine = saturate( material.specularColor.g * 25.0 );  // the mask's red (specularColor is 0.04 × it)
+	reflectedLight.directSpecular += irradiance * hairMarschner( directLight.direction, geometryViewDir, normalize( material.CHARA_HAIR ), material.diffuseColor, material.roughness )
+		* hairShine * hairShine * ( 1.0 + 2.0 * dot( material.diffuseColor, vec3( 0.29891, 0.58661, 0.11448 ) ) );
 	#elif defined( CHARA_SKIN )
 	PhysicalMaterial sharp = material; sharp.roughness = max( pow2( material.roughness ), 0.0525 );
 	reflectedLight.directSpecular += irradiance * ( 0.85 * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material ) + 0.15 * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, sharp ) );

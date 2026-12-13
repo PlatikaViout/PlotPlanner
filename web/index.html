@@ -1367,23 +1367,41 @@ float getPointShadowSoft( sampler2D shadowMap, vec2 shadowMapSize, float shadowI
 	}
 	return mix( 1.0, lit / 16.0, shadowIntensity );
 }
-// The game's own lamp shadows (pointlighting.shpk: one sample_c_lz from its shadow atlas): a single hardware comparison
-// tap, i.e. the four nearest texels, each lit or not, weighted by where the point falls between them (2 × 2 bilinear
-// PCF). No blur and no contact hardening: the edge's softness is the map's resolution.
+// The game's own lamp shadows (pointlighting.shpk, its light pass with shadows, 0049 lines 446–472): the house's shadow
+// map is read just as the character's (charaShadowAt): 9 comparison taps on a Poisson disc one texel of its atlas
+// across, the disc turned by a per-pixel angle (the same hash of the pixel's position), their mean. Here each tap is
+// one texel, lit or not (the game's are 2 × 2 bilinear comparisons), and the disc's mirror image doubles them for the
+// game's frames averaged over time. The disc's radius is the light's shadow.radius in texels of a cube face (the game's
+// tetrahedral map is coarser than these 1024² faces): fitted to the soft edges of the ceiling lamp's shadows in the
+// reference shots (the stanchion's rope on the front door's wall, the bookshelf's on the kitchen floor), which the
+// earlier one bilinear tap drew hard and stair-stepped, and the garland's beads as a printed pattern on the door.
+const vec2 GAME_PCF[ 9 ] = vec2[]( vec2( - 0.205112, - 0.843033 ), vec2( 0.30699, - 0.014699 ), vec2( - 0.429899, - 0.070626 ), vec2( 0.940512, - 0.147715 ),
+	vec2( - 0.323208, 0.625727 ), vec2( 0.553924, 0.67985 ), vec2( - 0.823675, - 0.528816 ), vec2( 0.42881, - 0.748754 ), vec2( - 0.929465, 0.29627 ) );
 float getPointShadowGame( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord, float shadowCameraNear, float shadowCameraFar, float nDotL ) {
 	vec3 lp = shadowCoord.xyz;
 	float len = length( lp );
 	if ( len > shadowCameraFar || len < shadowCameraNear ) return 1.0;
 	float dp = ( len - shadowCameraNear ) / ( shadowCameraFar - shadowCameraNear ) + shadowBias;
-	vec2 atlas = shadowMapSize * vec2( 4.0, 2.0 ), texelSize = 1.0 / atlas;
-	vec2 p = cubeToUV( lp / len, texelSize.y ) * atlas - 0.5, b = floor( p ), f = p - b;
-	b = ( b + 0.5 ) * texelSize;
-	vec4 lit = vec4(
-		step( dp, unpackRGBAToDepth( textureLod( shadowMap, b, 0.0 ) ) ),
-		step( dp, unpackRGBAToDepth( textureLod( shadowMap, b + vec2( texelSize.x, 0.0 ), 0.0 ) ) ),
-		step( dp, unpackRGBAToDepth( textureLod( shadowMap, b + vec2( 0.0, texelSize.y ), 0.0 ) ) ),
-		step( dp, unpackRGBAToDepth( textureLod( shadowMap, b + texelSize, 0.0 ) ) ) );
-	return mix( 1.0, mix( mix( lit.x, lit.y, f.x ), mix( lit.z, lit.w, f.x ), f.y ), shadowIntensity );
+	vec3 d = lp / len;
+	vec3 t = normalize( cross( d, abs( d.y ) < 0.99 ? vec3( 0.0, 1.0, 0.0 ) : vec3( 1.0, 0.0, 0.0 ) ) ), b = cross( d, t );
+	float texelY = 1.0 / ( shadowMapSize.y * 2.0 );
+	float a = 6.283185 * fract( sin( dot( gl_FragCoord.xy, vec2( 12.9898, 78.233 ) ) + 439.0 ) * 43758.546875 );
+	// A face spans 2 units of direction (at its middle) over its width in texels.
+	mat2 turn = mat2( cos( a ), sin( a ), - sin( a ), cos( a ) ) * ( shadowRadius * 2.0 / shadowMapSize.x );
+	// From a uniform, so the loop isn't unrolled (four shadow lamps: unrolled, the shaders took far longer to compile).
+	int taps = 18 + min( int( shadowCameraNear ), 0 );
+	// Receiver slope: a tap off the middle reads the surface itself further along, nearer the light where the light
+	// slants across it, so each compares further out by its distance from the middle times the surface's slope to the
+	// light (tan of the angle, at most 3). The game has none of this in its light pass: presumably its shadow maps are
+	// drawn with a slope-scaled depth bias (each light's shadowBias in LightDump, 1 or 4; runtime). Without it the
+	// front door's painting, lit at a slant by the ceiling lamp, shaded itself 8% darker.
+	float c = clamp( abs( nDotL ), 0.05, 1.0 ), slope = min( sqrt( 1.0 - c * c ) / c, 3.0 ) * len / ( shadowCameraFar - shadowCameraNear );
+	float lit = 0.0;
+	for ( int k = 0; k < taps; k ++ ) {
+		vec2 o = turn * GAME_PCF[ k % 9 ] * ( k < 9 ? 1.0 : - 1.0 );
+		lit += step( dp - slope * length( o ), unpackRGBAToDepth( textureLod( shadowMap, cubeToUV( d + t * o.x + b * o.y, texelY ), 0.0 ) ) );  // no gradients in a loop
+	}
+	return mix( 1.0, lit / 18.0, shadowIntensity );
 }
 #endif
 `;
@@ -4082,7 +4100,7 @@ $('texSharp').onchange = e => {
 // has moved a metre or so), and the shadows are drawn again only when something moves, not every frame. Their number
 // stays the same: three.js compiles every material's shader again whenever it changes, which froze the view for a
 // second or more. Each one is a texture in every lit shader, and the characters' use 14 of the 16 a shader may have
-// with 3; the game's filter (one tap, see getPointShadowGame) costs a quarter of the earlier soft edges, so 4 fit.
+// with 3; the game's filter (18 taps, see getPointShadowGame) costs about half of the earlier soft edges, so 4 fit.
 // The shadow camera starts 0.4 m from the light, so a lamp's own shade doesn't put the lamp itself in the dark.
 const SHADOW_POINTS = 4, SHADOW_SPOTS = 0, SHADOW_NEAR = 0.4;  // spot shadows: none (their number would vary by house)
 let shadowsOn = localStorage.getItem('shadows') !== '0';
@@ -4113,7 +4131,7 @@ function shadowsStep(now) {
       for (const l of want) if (!l.castShadow) {
         l.castShadow = true;
         // Small offsets: 3 cm along the normal plus a depth bias left a lit gap between an item's base and its shadow.
-        Object.assign(l.shadow, {bias: 0, normalBias: 0.0075, radius: 3});  // 7.5 mm: at 5 mm the stairwell's wall band, edge-on to the ceiling light, dotted; at 1 cm a cushion's shadow began a little away from it
+        Object.assign(l.shadow, {bias: 0, normalBias: 0.0075, radius: 2});  // radius: the disc's, in texels (getPointShadowGame); 7.5 mm: at 5 mm the stairwell's wall band, edge-on to the ceiling light, dotted; at 1 cm a cushion's shadow began a little away from it
         l.shadow.mapSize.set(1024, 1024);  // the ceiling lights are the main light in Light model Game: 512 showed as blotches on faces
         l.shadow.camera.near = SHADOW_NEAR; l.shadow.camera.far = Math.max(l.distance, 5); l.shadow.camera.updateProjectionMatrix();
       }

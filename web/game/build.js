@@ -150,7 +150,11 @@ export class GlbBuilder {
     }
     let index = null;
     if (prims.length) {  // else nothing visible (e.g. only light-shaft geometry)
-      this.meshes.push({name: path.slice(path.lastIndexOf('/') + 1), primitives: prims});
+      const md = {name: path.slice(path.lastIndexOf('/') + 1), primitives: prims};
+      // The model header's flags1 0x02 (LightShadowDisabled, on candles and lamps): it casts no shadow from the house's
+      // lights (the game's own lamps start their shadow 0.1 m out, inside their shade, and rely on it).
+      if (info.flags1 & 0x02) md.extras = {lightShadowDisabled: true};
+      this.meshes.push(md);
       index = this.meshes.length - 1;
     }
     this.meshCache.set(path, index);
@@ -339,7 +343,8 @@ export class GlbBuilder {
   lightNode(L) {
     const light = {type: 'point', color: L.color.map(c => r4(srgbToLinear(c))), intensity: L.intensity,
       extras: {game: {type: L.type, intensity: L.intensity, range: L.range, attenuation: L.attenuation, cone: L.cone, soft: L.soft,
-        size: L.s.slice(0, 2).map(r4), specular: L.specular, objectShadows: L.objectShadows, charaShadows: L.charaShadows, ssao: L.ssao}}};  // plane lights: the scale is the rectangle's width and height
+        size: L.s.slice(0, 2).map(r4), specular: L.specular, objectShadows: L.objectShadows, charaShadows: L.charaShadows, ssao: L.ssao,
+        shadowNear: r3(L.shadowNear)}}};  // plane lights: the scale is the rectangle's width and height
     let flip = null;
     if (L.type === 'spot' || L.type === 'plane') {
       // Game spots/plane lights shine along local +Z; glTF spots along -Z: turn the light 180° about Y.

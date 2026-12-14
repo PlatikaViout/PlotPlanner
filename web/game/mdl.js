@@ -25,7 +25,7 @@ export function parseMdl(data) {
   const radius = v.getFloat32(p, true);
   const nmesh = v.getUint16(p + 4, true), nattr = v.getUint16(p + 6, true), nsub = v.getUint16(p + 8, true), nmatl = v.getUint16(p + 10, true);
   const nbone = v.getUint16(p + 12, true), nbt = v.getUint16(p + 14, true);
-  const nelem = v.getUint16(p + 24, true), nterr = v.getUint8(p + 26), f2 = v.getUint8(p + 27);
+  const flags1 = v.getUint8(p + 23), nelem = v.getUint16(p + 24, true), nterr = v.getUint8(p + 26), f2 = v.getUint8(p + 27);
   const nterrsub = v.getUint16(hdr + 38, true);
   p += 0x38 + nelem * 32;
   const lods = [];
@@ -85,7 +85,7 @@ export function parseMdl(data) {
     return {name: name(v.getUint32(at, true)), meshes: shapeMeshes.slice(start, start + count).map(sm => ({indexOffset: sm.indexOffset,
       values: Array.from({length: sm.count}, (_, k) => [v.getUint16(valuesAt + (sm.first + k) * 4, true), v.getUint16(valuesAt + (sm.first + k) * 4 + 2, true)])}))};
   });
-  return {lods, meshes, materials, radius, bones, boneTables, attributes, shapes};
+  return {lods, meshes, materials, radius, bones, boneTables, attributes, shapes, flags1};
 }
 
 const VISIBLE_EXTRA = ['water', 'glass', 'materialChange', 'crestChange'];

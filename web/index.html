@@ -322,6 +322,11 @@ function showBusy() {
 const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);  // sharper than 2× costs a lot and shows little
 document.body.appendChild(renderer.domElement);
+// The name three.js writes into each shader (SHADER_NAME: the first material that built it, a model's material file)
+// left blank: the browser's shader cache knows a shader by its code, so with the name in it the same shader in another
+// house, or after another item came first, was compiled again (about 1 s each on Windows, some 16 on a first visit).
+{ const gl = renderer.getContext(), source = gl.shaderSource.bind(gl);
+  gl.shaderSource = (sh, code) => source(sh, code.replace(/^#define SHADER_NAME .*$/m, '#define SHADER_NAME')); }
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1d1e21);
 const cam = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.05, 500);
 cam.position.set(18, 22, 18);
@@ -934,12 +939,14 @@ function compileCharaShadow() {
 /** Run `f` with the character's meshes in their shadow materials, drawing into the shadow atlas. */
 function withCharaDepth(f) {
   // Blended meshes (brows, lashes, the face's overlays) cast none: drawn with their own material they read the atlas
-  // while drawing into it (GL_INVALID_OPERATION once per character load, before).
+  // while drawing into it (GL_INVALID_OPERATION once per character load, before). Hidden, they take a depth material
+  // too: three.js builds the shaders of hidden meshes as well (compileCharaShadow), and theirs, unlit, for the atlas,
+  // were never drawn.
   const swapped = [], hidden = [];
   chara.root.traverse(o => {
     if (!o.isMesh) return;
-    if (o.material.transparent) { if (o.visible) { hidden.push(o); o.visible = false; } }
-    else { swapped.push([o, o.material]); o.material = charaDepthMat(o.material); }
+    if (o.material.transparent && o.visible) { hidden.push(o); o.visible = false; }
+    swapped.push([o, o.material]); o.material = charaDepthMat(o.material);
   });
   try { renderer.setRenderTarget(charaShadow.atlas); return f(); }
   finally { for (const [o, m] of swapped) o.material = m; for (const o of hidden) o.visible = true; renderer.setRenderTarget(null); }
@@ -2177,7 +2184,9 @@ function fillSlots(root) {
 const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
   vfxMeshes(g.scene); waterMeshes(g.scene); sharpen(g.scene); planeLights(g.scene); gameGamma(g.scene); fillSlots(g.scene);
   g.scene.traverse(m => { if (m.isMesh) for (const mat of [m.material].flat()) for (const v of Object.values(mat)) if (v?.isTexture) texQueue.add(v); });
-  g.scene.traverse(m => { if (m.isMesh) m.castShadow = m.receiveShadow = !m.userData.vfx; });
+  // Candles and lamps whose model says so (the model header's LightShadowDisabled, see build.js) cast no shadow from the
+  // house's lights, as in game, where a lamp's shadow starts inside its own shade.
+  g.scene.traverse(m => { if (m.isMesh) { m.receiveShadow = !m.userData.vfx; m.castShadow = m.receiveShadow && !m.userData.lightShadowDisabled; } });
   return g;
 });
 // ---------- Effects: the game's flames, running water and glows (the item's .avfx, built into its model) ----------
@@ -2566,7 +2575,7 @@ async function openSaveNow(save, name, job) {
   };
   status();
   const shellReq = requestShell(save);
-  await Promise.all(urls.map(u => proto(u).then(() => { done++; status(); })));
+  await Promise.all(urls.map(u => proto(u).then(p => { done++; status(); if (p && seq === openSeq) compileModel(p); })));
   if (seq !== openSeq) return;  // another save was opened meanwhile
 
   // Attachments (items placed on a table etc.) are stored inside their parent's entry, with absolute transforms.
@@ -4525,15 +4534,42 @@ function lightingShape() {
  *  material's latest shader, the last target's, and the screen's could still be compiling when the loop drew with
  *  them (switching SSAO off, which needs them, ended 'Preparing the lighting' at once and froze the next frame). */
 function compileBoth(o, lights) {
-  const jobs = [];
+  const used = new Set();
   try {
-    for (const t of drawTargets()) { renderer.setRenderTarget(t); jobs.push(renderer.compileAsync(o, cam, lights)); }
+    for (const t of drawTargets()) {
+      renderer.setRenderTarget(t);
+      for (const m of renderer.compile(o, cam, lights)) {
+        // A transparent two-sided material is drawn twice, its back and then its front, with two shaders; the last
+        // one built (the front) is the current one.
+        const pr = renderer.properties.get(m);
+        if (pr.currentProgram) used.add(pr.currentProgram);
+        if (m.transparent && m.side === THREE.DoubleSide && !m.forceSinglePass) for (const p of pr.programs?.values() ?? []) used.add(p);
+      }
+    }
   } finally { renderer.setRenderTarget(null); }
-  const fresh = (renderer.info.programs ?? []).filter(p => p.isReady?.() === false);  // made by these calls (or still compiling from others)
-  return Promise.all(jobs).then(() => new Promise(r => {
-    const tick = () => fresh.every(p => p.isReady()) ? r() : setTimeout(tick, 20);
-    tick();
-  }));
+  // The shaders these calls draw with that are still compiling (started here or before): not every one compiling, as
+  // compileModel's for a lighting since changed, which nothing draws; nor one deleted meanwhile (a selected item's
+  // highlight copy, deselected), which never reads as ready.
+  const fresh = [...used].filter(p => p.isReady?.() === false), live = p => (renderer.info.programs ?? []).includes(p);
+  return shaderWait(() => fresh.every(p => !live(p) || p.isReady()));
+}
+/** Resolves once `test()` holds, checked every 20 ms on one timer shared by every wait for shaders: three.js's
+ *  compileAsync polls on a timer of its own per call (10 ms), and so did settled(), two for each of 416 items placed. */
+const shaderWaits = new Set();
+function shaderWait(test) {
+  return new Promise(r => {
+    if (test()) { r(); return; }
+    shaderWaits.add([test, r]);
+    if (shaderWaits.size === 1) setTimeout(shaderWaitTick, 20);
+  });
+}
+function shaderWaitTick() {
+  for (const w of shaderWaits) {
+    let done = true;
+    try { done = w[0](); } catch (e) { console.warn(e); }  // over: one that throws would stop the timer every wait shares
+    if (done) { shaderWaits.delete(w); w[1](); }
+  }
+  if (shaderWaits.size) setTimeout(shaderWaitTick, 20);
 }
 /** The targets the loop draws the house into (its last lines), each needing its own shaders: the composer's (a render
  *  target) with SSAO on, or lit with the character in view (the skin blur, whose own target takes the same shaders);
@@ -4550,10 +4586,8 @@ const shadersDone = () => (renderer.info.programs ?? []).every(p => p.isReady?.(
  *  fixed 8 s limit fell short on a first visit (nothing in the browser's shader cache yet), and drawing then
  *  finished the rest in one frame: an 11 s freeze. */
 function settled(job) {
-  return Promise.race([job, new Promise(r => {
-    const t0 = performance.now(), tick = () => performance.now() - t0 > 1000 && shadersDone() ? r() : setTimeout(tick, 100);
-    setTimeout(tick, 100);
-  })]);
+  const t0 = performance.now();
+  return Promise.race([job, shaderWait(() => performance.now() - t0 > 1000 && shadersDone())]);
 }
 let firstDrawTimer = 0;
 function firstDrawSoon() { clearTimeout(firstDrawTimer); firstDrawTimer = setTimeout(firstDraw, 400); }  // once the burst settles
@@ -4585,28 +4619,44 @@ const compileQueue = new Set();
 for (const parent of [root, scene]) parent.addEventListener('childadded', e => compileQueue.add(e.child));
 function compileAdded() {
   if (!compileQueue.size || warm.busy) return;
-  const list = [...compileQueue]; compileQueue.clear();
-  for (const o of list) if (o.parent) {
-    // three.js counts the lights of both the scene and the object, and this object is in the scene already: its
-    // lamps would count twice (6 shadow lamps instead of 3), which builds shaders that are never used. The lights
-    // are gathered when the call starts, so the object leaves the scene for that moment (quietly: no events).
-    const kids = o.parent.children, i = kids.indexOf(o);
-    kids.splice(i, 1);
-    // A furniture item stays hidden until its shaders are ready: drawn at once, the frame waited for them, and while a
-    // house was opening the page froze for many seconds.
-    // The house shell's meshes too, but not its ceiling lights: they shape every shader. And the character: its skinned
-    // materials took 13 s to build in the frame it first showed, and the browser all but hung.
-    const hidden = [];
-    if (o.userData.isItem || o === shell || o === chara.root) o.traverse(m => { if ((m.isMesh || m.isPoints) && m.visible && !m.userData.vfx) { m.visible = false; hidden.push(m); } });
-    let job;
-    try { job = compileBoth(o, scene); } finally { kids.splice(i, 0, o); }
-    settled(job).catch(() => {}).finally(() => {
-      for (const m of hidden) m.visible = true;
-      if (hidden.length) shadows.dirty = true;  // its shadows: the shadow maps were drawn without it
-      firstDrawSoon();
-    });
-  }
-  renderer.setRenderTarget(null);
+  const list = [...compileQueue].filter(o => o.parent), set = new Set(list); compileQueue.clear();
+  if (!list.length) return;
+  // A furniture item stays hidden until its shaders are ready: drawn at once, the frame waited for them, and while a
+  // house was opening the page froze for many seconds.
+  // The house shell's meshes too, but not its ceiling lights: they shape every shader. And the character: its skinned
+  // materials took 13 s to build in the frame it first showed, and the browser all but hung.
+  const hidden = [];
+  for (const o of list) if (o.userData.isItem || o === shell || o === chara.root) o.traverse(m => { if ((m.isMesh || m.isPoints) && m.visible && !m.userData.vfx) { m.visible = false; hidden.push(m); } });
+  // three.js counts the lights of both the scene and what it builds for, and these are in the scene already: their
+  // lamps would count twice (6 shadow lamps instead of 3), which builds shaders that are never used. The lights are
+  // gathered when the call starts, so for that moment they leave the scene (quietly: no events, their parents kept)
+  // for a holder, all in one call: one call each went through the whole scene's lights for each of 416 items.
+  const holder = new THREE.Group(), was = new Map();
+  for (const o of list) was.set(o.parent.children, null);
+  for (const kids of was.keys()) { was.set(kids, [...kids]); kids.splice(0, kids.length, ...kids.filter(o => !set.has(o))); }
+  holder.children.push(...list);
+  let job;
+  try { job = compileBoth(holder, scene); }
+  catch (e) { job = Promise.reject(e); }  // shown anyway (a lost graphics context, say): hidden, the house stayed hidden
+  finally { for (const [kids, before] of was) kids.splice(0, kids.length, ...before); }
+  settled(job).catch(e => console.warn(e)).finally(() => {
+    for (const m of hidden) m.visible = true;
+    if (hidden.length) shadows.dirty = true;  // their shadows: the shadow maps were drawn without them
+    firstDrawSoon();
+  });
+}
+/** A model's shaders, started as soon as it arrives while a house opens: its items are placed only once every model is
+ *  in, and their shaders were all started then, so on a first visit (nothing in the browser's shader cache) the
+ *  graphics driver now builds them while the rest still load. On a copy with the dye materials its items get (applyDye
+ *  replaces every dyeable material), its own lights hidden (counted, they would build shaders for more lamps than the
+ *  room has). Only while the lighting is settled; compileAdded builds whatever is left once the items are placed. */
+function compileModel(p) {
+  if (warm.busy || warm.sig === null || lightingShape() !== warm.sig) return;
+  try {  // only a head start: whatever goes wrong here must not stop the house opening
+    const t = p.clone(true); applyDye(t, null);
+    t.traverse(l => { if (l.isLight) l.visible = false; });
+    for (const target of drawTargets()) { renderer.setRenderTarget(target); renderer.compile(t, cam, scene); }
+  } catch (e) { console.warn(e); } finally { renderer.setRenderTarget(null); }
 }
 function shadersReady(now) {
   if (warm.busy) return false;
@@ -4617,7 +4667,9 @@ function shadersReady(now) {
   if (now - warm.since < 250) return false;  // still changing
   warm.busy = true; const job = busyStart('Preparing the lighting…');
   const t0 = performance.now();
-  const ready = settled(compileBoth(scene, scene));
+  let built;
+  try { built = compileBoth(scene, scene); } catch (e) { built = Promise.reject(e); }  // a lost context: not busy for good
+  const ready = settled(built);
   ready.catch(e => console.warn('shaders', e)).finally(() => {
     warm.busy = false; warm.sig = shape; firstDraw(); job();
     console.info(`Lighting shaders ready in ${((performance.now() - t0) / 1000).toFixed(1)} s (lights: ${shape})`);

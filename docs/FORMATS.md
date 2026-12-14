@@ -174,7 +174,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
 | +84 | u8 follows the directional light (1 on window lights: they take the daylight) |
 | +85 | u8 SSAO (the engine's LightFlags 0x20): 1 on all 55 house ceiling lamps (`bgcommon/hou/dyna/lmp/lp/*/asset/lmp_s0_m*.sgb`), 0 on every furniture light and on the windows (`s1h0_ci_wid0001.sgb`). With shadows from objects, it picks the light pass that also takes the AO (see the ambient light below) |
 | +88, +89, +90 | u8 specular highlights, shadows from objects, the character's shadow (as the engine's live lights have them: the house's ceiling light 1 1 1, the kitchen pendant 1 0 1, the Glade Lantern 1 0 0) |
-| +92 | f32 shadow clip range |
+| +92 | f32 shadow clip range: where the light's shadow starts (the engine's live ShadowPlaneNear). 1.1 on the door-type plane light (`fun_b0_m1131.sgb`, as the live front-door lights), 0.5 on the Tonberry Floor Lamp; live it seems held to at least 0.1. Read as `shadowNear` |
 
 - Spot and plane lights shine along the light's local **+Z**. They're mostly stored rotated +90° about X, i.e. pointing down.
 - We read them by scanning for type-3 objects with a plausible transform and parameters (`sgb.lights`).
@@ -227,6 +227,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
 - Then the string block: `u16 count, u16 pad, u32 size, bytes`.
 - **Model header (0x38 bytes):**
   - Fields in order: `f32 radius; u16 meshCount, attributeCount, submeshCount, materialCount, boneCount, boneTableCount, shapeCount, shapeMeshCount, shapeValueCount; u8 lodCount, flags1; u16 elementIdCount; u8 terrainShadowMeshCount, flags2; …`.
+  - `flags1 & 0x02` (LightShadowDisabled) is set on candles and lamps: the model casts no shadow from the house's lights (the builder puts `lightShadowDisabled` in the glTF mesh's extras). `0x01` (ShadowDisabled, by its name all of the model's shadows) isn't read.
   - `terrainShadowSubmeshCount` is the u16 at header+38.
 - **After the header, in order:**
   - element ids (×32)

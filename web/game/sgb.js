@@ -97,10 +97,14 @@ export function lights(data) {
     // them: the house's ceiling light 1 1 1, the kitchen pendant 1 0 1, the Glade Lantern 1 0 0). +85 the SSAO flag
     // (the engine's LightFlags 0x20: with shadows from objects, the light pass that also takes the AO): 1 on all 55
     // house ceiling lamps (lmp_s0_m*.sgb), 0 on every furniture light and on the windows.
+    // +92 where the light's shadow starts (Lumina's ShadowClipRange; the engine's live lights call it ShadowPlaneNear):
+    // 1.1 m on the door-type plane light (fun_b0_m1131.sgb; the live front-door lights say 1.1), 0.5 on the Tonberry
+    // Floor Lamp. Live it seems held to at least 0.1 (0.01 in a file was 0.1 live).
+    const near = v.getFloat32(p + 92, true);
     out.push({type: LIGHT_TYPES[ltype], t: t.slice(0, 3), r: t.slice(3, 6), s: t.slice(6, 9),
               color: [data[p + 76] / 255, data[p + 77] / 255, data[p + 78] / 255], intensity, range: rng, attenuation: att, cone,
               soft: soft >= 0 && soft <= 180 ? soft : 0.5, specular: !!data[p + 88], objectShadows: !!data[p + 89], charaShadows: !!data[p + 90],
-              ssao: !!data[p + 85]});
+              ssao: !!data[p + 85], shadowNear: near >= 0 && near < 100 ? near : 0.1});
   }
   return out;
 }

@@ -2965,8 +2965,7 @@ function sharpen(obj, changed = false) {
   const a = anisotropy();
   obj.traverse(m => {
     if (!m.isMesh) return;
-    for (const mat of [m.material].flat()) for (const k of MAP_SLOTS) {
-      const t = mat[k];
+    for (const mat of [m.material].flat()) for (const t of m.userData.shaft ? [mat.uniforms.streaks.value, mat.uniforms.dust.value] : MAP_SLOTS.map(k => mat[k])) {
       if (t && t.anisotropy !== a) { t.anisotropy = a; if (changed) t.needsUpdate = true; }
     }
   });

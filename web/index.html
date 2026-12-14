@@ -1298,6 +1298,17 @@ const glowOn = m => !m.userData.glowTime || m.userData.glowTime[night ? 'night' 
 // (the lit floor), as the room's own cubemap is.
 const probe = new THREE.LightProbe(); probe.visible = false; scene.add(probe);
 let hasProbe = false;
+// The room's (setAmbient), and the fill in its place without one (applyLighting puts one of them in the probe).
+const roomSH = new THREE.SphericalHarmonics3(), fillSH = new THREE.SphericalHarmonics3();
+{
+  // The fill a hemisphere light gave (lit, no shell yet or none at all): mix(ground, sky, ½ + ½ y) is exactly L0 plus
+  // L1 y, by three.js's irradiance terms (shGetIrradianceAt: L0 × 0.886227, L1 × 2 × 0.511664). Through the probe,
+  // as the room's own, every shader is the same before and after the house's shell comes: with a hemisphere light in
+  // its place, the character (built before the shell) had all its shaders built twice on every load.
+  const sky = new THREE.Color(0xfff2e0), ground = new THREE.Color(0x3a3530);
+  fillSH.coefficients[0].set(sky.r + ground.r, sky.g + ground.g, sky.b + ground.b).multiplyScalar(0.5 / 0.886227);
+  fillSH.coefficients[1].set(sky.r - ground.r, sky.g - ground.g, sky.b - ground.b).multiplyScalar(0.5 / (2 * 0.511664));
+}
 function setAmbient(sh) {
   hasProbe = !!sh;
   if (!sh) return;
@@ -1308,7 +1319,7 @@ function setAmbient(sh) {
   // negative L1 y (brighter from below) has the same sign and per-channel trend as its cubemap's (+y face rgb² 0.27,
   // −y face 0.56), and with it flipped the six in-game shots of 2026-12-12 had floors and counter tops 1.65× too
   // bright and undersides about 2.4× too dark against the walls.
-  probe.sh.coefficients.forEach((c, i) => c.set(...(i < 4 ? (sh[i] ?? [0, 0, 0]) : [0, 0, 0])));
+  roomSH.coefficients.forEach((c, i) => c.set(...(i < 4 ? (sh[i] ?? [0, 0, 0]) : [0, 0, 0])));
 }
 // Reflections: the room's own cubemap from the game (its EnvLocation .tex, a capture of the lit room), as the
 // scene's environment. It only gives reflections: the diffuse ambient stays the game's probe above (or the flat
@@ -1358,9 +1369,10 @@ async function setEnvMap(path) {
 // lamp and fades to nothing at its reach: (1 - distance / reach) ^ attenuation. three.js's own falloff (1 / distance)
 // grows without limit near the lamp, so a lamp sitting just in front of an ornament (Heavenly Ornamental Array)
 // burnt a bright spot onto it. Every light with a reach is a game light, so the shader's falloff is replaced.
+// One way out (an early return had Direct3D's compiler warn of an uninitialised variable in every lit shader).
 THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace(
-  'float distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );',
-  'if ( cutoffDistance > 0.0 ) return decayExponent < 0.0 ? gameFalloff( lightDistance, cutoffDistance, - decayExponent ) : pow( saturate( 1.0 - lightDistance / cutoffDistance ), decayExponent );\n\tfloat distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );');
+  'if ( cutoffDistance > 0.0 ) {\n\t\tdistanceFalloff *= pow2( saturate( 1.0 - pow4( lightDistance / cutoffDistance ) ) );\n\t}',
+  'if ( cutoffDistance > 0.0 ) distanceFalloff = decayExponent < 0.0 ? gameFalloff( lightDistance, cutoffDistance, - decayExponent ) : pow( saturate( 1.0 - lightDistance / cutoffDistance ), decayExponent );');
 const MAX_LAMPS = 128, LAMP_TEXELS = 6, ATT_ROWS = Math.ceil(256 / (4 * LAMP_TEXELS));  // the lamp table (below), then the falloff table
 // Light model "Game": the falloff of the game's point and spot light shaders (pointlighting.shpk: m_Attenuation),
 // with each light's own values from its scene file, checked against the engine's live lights (LightDump):
@@ -1495,24 +1507,35 @@ float charaShadowAt( sampler2D map, vec2 tile, mat4 m, vec2 nf, vec3 pos, vec3 n
 	float a = 6.283185 * fract( sin( dot( gl_FragCoord.xy, vec2( 12.9898, 78.233 ) ) + 439.0 ) * 43758.546875 );
 	mat2 turn = mat2( cos( a ), sin( a ), - sin( a ), cos( a ) ) * 2.0;
 	float lit = 0.0;
-	for ( int i = 0; i < 18; i ++ ) {
+	// Bounded by a uniform, so the loop isn't unrolled (as getPointShadowGame's): unrolled, with a look-up for each
+	// light, every lit shader took about 9 s to compile on Windows (Direct3D), and opening a house a minute.
+	for ( int i = 0; i < 18 + min( int( nf.x ), 0 ); i ++ ) {
 		vec2 o = turn * CHARA_PCF[ i % 9 ] * ( i < 9 ? 1.0 : - 1.0 ) * texel;
 		float z = textureLod( map, tile + clamp( p.xy * 0.5 + o, half_, vec2( 0.5 ) - half_ ), 0.0 ).r;  // within its tile
 		lit += step( c.w - 0.003, nf.x * nf.y / ( nf.y - z * ( nf.y - nf.x ) ) );
 	}
 	return lit / 18.0;
 }
+// The character's shadow from the light at place (in the world): the slot whose light that is, looked up once. The
+// slots are different lights; two of them within 5 cm of each other both match, and the first one's shadow is taken (the
+// game gives each light one shadow: these took both, multiplied).
+// One call per light, not one per slot: four inlined copies of the look-up per light made the shaders 8× slower to compile.
+float charaShade( vec3 place, vec3 pos, vec3 n ) {
+	// Set from the start, and one way out: an early return in the branches had Direct3D's compiler warn of uninitialised
+	// variables in every shader (console noise on each fresh build).
+	vec2 tile = vec2( 0.0, 0.0 ); mat4 m = charaSh.m0; vec2 nf = charaSh.nf0; vec3 v = charaSh.v0; bool any_ = true;
+	if ( charaSh.on0 > 0.5 && distance( place, charaSh.w0 ) < 0.05 ) {}
+	else if ( charaSh.on1 > 0.5 && distance( place, charaSh.w1 ) < 0.05 ) { tile = vec2( 0.5, 0.0 ); m = charaSh.m1; nf = charaSh.nf1; v = charaSh.v1; }
+	else if ( charaSh.on2 > 0.5 && distance( place, charaSh.w2 ) < 0.05 ) { tile = vec2( 0.0, 0.5 ); m = charaSh.m2; nf = charaSh.nf2; v = charaSh.v2; }
+	else if ( charaSh.on3 > 0.5 && distance( place, charaSh.w3 ) < 0.05 ) { tile = vec2( 0.5, 0.5 ); m = charaSh.m3; nf = charaSh.nf3; v = charaSh.v3; }
+	else any_ = false;
+	float s = 1.0;
+	if ( any_ ) s = charaShadowAt( charaSh.map, tile, m, nf, pos, n, v );
+	return s;
+}
 // Into charaVis: a shadow lamp's light takes the least of its shadows and the AO (GAME_OCC_LIGHTS).
-#define CHARA_SHADE_VIEW( place ) \\
-	if ( charaSh.on0 > 0.5 && distance( worldPoint( place ), charaSh.w0 ) < 0.05 ) charaVis *= charaShadowAt( charaSh.map, vec2( 0.0, 0.0 ), charaSh.m0, charaSh.nf0, geometryPosition, geometryNormal, charaSh.v0 ); \\
-	if ( charaSh.on1 > 0.5 && distance( worldPoint( place ), charaSh.w1 ) < 0.05 ) charaVis *= charaShadowAt( charaSh.map, vec2( 0.5, 0.0 ), charaSh.m1, charaSh.nf1, geometryPosition, geometryNormal, charaSh.v1 ); \\
-	if ( charaSh.on2 > 0.5 && distance( worldPoint( place ), charaSh.w2 ) < 0.05 ) charaVis *= charaShadowAt( charaSh.map, vec2( 0.0, 0.5 ), charaSh.m2, charaSh.nf2, geometryPosition, geometryNormal, charaSh.v2 ); \\
-	if ( charaSh.on3 > 0.5 && distance( worldPoint( place ), charaSh.w3 ) < 0.05 ) charaVis *= charaShadowAt( charaSh.map, vec2( 0.5, 0.5 ), charaSh.m3, charaSh.nf3, geometryPosition, geometryNormal, charaSh.v3 );
-#define CHARA_SHADE_WORLD( place ) \\
-	if ( charaSh.on0 > 0.5 && distance( place, charaSh.w0 ) < 0.05 ) charaVis *= charaShadowAt( charaSh.map, vec2( 0.0, 0.0 ), charaSh.m0, charaSh.nf0, geometryPosition, geometryNormal, charaSh.v0 ); \\
-	if ( charaSh.on1 > 0.5 && distance( place, charaSh.w1 ) < 0.05 ) charaVis *= charaShadowAt( charaSh.map, vec2( 0.5, 0.0 ), charaSh.m1, charaSh.nf1, geometryPosition, geometryNormal, charaSh.v1 ); \\
-	if ( charaSh.on2 > 0.5 && distance( place, charaSh.w2 ) < 0.05 ) charaVis *= charaShadowAt( charaSh.map, vec2( 0.0, 0.5 ), charaSh.m2, charaSh.nf2, geometryPosition, geometryNormal, charaSh.v2 ); \\
-	if ( charaSh.on3 > 0.5 && distance( place, charaSh.w3 ) < 0.05 ) charaVis *= charaShadowAt( charaSh.map, vec2( 0.5, 0.5 ), charaSh.m3, charaSh.nf3, geometryPosition, geometryNormal, charaSh.v3 );
+#define CHARA_SHADE_VIEW( place ) charaVis *= charaShade( worldPoint( place ), geometryPosition, geometryNormal );
+#define CHARA_SHADE_WORLD( place ) charaVis *= charaShade( place, geometryPosition, geometryNormal );
 #else
 #define CHARA_SHADE_VIEW( place )
 #define CHARA_SHADE_WORLD( place )
@@ -1845,15 +1868,14 @@ function applyLighting() {
     if (gm && u.room && u.gameModel?.reach) setReach(l, u.gameModel.reach(room));  // the ceiling lights' reach follows the level
   }
   for (const m of glowMats) m.emissiveIntensity = lit && (!gm || glowOn(m)) ? m.userData.glow * (gm ? 1 : GLOW_SCALE) * furn : 0;
-  probe.visible = lit && hasProbe;
+  probe.visible = lit;  // without the room's: a neutral fill in its place (fillSH)
+  probe.sh.copy(hasProbe ? roomSH : fillSH);
   // Ambient follows the Room level: little fill with the room lights off, more with them on (Game: a tenth left at 0,
   // as in game; Classic: none). The Ambient slider scales it overall.
-  probe.intensity = (gm ? GAME_AMBIENT * (0.1 + 0.9 * room) : AMBIENT_SCALE * room) * +$('ambLvl').value;
+  probe.intensity = (!hasProbe ? 0.6 * room : gm ? GAME_AMBIENT * (0.1 + 0.9 * room) : AMBIENT_SCALE * room) * +$('ambLvl').value;
   GAME_ROOM_AMB.on = gm && lit && hasProbe && GAME_ROOM_AMB_ON ? 1 : 0; GAME_ROOM_AMB.vamb = gm && lit && GAME_VAMB_ON ? 1 : 0;  // characters keep the probe (see GAME_ROOM_AMB)
   GAME_ROOM_AMB.c.fromArray(GAME_ROOM_C).multiplyScalar((0.1 + 0.9 * room) / GAME_ROOM_C_LEVEL * +$('ambLvl').value);
-  hemi.visible = !lit || !hasProbe;  // no probe (no shell): fall back to a neutral fill
-  hemi.intensity = lit ? 0.6 * room * +$('ambLvl').value : 1.8;
-  hemi.color.set(lit ? 0xfff2e0 : 0xffffff); hemi.groundColor.set(lit ? 0x3a3530 : 0x555560);
+  hemi.visible = !lit;  // unlit only: lit, the probe carries the fill
   sun.visible = !lit;
   scene.environment = roomEnv ?? neutralEnv;
   scene.environmentIntensity = roomEnv ? (!lit ? 1 : gm ? GAME_REFLECT : room) * (gm ? 1 : ENV_SCALE) : 0.5;  // dimmed per pixel by the light there (GAME_BG)
@@ -4489,24 +4511,35 @@ function lightingShape() {
   // The reflection map's size too: the room's own (arriving after the house) differs from the stand-in, and every
   // shader changes with it.
   // And the sun (with its shadow), the fill light and the light probe, which Lighting switches: shaders built while
-  // a house loaded unlit were all built again, while drawing, once it was lit.
-  return `${n.point} ${n.spot} ${ps} ${ss} ${n.rect} ${!!scene.environment} ${scene.environment?.image?.height ?? 0} ${renderer.toneMapping} ${sun.visible} ${hemi.visible} ${probe.visible}`;
+  // a house loaded unlit were all built again, while drawing, once it was lit. And SSAO, which decides the targets
+  // they are built for (drawTargets): switched, the other target's are built in the background.
+  return `${n.point} ${n.spot} ${ps} ${ss} ${n.rect} ${!!scene.environment} ${scene.environment?.image?.height ?? 0} ${renderer.toneMapping} ${sun.visible} ${hemi.visible} ${probe.visible} ${aoPass.enabled}`;
 }
 // Items added after that (a house still loading, placing furniture) bring materials the lighting was never
 // prepared for; drawn as they are, the frame that first shows one (or the first shadow drawing, which sees the
 // whole house) waited for their shaders. So added items' shaders are built in the background as soon as they come.
-/** Build `o`'s shaders in the background for drawing to the screen and, while lit, for the composer too: with the
- *  character in view a lit frame draws through it (the skin blur), into a target of its own, and every material
- *  needs a second shader for that (no tone mapping, linear colour). Built only when walking started, they froze
- *  the page for seconds. (three.js builds for whichever target is set, so it is set around the call.) */
+/** Build `o`'s shaders in the background for each target the loop draws into (drawTargets): the screen, and the
+ *  composer (a render target: no tone mapping, linear colour, so every material needs a second shader for it). Built
+ *  only when walking started, the composer's froze the page for seconds. (three.js builds for whichever target is
+ *  set, so it is set around the call.) Its job ends when all of them are ready: three.js's waits only for each
+ *  material's latest shader, the last target's, and the screen's could still be compiling when the loop drew with
+ *  them (switching SSAO off, which needs them, ended 'Preparing the lighting' at once and froze the next frame). */
 function compileBoth(o, lights) {
   const jobs = [];
   try {
-    renderer.setRenderTarget(null); jobs.push(renderer.compileAsync(o, cam, lights));
-    if (lit) { renderer.setRenderTarget(composer.readBuffer); jobs.push(renderer.compileAsync(o, cam, lights)); }
+    for (const t of drawTargets()) { renderer.setRenderTarget(t); jobs.push(renderer.compileAsync(o, cam, lights)); }
   } finally { renderer.setRenderTarget(null); }
-  return Promise.all(jobs);
+  const fresh = (renderer.info.programs ?? []).filter(p => p.isReady?.() === false);  // made by these calls (or still compiling from others)
+  return Promise.all(jobs).then(() => new Promise(r => {
+    const tick = () => fresh.every(p => p.isReady()) ? r() : setTimeout(tick, 20);
+    tick();
+  }));
 }
+/** The targets the loop draws the house into (its last lines), each needing its own shaders: the composer's (a render
+ *  target) with SSAO on, or lit with the character in view (the skin blur, whose own target takes the same shaders);
+ *  the screen only with SSAO off. Both were built whatever SSAO was: with it on (the default) half the shaders were
+ *  never drawn, and unlit with SSAO on the composer's were left to build in the frame that first drew them. */
+const drawTargets = () => [...(aoPass.enabled ? [] : [null]), ...(lit || aoPass.enabled ? [composer.readBuffer] : [])];
 /** Draw the house once with the character, into one pixel, out of sight, after each background build: a shader's
  *  first use still cost the frame that made it (the graphics driver finishes it then, and three.js reads its log),
  *  and walking began with a stutter. */
@@ -4526,11 +4559,17 @@ let firstDrawTimer = 0;
 function firstDrawSoon() { clearTimeout(firstDrawTimer); firstDrawTimer = setTimeout(firstDraw, 400); }  // once the burst settles
 function firstDraw() {
   if (!chara.root || warm.busy) return;
+  // A lighting change waiting to be built (SSAO, the lights...): drawn now, with shaders built for the old one (or into a
+  // target built for none), every new shader would be built in this frame. The build that follows calls this again.
+  if (lightingShape() !== warm.sig) { firstDrawSoon(); return; }
+  // Items placed since the loop last ran (compileQueue): hidden and built in the background first; drawn here, every
+  // shader they bring was built in this frame, one after another.
+  compileAdded();
   if (!shadersDone()) { firstDrawSoon(); return; }  // drawn with a shader still compiling, the frame waits for it
   const was = chara.root.visible, st = renderer.getScissorTest(), vp = renderer.getViewport(new THREE.Vector4());
   chara.root.visible = true;
   try {
-    for (const t of lit ? [null, composer.readBuffer] : [null]) {
+    for (const t of drawTargets()) {
       renderer.setRenderTarget(t); renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1); renderer.setViewport(0, 0, 1, 1);
       renderer.render(scene, cam);
     }

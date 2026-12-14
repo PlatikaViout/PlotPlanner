@@ -739,7 +739,7 @@ class CutAO extends GTAOPass {
     // character's (frustumCulled off: her bounds are her height, see changeAt) or 0.
     let cur = this.sigSpare, i = 0;
     this.scene.traverseVisible(o => {
-      if (!o.isMesh || o.userData.vfx || (Array.isArray(o.material) ? o.material.every(unseen) : unseen(o.material))) return;
+      if (!o.isMesh || o.userData.vfx || o.userData.shaft || (Array.isArray(o.material) ? o.material.every(unseen) : unseen(o.material))) return;
       if (i + N > cur.length) { const g = new Float64Array(Math.max(4096, cur.length * 2)); g.set(cur); cur = g; }
       const e = o.matrixWorld.elements;
       cur[i++] = o.id;
@@ -1636,11 +1636,26 @@ THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replac
   'if ( cutoffDistance > 0.0 ) {\n\t\tdistanceFalloff *= pow2( saturate( 1.0 - pow4( lightDistance / cutoffDistance ) ) );\n\t}',
   'if ( cutoffDistance > 0.0 ) distanceFalloff = decayExponent < 0.0 ? gameFalloff( lightDistance, cutoffDistance, - decayExponent ) : pow( saturate( 1.0 - lightDistance / cutoffDistance ), decayExponent );');
 const MAX_LAMPS = 128, LAMP_TEXELS = 11, ATT_ROWS = Math.ceil(256 / (4 * LAMP_TEXELS));  // the lamp table (below), then the falloff table
+// Then the windows' masks (windowMaskOf), one after another in MASK_POOL texels: each up to 128 × 128 bytes, 12 to a
+// texel (3 to a channel, a whole number below 2^24, which a float holds exactly): a 128 × 256 mask (most window styles'),
+// read at 64 × 128, takes 683 texels, a square one 1366: room for 12 square or 24 tall ones in a session (never freed).
+const MASK_POOL = 16384, MASK_BASE = (MAX_LAMPS + ATT_ROWS) * LAMP_TEXELS, MASK_ROWS = Math.ceil(MASK_POOL / LAMP_TEXELS);
 // A window lights (and has a shadow) only if WINDOW_RAY comes in through it at least this squarely (windowIn, the
 // cosine): not one it grazes (the house's east and west windows, 0.0034), nor one it would reach from the room side.
 // planelighting.shpk does not check the side (|t| along the ray: such a window would light what faces up in a band
 // rising from it into the room); not checked against the game, and here it would light unshadowed.
 const WINDOW_MIN_IN = 0.02;
+// A window's mask (sgb.js lights: tex, a picture of its opening and bars) runs across a rectangle WINDOW_MASK × the
+// light's size (its scale), as planelighting.shpk reads it (u = 0.5 - x × m_ShadowTexMask.x, v likewise, in the light's
+// plane): fitted to the south window's patch in the day shot, every floor pixel taken back along its ray to the
+// window, against the mask squared (Kx 1.59, Ky 1.59, no offset; correlation 0.85, the bars on the bars). The same factor
+// for every light is a guess the game's data bears out loosely (across 38 window lights, the mask then spans 0.7 to 1.2
+// of the window's frame for most): not measured on another window. WINDOW_MASK_U: which way u runs along the light's X:
+// the game's u falls along its light's X, which is the editor's light's -X (turned round, build.js lightNode). Taken from
+// the shader: the round window's mask is the same both ways, and a few window styles' aren't (the district windows'
+// two panes, the Stained Crystal Roundel's). WINDOW_FADE: the rectangle's edge fades as saturate(WINDOW_FADE × (1 - |x|))²
+// (x -1 to 1 across it), the game's m_PlaneFadeScale unread: a short fade, the masks being dark at their edges.
+const WINDOW_MASK = 1.59, WINDOW_MASK_U = 0.5, WINDOW_FADE = 10;
 // Light model "Game": the falloff of the game's point and spot light shaders (pointlighting.shpk: m_Attenuation),
 // with each light's own values from its scene file, checked against the engine's live lights (LightDump):
 // strength / (F · distance ^ n), capped at full strength, n the falloff exponent (2 or 3) and F the falloff factor.
@@ -1654,6 +1669,17 @@ float gameAttTexel( int i ) { vec4 v = texelFetch( lamps.tex, ivec2( ( i >> 2 ) 
 float gameAttTable( float x ) {  // sampled as the game's linear filter does: texel centres at ( i + 0.5 ) / 256
 	float f = clamp( x * 256.0 - 0.5, 0.0, 255.0 ); int i = int( f );
 	return mix( gameAttTexel( i ), gameAttTexel( min( i + 1, 255 ) ), f - float( i ) );
+}
+// A window's mask (windowMaskOf), as the game's sampler reads it: bilinear, the edges clamped. base: its first value's
+// texel in the table, size: its width and height.
+float windowMaskTexel( int base, int j ) {
+	int t = base + j / 12, r = j - j / 12 * 12; vec4 v = texelFetch( lamps.tex, ivec2( t % ${LAMP_TEXELS}, t / ${LAMP_TEXELS} ), 0 );
+	return float( ( int( r < 3 ? v.x : r < 6 ? v.y : r < 9 ? v.z : v.w ) >> ( 8 * ( r % 3 ) ) ) & 255 ) / 255.0;
+}
+float windowMask( int base, ivec2 size, vec2 uv ) {
+	vec2 f = clamp( uv * vec2( size ) - 0.5, vec2( 0.0 ), vec2( size - 1 ) ); ivec2 i = ivec2( f ), j = min( i + 1, size - 1 ); f -= vec2( i );
+	return mix( mix( windowMaskTexel( base, i.y * size.x + i.x ), windowMaskTexel( base, i.y * size.x + j.x ), f.x ),
+		mix( windowMaskTexel( base, j.y * size.x + i.x ), windowMaskTexel( base, j.y * size.x + j.x ), f.x ), f.y );
 }
 float gameFalloff( float d, float reach, float packed ) { float n = floor( packed / 1000.0 ); return min( 1.0, 1.0 / ( max( packed - n * 1000.0, 1e-3 ) * pow( max( d, 1e-3 ), n ) ) ) * gameAttTable( pow2( d / reach ) ); }
 // A spot's cone as spotlighting.shpk has it: saturate((cos θ − cos outer) / (cos inner − cos outer)), linear in cos
@@ -1680,8 +1706,8 @@ if (!THREE.ShaderChunk.lights_pars_begin.includes('gameFalloff(')) console.warn(
 // the window's size and angle give (radiance × area × cos / (distance² + area / π): bounded right in front of it),
 // fading to nothing at the light's reach, and only into the room (the side it faces). three.js's own area lights
 // were exact but cost most of the shader build time.
-const lampData = new Float32Array(4 * LAMP_TEXELS * (MAX_LAMPS + ATT_ROWS));
-const lampTex = new THREE.DataTexture(lampData, LAMP_TEXELS, MAX_LAMPS + ATT_ROWS, THREE.RGBAFormat, THREE.FloatType); lampTex.needsUpdate = true;
+const lampData = new Float32Array(4 * LAMP_TEXELS * (MAX_LAMPS + ATT_ROWS + MASK_ROWS));
+const lampTex = new THREE.DataTexture(lampData, LAMP_TEXELS, MAX_LAMPS + ATT_ROWS + MASK_ROWS, THREE.RGBAFormat, THREE.FloatType); lampTex.needsUpdate = true;
 /** The game's falloff table over distance² / reach² (setAttenuation: 256 bytes from the game folder; until they come,
  *  a stand-in of the same shape, (1 - x²)²), and its value at x as the shaders read it (gameAttTable). */
 const ATT_LUT = new Float32Array(256);
@@ -2029,17 +2055,26 @@ for ( int i = 0; i < min( lamps.count, ${MAX_LAMPS} ); i ++ ) {
 		vec3 wn = ( viewMatrix * vec4( lpC.xyz, 0.0 ) ).xyz, wd = geometryPosition - lc;
 		float qz = dot( wd, wn );
 		if ( qz <= 0.0 ) continue;
-		vec3 wr = ( viewMatrix * vec4( texelFetch( lamps.tex, ivec2( 4, i ), 0 ).xyz, 0.0 ) ).xyz;
-		vec3 wu = ( viewMatrix * vec4( texelFetch( lamps.tex, ivec2( 5, i ), 0 ).xyz, 0.0 ) ).xyz;
+		vec4 lpR = texelFetch( lamps.tex, ivec2( 4, i ), 0 ), lpU = texelFetch( lamps.tex, ivec2( 5, i ), 0 );
+		vec3 wr = ( viewMatrix * vec4( lpR.xyz, 0.0 ) ).xyz, wu = ( viewMatrix * vec4( lpU.xyz, 0.0 ) ).xyz;
 		if ( lpC.w < - 3.5 ) {
 			// The game's (planelighting.shpk): parallel rays (lamps.windowRay) through the window. The point is lit where
-			// its ray crosses the window's plane inside the ellipse in the half width and height (WINDOW_SIZE), by the
-			// falloff over the distance along the ray, and from the ray's direction; the ellipse's outer fifth fades in.
+			// its ray crosses the window's plane: by the window's mask there (its opening and bars, squared: the game's
+			// g_SamplerLight) across the rectangle WINDOW_MASK × the light's size, the rectangle's edge fading
+			// (WINDOW_FADE); or, while the mask isn't there, inside the ellipse in WINDOW_SIZE × its size, its outer fifth
+			// fading in. Then by the falloff over the distance along the ray, and from the ray's direction.
 			vec3 rv = ( viewMatrix * vec4( lamps.windowRay, 0.0 ) ).xyz;
 			float rz = dot( rv, wn );  // how squarely the rays come in through it (windowIn)
 			if ( rz < ${WINDOW_MIN_IN} ) continue;
 			vec3 h = wd - rv * ( qz / rz );  // where its ray crosses the plane, from the middle
-			la = pow2( saturate( 5.0 - 5.0 * length( vec2( dot( h, wr ) / dot( wr, wr ), dot( h, wu ) / dot( wu, wu ) ) ) ) );
+			vec2 hp = vec2( dot( h, wr ) / dot( wr, wr ), dot( h, wu ) / dot( wu, wu ) );  // -1 to 1 across the rectangle
+			float mb = texelFetch( lamps.tex, ivec2( 3, i ), 0 ).x;
+			if ( mb > - 0.5 ) {
+				vec2 e = 1.0 - abs( hp );
+				if ( min( e.x, e.y ) <= 0.0 ) continue;
+				float mk = windowMask( int( mb ), ivec2( lpR.w, lpU.w ), 0.5 + vec2( ${WINDOW_MASK_U}, - 0.5 ) * hp );
+				la = mk * mk * pow2( saturate( ${WINDOW_FADE.toFixed(1)} * min( e.x, e.y ) ) );
+			} else la = pow2( saturate( 5.0 - 5.0 * length( hp ) ) );
 			if ( la <= 0.0 ) continue;
 			ld = qz / rz;  // the game's distance: t along the ray
 			lv = - rv * ld;
@@ -2169,19 +2204,57 @@ const GAME_REFLECT = 0.446 / GAME_EXPOSURE;
 // 00:00 ET; the patch the south window throws on the floor in the day shot lies along it (45.6° measured), and a window
 // it only grazes (the east one over the stairs) lights nothing. The time of day scales the windows' strength:
 // GAME_WINDOW by day (the EnvState's floats 8-10, 1.4 / 1.367 / 1.329 at noon, 0.01 at midnight: night is 0 here).
-const WINDOW_RAY = new THREE.Vector3(0.0034, -0.7048, -0.7094).normalize(), GAME_WINDOW = 1.4;
+// × GAME_WINDOW_FIT: the windows' strength in the game's units isn't read (the plane lights' scale), and with their masks
+// the south window's patch came out 1.33 times the game's (its mean inside the game's patch, linear; the ellipse had it
+// 1.19 times): × 0.8 makes it 1.05, × 0.7 0.91.
+const WINDOW_RAY = new THREE.Vector3(0.0034, -0.7048, -0.7094).normalize(), GAME_WINDOW = 1.4, GAME_WINDOW_FIT = 0.77;
 LAMPS.windowRay = WINDOW_RAY;
 // Fitted to the south window's patch in the day shot (window and floor matched, sampled in 2.5 cm steps along its
 // rays: the shadows of its bars fall within 1 cm of the bars). The patch is a disc 0.68 m out from the window's middle
 // (as wide as the window's light-shaft mesh where it meets the window), its edge fading in: lit 1/2 at 0.6 m, 1/3 at
-// 0.625 and 1/6 at 0.65. The game's shader fades a rectangle's edges, and the frame's opening is 0.75 m out: what makes
-// the disc is not known. So here the rays come through the ellipse in WINDOW_SIZE × the light's size (a radius of 0.7 m
-// for the house's 1 m windows), its outer fifth fading in. And the window's shadow starts 3 cm behind its plane: its
-// bars (1 to 2.6 cm behind) cast, its pane (3.8 cm) and the wall it sits on, which runs on behind it (9 cm), don't.
+// 0.625 and 1/6 at 0.65. The disc and its bars are the light's mask (windowMaskOf, WINDOW_MASK). While a window's mask
+// isn't there, the rays come through the ellipse in WINDOW_SIZE × the light's size (a radius of 0.7 m for the house's
+// 1 m windows), its outer fifth fading in, and the window's shadow starts 3 cm behind its plane: its bars (1 to 2.6 cm
+// behind) cast, its pane (3.8 cm) and the wall it sits on, which runs on behind it (9 cm), don't.
 const WINDOW_SIZE = 1.4, WINDOW_BEHIND = 0.03;
 const windowRays = l => l.isRectAreaLight && lightModel === 'game', _wf = new THREE.Vector3();
 /** How squarely WINDOW_RAY comes in through a window: the cosine to its facing (its -Z); 0 along it, below 0 from behind. */
 const windowIn = l => _wf.set(0, 0, -1).transformDirection(l.matrixWorld).dot(WINDOW_RAY);
+// The windows' masks (the game's light textures), read from the game folder when a window in view first wants its own,
+// each into the lamp table's mask pool (MASK_POOL: a house has one window style and a few window items). A window whose
+// mask isn't there (yet, or the pool is full, or it can't be read) lights through the ellipse (WINDOW_SIZE).
+const windowMasks = new Map();  // path -> {base, w, h} (base: its first texel), or null while it comes or if it can't
+let maskUsed = 0, maskGen = 0;  // maskGen: masks asked for before the pool was emptied are dropped when they come
+function resetWindowMasks() {
+  windowMasks.clear(); maskUsed = 0; maskGen++;
+  lampData.fill(0, 4 * MASK_BASE); lampTex.needsUpdate = true; lampShadows.dirty = true;
+}
+function windowMaskOf(l) {
+  const path = l.userData.game?.tex;
+  if (!path) return null;
+  if (windowMasks.has(path) || !game) return windowMasks.get(path) ?? null;
+  windowMasks.set(path, null);
+  const gen = maskGen;
+  game.lightMask(path).then(m => {
+    if (gen !== maskGen || !m) return;
+    const texels = Math.ceil(m.w * m.h / 12);
+    if (maskUsed + texels > MASK_POOL) {
+      // Full: emptied if it holds masks no window uses any more (items taken away), and each window asks again;
+      // else this window lights through the ellipse.
+      const used = new Set(gameLights.map(l => l.userData.game?.tex));
+      if ([...windowMasks].some(([p, v]) => v && !used.has(p))) resetWindowMasks();
+      else console.warn('window masks: the pool is full,', path, 'lights through the ellipse');
+      return;
+    }
+    const base = MASK_BASE + maskUsed, at = 4 * base; maskUsed += texels;
+    for (let j = 0; j < m.w * m.h; j++) lampData[at + Math.floor(j / 3)] += m.data[j] * 256 ** (j % 3);
+    windowMasks.set(path, {base, w: m.w, h: m.h});
+    lampTex.needsUpdate = true; lampShadows.dirty = true;  // the rectangle is the mask's now: its shadow tile again
+  }).catch(e => { console.warn('window mask', path, e); setTimeout(() => { if (gen === maskGen) windowMasks.delete(path); }, 30000); });  // tried again later (a read that failed once)
+  return null;
+}
+/** The size of the rectangle a game window lights through, as a multiple of the light's: its mask's, else the ellipse's. */
+const windowSpan = l => windowMaskOf(l) ? WINDOW_MASK : WINDOW_SIZE;
 const lightModel = 'game';  // the earlier Classic model is gone from the menu; its code paths stay for now
 // Brightness (the Lighting panel, 0-5 like the game's light level) sets Room as the game's light level, in even steps;
 // everything else starts from LIGHT_DEFAULTS. All of them can be fine-tuned under Settings -> Lighting.
@@ -2219,7 +2292,7 @@ function applyLighting() {
     useLightModel(l);
     const u = l.userData;
     u.level = u.baseIntensity * (gm && !l.isRectAreaLight ? (u.room ? room : furn)
-      : gm ? (night ? 0 : GAME_WINDOW)  // windows: not part of the light level, but of the time of day (WINDOW_RAY)
+      : gm ? (night ? 0 : GAME_WINDOW * GAME_WINDOW_FIT)  // windows: not part of the light level, but of the time of day (WINDOW_RAY)
       : u.room ? room * ROOM_DIRECT : furn * FURN_DIRECT);  // lampsStep puts it in the lamp table
     if (gm && u.room && !l.isRectAreaLight && u.gameModel?.reach) setReach(l, u.gameModel.reach(room));  // the ceiling lights' reach follows the level
   }
@@ -2232,6 +2305,7 @@ function applyLighting() {
     glare ||= g.glare > 0 && m.emissiveIntensity > 0;
   }
   glarePass.enabled = glare;  // the loop then draws through the composer
+  SHAFT.strength.value = lit && gm && !night ? SHAFT_GAIN : 0;  // the windows' shafts: by day, as their light
   probe.visible = lit;  // without the room's: a neutral fill in its place (fillSH)
   probe.sh.copy(hasProbe ? roomSH : fillSH);
   // Ambient follows the Room level: little fill with the room lights off, more with them on (Game: a tenth left at 0,
@@ -2550,13 +2624,82 @@ function fillSlots(root) {
   });
 }
 const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
-  vfxMeshes(g.scene); waterMeshes(g.scene); sharpen(g.scene); planeLights(g.scene); gameGamma(g.scene); fillSlots(g.scene);
-  g.scene.traverse(m => { if (m.isMesh) for (const mat of [m.material].flat()) for (const v of Object.values(mat)) if (v?.isTexture) texQueue.add(v); });
+  vfxMeshes(g.scene); shaftMeshes(g.scene); waterMeshes(g.scene); sharpen(g.scene); planeLights(g.scene); gameGamma(g.scene); fillSlots(g.scene);
+  // (A shaft's textures are in its uniforms.)
+  g.scene.traverse(m => { if (m.isMesh) for (const mat of [m.material].flat()) for (const v of [...Object.values(mat), ...(m.userData.shaft ? [mat.uniforms.streaks.value, mat.uniforms.dust.value] : [])]) if (v?.isTexture) texQueue.add(v); });
   // Candles and lamps whose model says so (the model header's LightShadowDisabled, see build.js) cast no shadow from the
   // house's lights, as in game, where a lamp's shadow starts inside its own shade.
-  g.scene.traverse(m => { if (m.isMesh) { m.receiveShadow = !m.userData.vfx; m.castShadow = m.receiveShadow && !m.userData.lightShadowDisabled; } });
+  g.scene.traverse(m => { if (m.isMesh) { m.receiveShadow = !m.userData.vfx && !m.userData.shaft; m.castShadow = m.receiveShadow && !m.userData.lightShadowDisabled; } });
   return g;
 });
+// ---------- Light shafts: the beams of daylight through the windows (the game's lightshaft.shpk) ----------
+// A window's model carries its shaft: crossed sheets reaching out from the window (3 to 4 m), brightening the picture.
+// The game's vertex shader for them (lightshaft_0001.asm, the one their material's key 0x0DA8270B = 0xC6017195 picks)
+// swings the shaft's far end onto the daylight's direction (WINDOW_RAY): each vertex goes back along the shaft's own
+// axis by its share of it (the vertex colour's red, 0 at the window) and out along the rays as far, and the sheets turn
+// with it. Its strength: the streaks across the sheets (the first texture) × the dust (the second, laid in the world:
+// the material's cb0[1] and cb0[2] per metre) × its colour (cb0[3]) × the vertex's brightness (its colour's alpha) × how
+// squarely the rays run along the shaft (squared: none through an east or west window, nor one turned to the room)
+// × how much the sheet faces you (n·v² from the material's edge-on cb0[3].w to 1; the sheet turned as the game turns it,
+// see SHAFT_VS). That strength brightens what lies behind the sheet by that share of its own colour (the picture × (1
+// + strength)), not by a glow of its own: in the south window's day shot the game's shaft raised the white wainscot
+// behind it 7 times as much as the dark wall, the floor in between. Added, the strength that matched the wainscot left
+// the wall 7 times too bright; multiplied, one strength fits both (the floor: the game's 1.7 times). The game scrolls
+// the dust with time; here it stands still (a moving picture would keep the editor drawing). The game's time-of-day
+// strength and its other scales aren't read: SHAFT_GAIN is fitted to that shot (with the dust as it stands here, 5 makes
+// the wall 1.00 of the game's, the wainscot 0.99 to 1.01, the floor 1.7; both sheets of the cross drawn).
+// Shafts are drawn on the effects' layer (no clicks, no soft-particle depth), cast and take no shadow, and have an
+// empty bounding box: an item's size (its outline, how it settles, where the camera flies to) leaves its shaft out.
+// display: drawn straight to the screen (no composer: no AO, glare or skin), where the colour behind is the tone-mapped,
+// encoded one: × (1 + strength)^(1/2.2) there, about the same brightening of the light.
+const SHAFT_GAIN = 5, SHAFT = {strength: {value: 0}, ray: {value: WINDOW_RAY}, display: {value: false}};
+const SHAFT_VS = `#include <common>
+attribute vec2 _shaft;
+uniform vec3 axis, uDir, vDir, ray; uniform float edge;
+varying vec2 vUv0, vUv1; varying float vB;
+void main() {
+	mat3 rot = mat3( normalize( modelMatrix[ 0 ].xyz ), normalize( modelMatrix[ 1 ].xyz ), normalize( modelMatrix[ 2 ].xyz ) );
+	vec3 sc = vec3( length( modelMatrix[ 0 ].xyz ), length( modelMatrix[ 1 ].xyz ), length( modelMatrix[ 2 ].xyz ) );
+	vec4 wp = modelMatrix * vec4( position - _shaft.x * axis, 1.0 );
+	wp.xyz += length( axis * sc ) * _shaft.x * ray;
+	gl_Position = projectionMatrix * viewMatrix * wp;
+	vUv0 = uv;
+	vUv1 = vec2( dot( rot * uDir, wp.xyz ), dot( rot * vDir, wp.xyz ) );
+	// The sheet's normal turned as the game turns it: the mesh's own normal, from the shaft's own axis onto the rays
+	// (about their cross product), both as in the model, the item's turn left out (so a south window's flat sheet faces
+	// a camera looking down at it, as in game; turned with the item it was edge-on).
+	vec3 a = normalize( axis ), n = normal, k = cross( a, ray );
+	float c = dot( a, ray ), s = length( k );
+	if ( s > 1e-4 ) { k /= s; n = n * c + cross( k, n ) * s + k * dot( k, n ) * ( 1.0 - c ); }
+	float nz = normalize( ( viewMatrix * vec4( n, 0.0 ) ).xyz ).z;
+	vB = mix( edge, 1.0, nz * nz ) * pow2( saturate( dot( normalize( rot * axis ), ray ) ) ) * _shaft.y;
+}`;
+const SHAFT_FS = `#include <common>
+uniform sampler2D streaks, dust; uniform vec3 color; uniform float strength; uniform bool display;
+varying vec2 vUv0, vUv1; varying float vB;
+void main() {
+	vec3 s = texture2D( streaks, vUv0 ).rgb * texture2D( dust, vUv1 ).rgb * color * ( vB * strength );
+	gl_FragColor = vec4( display ? pow( 1.0 + s, vec3( 1.0 / 2.2 ) ) - 1.0 : s, 1.0 );
+}`;
+function shaftMeshes(root) {
+  root.traverse(m => {
+    const sh = m.isMesh && m.material.userData?.shaft;
+    if (!sh || !m.geometry.attributes._shaft) return;
+    const own = m.material;
+    m.material = new THREE.ShaderMaterial({
+      uniforms: {axis: {value: new THREE.Vector3(...sh.axis)}, uDir: {value: new THREE.Vector3(...sh.u)}, vDir: {value: new THREE.Vector3(...sh.v)},
+        edge: {value: sh.edge}, color: {value: new THREE.Vector3(...sh.color)}, streaks: {value: own.metalnessMap ?? NEUTRAL.white},
+        dust: {value: own.aoMap ?? NEUTRAL.white}, ray: SHAFT.ray, strength: SHAFT.strength, display: SHAFT.display},
+      vertexShader: SHAFT_VS, fragmentShader: SHAFT_FS, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+      // The colour behind × (1 + the shaft's strength); the target's alpha (the AO and glare shares) left as it is.
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor});
+    m.material.userData.shaft = sh;
+    for (const t of [own.metalnessMap, own.aoMap]) if (t) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    m.userData.shaft = true; m.renderOrder = 10; m.layers.set(VFX_LAYER); m.frustumCulled = false;
+    m.geometry.boundingBox = new THREE.Box3();  // empty: see above
+  });
+}
 // ---------- Effects: the game's flames, running water and glows (the item's .avfx, built into its model) ----------
 // Each effect mesh's material says what to animate (game/avfx.js, GlbBuilder.effect): its colour over time, and its
 // UV sets, which scale and scroll the colour texture (running water) and the distortion texture that warps it (a
@@ -2931,6 +3074,7 @@ async function openSaveNow(save, name, job) {
   select(null); undoStack.length = 0; redoStack.length = 0; dirty.clear(); edited = false;
   if (walking) toggleWalk();
   root.clear(); removeShell(); shellSeq++; objs = []; colliders = []; floorMeshes.clear(); renderList(); gameLights.length = 0; glowMats.clear(); setAmbient(null);
+  resetWindowMasks();  // the new house's windows ask for theirs again (from the worker's cache)
   // Locations are in metres × interiorScale (older saves use 100, i.e. centimetres; newer ones 1).
   cur = {save, name, own: false, handle: null, unit: 1 / (save.interiorScale || 1)}; updateTitle(); $('pick').textContent = 'Click an item to select it.';
   if (!catalog) { $('stat').textContent = 'Loading the item list…'; await loadCatalog(); }
@@ -3031,7 +3175,8 @@ function installShell(gltf) {
   // Shadows from both sides of the shell: three.js draws a shadow from a surface's back faces only, so a lamp below
   // a floor was blocked only by that floor's top surface, at floor height, and anything standing on it leaked a thin
   // line of that light. Both sides: the ceiling below blocks it.
-  shell.traverse(m => { if (m.isMesh) { m.material.side = THREE.FrontSide; m.material.shadowSide = THREE.DoubleSide; } if (m.isLight) setupGameLight(m, true); });
+  // Not a window's light shaft: its crossed sheets are seen from both sides (shaftMeshes).
+  shell.traverse(m => { if (m.isMesh && !m.userData.shaft) { m.material.side = THREE.FrontSide; m.material.shadowSide = THREE.DoubleSide; } if (m.isLight) setupGameLight(m, true); });
   shell.traverse(m => m.isMesh && isFloorPart(m) && floorMeshes.add(m));
   setAmbient(shell.getObjectByName('shell')?.userData.ambientSH);
   setEnvMap(shell.getObjectByName('shell')?.userData.envMap);
@@ -3167,7 +3312,7 @@ function addColliders(g) {
   g.updateMatrixWorld(true); collidersChanged++;
   g.traverse(m => {
     // Door leaves open as you come, so they never block; effects are light; water you wade through.
-    if (!m.isMesh || inDoorLeaf(m) || m.userData.vfx || m.material.userData?.water) return;
+    if (!m.isMesh || inDoorLeaf(m) || m.userData.vfx || m.userData.shaft || m.material.userData?.water) return;
     if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();  // geometry is shared between clones
     const wb = new THREE.Box3().setFromObject(m);
     colliders.push({m, wb, inv: m.matrixWorld.clone().invert(), nm: new THREE.Matrix3().getNormalMatrix(m.matrixWorld)});
@@ -3248,7 +3393,7 @@ function findDoors() {
     if (old.has(leaf)) return doors.leaves.push(old.get(leaf));
     // Where the leaf reaches, in its own frame: which way from the hinge (swing) or which way it slides.
     const box = new THREE.Box3(), inv = leaf.matrixWorld.clone().invert();
-    leaf.traverse(m => { if (m.isMesh) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(m.matrixWorld))); } });
+    leaf.traverse(m => { if (m.isMesh && !m.userData.shaft) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(m.matrixWorld))); } });
     if (box.isEmpty() || box.max.y - box.min.y < 1 || box.max.x - box.min.x < 0.3) return;  // a lamp or knob, not a leaf
     const mid = (box.min.x + box.max.x) / 2;
     // A leaf hung in front of (or behind) its frame, like the Trick Bookshelf Partition's halves (0.38 m out), can
@@ -3831,7 +3976,7 @@ function tint(o, color) {
     untint();
     tinted = []; tintedObj = o;
     o.traverse(m => {
-      if (!m.isMesh) return;
+      if (!m.isMesh || m.userData.shaft) return;  // a window's light shaft: no glow to tint, and a copy would keep its strength
       tinted.push([m, m.material]);
       m.material = Array.isArray(m.material) ? m.material.map(tintCopy) : tintCopy(m.material);
     });
@@ -4415,7 +4560,7 @@ async function previewShow(i) {
   pv.scene.add(o); pv.obj = o;
   const box = new THREE.Box3();  // what is drawn: not hidden parts, lights or their helpers
   o.updateMatrixWorld(true);
-  o.traverseVisible(m => { if (m.isMesh) box.union(new THREE.Box3().setFromObject(m, true)); });
+  o.traverseVisible(m => { if (m.isMesh && !m.userData.shaft) box.union(new THREE.Box3().setFromObject(m, true)); });
   if (box.isEmpty()) box.setFromObject(o);
   const size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
   pvGrid.position.y = box.min.y;
@@ -4656,7 +4801,7 @@ $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
 window.__v = {get together() { return together; }, skinPass, glarePass, GLARE, GAME_DAY_GLASS, set glareAll(v) { GLARE_ALL = v; applyLighting(); }, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, GAME_ROOM_AMB, setRoomAmb: (on, vamb = on) => { GAME_ROOM_AMB_ON = on; GAME_VAMB_ON = vamb; applyLighting(); }, composer, get shadows() { return shadows; }, get lampShadows() { return lampShadows; }, drawLampShadows, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
-  toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
+  toggleLit, gameLights, glowMats, SHAFT, windowMasks, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
   // For testing (the rig calls it before a picture): out of idle, and the AO's 64 frames averaged in the next frame.
   wake() { lastInput = performance.now(); aoPass.burst = 64; },
   // For testing: a fresh game reader (new code in game/*.js, no page reload) and your character built again from it.
@@ -4818,7 +4963,7 @@ function lampShadowWeight(l, at) {
     const into = windowIn(l), p = l.getWorldPosition(_wq), rel = charaShadow.at.copy(at).sub(p);
     if (into < WINDOW_MIN_IN) return 0;
     const s = THREE.MathUtils.clamp(rel.dot(WINDOW_RAY), 0.5, l.distance * 0.99);
-    const off = Math.max(0, rel.addScaledVector(WINDOW_RAY, -s).length() - Math.max(l.width, l.height) * WINDOW_SIZE / 2);
+    const off = Math.max(0, rel.addScaledVector(WINDOW_RAY, -s).length() - Math.max(l.width, l.height) * windowSpan(l) / 2);
     return into * falloffAt(l, s) / (1 + off * off) * lampShadowLevel(l) * Math.max(l.color.r, l.color.g, l.color.b);
   }
   const p = l.getWorldPosition(_wq), m = l.matrixWorld;
@@ -4941,7 +5086,7 @@ function drawLampShadows(most = LAMP_SHADOW_TILES) {
         // and a margin, from far enough back that all of it is in front. It starts WINDOW_BEHIND behind the window's
         // plane: what is further behind casts nothing (an item's own body neither).
         c = lampShadows.ortho; t.rays = true;
-        const m = l.matrixWorld, p = l.getWorldPosition(_wq), k = WINDOW_SIZE / 2;
+        const m = l.matrixWorld, p = l.getWorldPosition(_wq), k = windowSpan(l) / 2;
         _wn.set(0, 0, -1).transformDirection(m);
         _wr.set(1, 0, 0).transformDirection(m).multiplyScalar(l.width * k); _wu.set(0, 1, 0).transformDirection(m).multiplyScalar(l.height * k);
         const spread = Math.abs(_wr.dot(WINDOW_RAY)) + Math.abs(_wu.dot(WINDOW_RAY));  // the rectangle's depth along the rays
@@ -4957,7 +5102,11 @@ function drawLampShadows(most = LAMP_SHADOW_TILES) {
         c.left = x0 - pad; c.right = x1 + pad; c.bottom = y0 - pad; c.top = y1 + pad;
         near = 0.01; far = back + spread + l.distance;  // the far side of the rectangle, and the reach on from it
         t.texel = Math.max(c.right - c.left, c.top - c.bottom) / LAMP_SHADOW_PX;  // metres: the view is along the rays
-        clip.setFromNormalAndCoplanarPoint(_wn, p).constant += WINDOW_BEHIND;
+        // With its mask, as the game's: from its shadow's near plane on along the rays (the window's own bars are in the
+        // mask, and they don't cast: they would shade twice). Without, from WINDOW_BEHIND behind its plane on (its bars
+        // cast).
+        if (windowMaskOf(l)) clip.setFromNormalAndCoplanarPoint(_wn, _sv.copy(p).addScaledVector(WINDOW_RAY, Math.max(g.shadowNear ?? 0.5, 0.1)));
+        else clip.setFromNormalAndCoplanarPoint(_wn, p).constant += WINDOW_BEHIND;
         let item = l; while (item && !item.userData.isItem) item = item.parent;
         if (item) item.traverse(o => { if (o.visible) { o.visible = false; own.push(o); } });
       } else {
@@ -5070,12 +5219,14 @@ function lampsStep() {
     // The game's "specular highlights" switch (1), and whether the light takes the AO (+ 2).
     lampData[o + 15] = (l.userData.game?.specular === false ? 0 : 1) + (gameTakesAO(l) ? 2 : 0);
     if (l.isRectAreaLight) {  // facing its -Z; width along its X, height along its Y
-      // The game's (parallel rays, -4): the rectangle WINDOW_SIZE × its size; the earlier (its nearest point, -3).
+      // The game's (parallel rays, -4): the rectangle its mask spans (windowSpan) × its size, and the mask's place in
+      // the table and its width and height (else -1); the earlier (its nearest point, -3).
       const e = l.matrixWorld.elements, ax = (c, len) => _lampT.set(e[c], e[c + 1], e[c + 2]).normalize().multiplyScalar(len);
-      const rays = windowRays(l), k = rays ? WINDOW_SIZE / 2 : 0.5;
+      const rays = windowRays(l), k = rays ? windowSpan(l) / 2 : 0.5, mask = rays && windowMaskOf(l);
       const nz = ax(8, -1); lampData[o + 8] = nz.x; lampData[o + 9] = nz.y; lampData[o + 10] = nz.z; lampData[o + 11] = rays ? -4 : -3;
       const r = ax(0, l.width * k); lampData[o + 16] = r.x; lampData[o + 17] = r.y; lampData[o + 18] = r.z;
       const u = ax(4, l.height * k); lampData[o + 20] = u.x; lampData[o + 21] = u.y; lampData[o + 22] = u.z;
+      lampData[o + 12] = mask ? mask.base : -1; lampData[o + 19] = mask ? mask.w : 0; lampData[o + 23] = mask ? mask.h : 0;
     } else if (l.isSpotLight) {
       const d = p.clone().sub(l.target.getWorldPosition(_lampT)).normalize();
       lampData[o + 8] = d.x; lampData[o + 9] = d.y; lampData[o + 10] = d.z; lampData[o + 11] = Math.cos(l.angle);
@@ -5085,8 +5236,12 @@ function lampsStep() {
     if (sh?.ready) { lampData.set(sh.m.elements, o + 24); lampData[o + 40] = sh.k; lampData[o + 41] = sh.near; lampData[o + 42] = sh.rays ? -sh.far : sh.far; lampData[o + 43] = sh.texel; }
     else lampData[o + 40] = -1;
   }
-  LAMPS.count = n; if (n) lampTex.needsUpdate = true;
+  // Sent to the GPU only when a lamp's row changed: the table, the masks with it, is some 400 KB.
+  const len = 4 * LAMP_TEXELS * n;
+  if (n !== LAMPS.count || !lampSent.subarray(0, len).every((v, i) => v === lampData[i])) { lampSent.set(lampData.subarray(0, len)); lampTex.needsUpdate = true; }
+  LAMPS.count = n;
 }
+const lampSent = new Float32Array(4 * LAMP_TEXELS * MAX_LAMPS);  // the lamp rows last sent (lampsStep)
 function lightingShape() {
   // Counted as three.js counts them: every visible light, whatever its strength.
   const n = {point: 0, spot: 0, rect: 0}; let ps = 0, ss = 0;
@@ -5297,8 +5452,9 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
     // Its room ambient too (GAME_ROOM_AMB): the stage has its own fill.
     const warmth = LAMPS.warmth, {on, vamb} = GAME_ROOM_AMB; GAME_ROOM_AMB.on = GAME_ROOM_AMB.vamb = 0;
     GLOW_NOW.off = true;  // nor the house's daylight on window glass (the stage shares the placed items' materials)
+    const shafts = SHAFT.strength.value; SHAFT.strength.value = 0;  // nor a window's shaft
     try { pv.controls.update(); LAMPS.count = 0; LAMPS.warmth = 0; renderer.render(pv.scene, pv.cam); }
-    finally { LAMPS.warmth = warmth; Object.assign(GAME_ROOM_AMB, {on, vamb}); GLOW_NOW.off = false; }
+    finally { LAMPS.warmth = warmth; Object.assign(GAME_ROOM_AMB, {on, vamb}); GLOW_NOW.off = false; SHAFT.strength.value = shafts; }
     return;
   }
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
@@ -5316,7 +5472,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
     GAME_AO.on = aoPass.enabled ? 1 : 0; CHARA_MASK.value = 0; aoPass.steps = aoPass.stepsFor(idle);
     composer.render();
     CHARA_MASK.value = 1; GAME_AO.on = 0;
-  } else renderer.render(scene, cam);
+  } else { SHAFT.display.value = true; renderer.render(scene, cam); SHAFT.display.value = false; }
 })();
 
 

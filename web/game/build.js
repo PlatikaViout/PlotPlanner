@@ -9,7 +9,12 @@ import {parseAvfx, curveAt, VFX_MODEL, VFX_LIGHT_MODEL, VFX_QUAD} from './avfx.j
 import {parseMtrl, decodeTex, emissiveMaskChannel, resize, shrink, K_LAYERS, V_LAYERS_MULTI} from './textures.js';
 const latin1 = new TextDecoder('latin1');
 
-const SKIP_SHADERS = new Set(['lightshaft.shpk']);
+const SKIP_SHADERS = new Set();
+// lightshaft.shpk's material constants (g_MaterialParameter; lightshaft.shpk's own table: cb0[0].xyz the shaft's length
+// along its local axis, cb0[1].xyz and cb0[2].xyz the directions its dust texture runs along per metre, cb0[2].w a
+// strength, cb0[3].xyz its colour, cb0[3].w its brightness seen edge-on, cb0[4].xy the dust's scroll).
+const SH_AXIS = 0x827BDD09, SH_U = 0x5926A043, SH_V = 0xC02FF1F9, SH_GAIN = 0x17A52926, SH_EDGE = 0x71DBDA81, SH_COLOR = 0xD27C58B9;
+const SH_STREAKS = 0x213CB439, SH_DUST = 0x563B84AF;  // its samplers: g_Sampler0 the streaks, g_Sampler1 the dust
 // water.shpk constants (as read from pools and fountains): the water's colour, its deep colour, the wave map's tiling
 // and its scroll speed.
 const W_COLOR = 0xBA163700, W_DEEP = 0xD315E728, W_TILE = 0x4AD899B7, W_SPEED = 0x0FF95B0C;
@@ -96,12 +101,26 @@ export class GlbBuilder {
     const data = await this.repo.read(path), info = parseMdl(data), lod = info.lods[0];
     const matbase = this.mats.length;
     for (const name of info.materials) this.mats.push(await this.material(name));
-    const prims = [], brightened = new Set();
-    for (const i of lodMeshes(info)) {
+    const prims = [], brightened = new Set(), plain = new Set(lodMeshes(info));
+    for (const i of lodMeshes(info, 0, true)) {
       const m = info.meshes[i];
       const extras = m.mat < info.materials.length ? this.mats[matbase + m.mat].extras ?? {} : {};
-      if (SKIP_SHADERS.has(extras.shader)) continue;  // light-beam / effect geometry, not a visible surface
+      if (SKIP_SHADERS.has(extras.shader)) continue;
+      if (!plain.has(i) && extras.shader !== 'lightshaft.shpk') continue;  // the shaft range, its material not read: not a solid sheet
       let {pos, posW, nrm, uv, uv1, col, idx} = meshArrays(data, m, lod);
+      // A light shaft (a window's beam of daylight: lightshaft.shpk): crossed sheets, drawn added to the picture. The
+      // vertex colour's red is how far along the shaft a vertex lies (0 at the window, 1 at its end: the game's shader
+      // swings that end along the daylight's direction), its alpha the vertex's brightness.
+      if (extras.shader === 'lightshaft.shpk') {
+        if (!pos?.length || !idx.length || !col || !nrm) continue;  // the game's shader turns the normal (none: no facing)
+        const sc = new Float32Array(col.length / 2);
+        for (let v = 0; v < sc.length / 2; v++) { sc[v * 2] = col[v * 4]; sc[v * 2 + 1] = col[v * 4 + 3]; }
+        const attributes = {POSITION: this._add(pos, 5126, 'VEC3', 34962, true), _SHAFT: this._add(sc, 5126, 'VEC2', 34962)};
+        attributes.NORMAL = this._add(nrm, 5126, 'VEC3', 34962);
+        if (uv) attributes.TEXCOORD_0 = this._add(uv, 5126, 'VEC2', 34962);
+        prims.push({attributes, indices: this._add(idx, 5123, 'SCALAR', 34963), material: matbase + m.mat});
+        continue;
+      }
       // Water: only surfaces facing up (the level of a pool, pond, bathtub or tank). The game also uses its water
       // material for aquarium tank sides and showcase glass, which drawn this way came out as milky, striped sheets
       // hiding the fish and the shelves.
@@ -257,6 +276,7 @@ export class GlbBuilder {
     // paper back showing over the front.
     mat.doubleSided = !(m.flags & 1);
     if (m.shader === 'water.shpk') return this.waterMaterial(mat, m);
+    if (m.shader === 'lightshaft.shpk') return this.shaftMaterial(mat, m);
     const dyeable = m.shader === 'bgcolorchange.shpk';
     mat.extras = {dyeable, shader: m.shader, vertexTint: m.keys.some(([k, v]) => k === K_VERTEX_TINT && v === V_VERTEX_TINT)};
     // The AO mask (C_SSAO_MASK): the material's own, so a swapped wall or floor carries its fixture's (`name` is that
@@ -344,12 +364,29 @@ export class GlbBuilder {
     return mat;
   }
 
+  /** A light shaft's material (lightshaft.shpk): its two textures, kept linear as the game samples them (the streaks
+   *  across the sheets as the metallic-roughness texture, the dust it scrolls through them as the occlusion texture: the
+   *  slots glTF keeps linear), and its constants in extras.shaft. */
+  async shaftMaterial(mat, m) {
+    const c = (id, d) => (m.constants.get(id) ?? d).map(r4);
+    const tex = id => (m.samplers.find(([s]) => s >>> 0 === id) ?? [])[1];
+    mat.doubleSided = true; mat.alphaMode = 'BLEND';
+    mat.pbrMetallicRoughness = {baseColorFactor: [1, 1, 1, 1], metallicFactor: 1, roughnessFactor: 1};
+    for (const [id, put] of [[SH_STREAKS, i => { mat.pbrMetallicRoughness.metallicRoughnessTexture = {index: i}; }], [SH_DUST, i => { mat.occlusionTexture = {index: i}; }]]) {
+      const t = tex(id);
+      if (t) try { put(await this.image(t, 'rgb')); } catch (e) { this.warnings.push(`light shaft ${t}: ${e.message}`); }
+    }
+    mat.extras = {shader: m.shader, shaft: {axis: c(SH_AXIS, [0, 0, 1]), u: c(SH_U, [0, 0, -1]), v: c(SH_V, [0, -1, 0]),
+      gain: c(SH_GAIN, [0.25])[0], edge: c(SH_EDGE, [0])[0], color: c(SH_COLOR, [1, 1, 1]).slice(0, 3)}};
+    return mat;
+  }
+
   /** Game light -> KHR_lights_punctual node. Raw game values go in extras so the viewer can tune them. */
   lightNode(L) {
     const light = {type: 'point', color: L.color.map(c => r4(srgbToLinear(c))), intensity: L.intensity,
       extras: {game: {type: L.type, intensity: L.intensity, range: L.range, attenuation: L.attenuation, cone: L.cone, soft: L.soft,
         size: L.s.slice(0, 2).map(r4), specular: L.specular, objectShadows: L.objectShadows, charaShadows: L.charaShadows, ssao: L.ssao,
-        shadowNear: r3(L.shadowNear)}}};  // plane lights: the scale is the rectangle's width and height
+        shadowNear: r3(L.shadowNear), ...(L.tex ? {tex: L.tex} : {})}}};  // plane lights: the scale is the rectangle's width and height
     let flip = null;
     if (L.type === 'spot' || L.type === 'plane') {
       // Game spots/plane lights shine along local +Z; glTF spots along -Z: turn the light 180° about Y.
@@ -402,7 +439,6 @@ export class GlbBuilder {
         if (day !== null && night !== null) node.extras = {...node.extras, glowTime: {day, night}};
       } catch (e) { this.warnings.push(`${ob}: ${e.message}`); }
       for (const p of parts(data)) {
-        if (p.path.includes('lightshaft')) continue;
         const kid = await this.nodeFor(p.path, p.t, p.r, p.s, depth + 1, door, switched || ids.has(p.id));
         if (door && /m\d{4}_?[a-z]\.mdl$/.test(p.path) && p.r.every(x => Math.abs(x) < 1e-3))
           this.nodes[kid].extras = {door: Math.hypot(p.t[0], p.t[2]) > 0.2 ? 'swing' : 'slide'};

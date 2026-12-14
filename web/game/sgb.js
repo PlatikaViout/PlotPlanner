@@ -101,10 +101,20 @@ export function lights(data) {
     // 1.1 m on the door-type plane light (fun_b0_m1131.sgb; the live front-door lights say 1.1), 0.5 on the Tonberry
     // Floor Lamp. Live it seems held to at least 0.1 (0.01 in a file was 0.1 live).
     const near = v.getFloat32(p + 92, true);
+    // +72 the offset (from the instance) of the light's texture path. A plane light's is its mask, a picture of the
+    // window's opening and bars (wid_t4_m0018_i.tex, the round window): planelighting.shpk multiplies the light by it
+    // squared across the light's rectangle (g_SamplerLight; planelighting_0076.asm), which is where the patch's shape and
+    // its bars come from in game.
+    const to = v.getUint32(p + 72, true);
+    let tex = null;
+    if (to && p + to < data.length) {
+      const e = data.indexOf(0, p + to), s = e > p + to ? latin1.decode(data.subarray(p + to, e)) : '';
+      if (/^[a-z0-9_\/.-]+\.tex$/i.test(s)) tex = s;
+    }
     out.push({type: LIGHT_TYPES[ltype], t: t.slice(0, 3), r: t.slice(3, 6), s: t.slice(6, 9),
               color: [data[p + 76] / 255, data[p + 77] / 255, data[p + 78] / 255], intensity, range: rng, attenuation: att, cone,
               soft: soft >= 0 && soft <= 180 ? soft : 0.5, specular: !!data[p + 88], objectShadows: !!data[p + 89], charaShadows: !!data[p + 90],
-              ssao: !!data[p + 85], shadowNear: near >= 0 && near < 100 ? near : 0.1});
+              ssao: !!data[p + 85], shadowNear: near >= 0 && near < 100 ? near : 0.1, tex});
   }
   return out;
 }

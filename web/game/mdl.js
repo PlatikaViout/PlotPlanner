@@ -89,11 +89,12 @@ export function parseMdl(data) {
 }
 
 const VISIBLE_EXTRA = ['water', 'glass', 'materialChange', 'crestChange'];
-/** Indices of the visible meshes of a LOD: the main range plus glass/material-change/crest meshes. */
-export function lodMeshes(info, lodIndex = 0) {
+/** Indices of the visible meshes of a LOD: the main range plus glass/material-change/crest meshes, and with `shafts`
+ *  its light shafts (a window's beams of daylight, lightshaft.shpk). */
+export function lodMeshes(info, lodIndex = 0, shafts = false) {
   const lod = info.lods[lodIndex], idx = [];
   for (let i = lod.meshIndex; i < lod.meshIndex + lod.meshCount; i++) idx.push(i);
-  for (const kind of VISIBLE_EXTRA) {
+  for (const kind of shafts ? [...VISIBLE_EXTRA, 'lightShaft'] : VISIBLE_EXTRA) {
     const [start, count] = lod.extra[kind] ?? [0, 0];
     for (let i = start; i < start + count; i++) if (!idx.includes(i)) idx.push(i);
   }

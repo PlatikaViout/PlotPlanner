@@ -10,7 +10,7 @@ import {fileGetter} from './folder.js';
 import {encodeImage} from './encode.js';
 import {decodeTex} from './textures.js';
 
-const FORMAT = 45;  // bump when the builder's output changes, so old cached files are not used
+const FORMAT = 48;  // bump when the builder's output changes, so old cached files are not used
 const PREFIX = 'plot-planner-game/';
 const CHARA_FORMAT = 40;  // bump when chara.js output changes (characters only, the furniture cache stays)
 let lib = null, store = null, version = null;
@@ -100,6 +100,27 @@ const OPS = {
     const raw = async path => { const d = await lib.repo.read(path); return d.subarray(new DataView(d.buffer, d.byteOffset).getUint32(0x1C, true) || 0x50); };
     return {attenuation: (await raw('common/graphics/texture/-attenuation.tex')).slice(0, 256),
             sssKernel: (await raw('common/graphics/texture/-sss_kernel_ssst.tex')).slice(0, 32 * 64 * 8)};
+  },
+  /** A light's mask texture (a plane light's: the window's opening and bars), its red channel at most 128 pixels a side
+   *  (box-filtered): {w, h, data: Uint8Array(w × h)}, rows from the top. null if it can't be read. */
+  async lightMask(path) {
+    const b = await cached(`mask/${path}.bin`, 'application/octet-stream', async () => {
+      const data = await lib.repo.read(path);  // a read that fails throws: not kept, asked again later
+      let img;
+      try { img = decodeTex(data, 4096); } catch { return null; }  // a format it can't read: kept as none
+      const f = Math.max(1, Math.ceil(Math.max(img.width, img.height) / 128)), w = Math.max(1, Math.floor(img.width / f)), h = Math.max(1, Math.floor(img.height / f));
+      const out = new Uint8Array(8 + w * h), v = new DataView(out.buffer);
+      v.setUint32(0, w, true); v.setUint32(4, h, true);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        let sum = 0;
+        for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) sum += img.data[(Math.min(y * f + j, img.height - 1) * img.width + Math.min(x * f + i, img.width - 1)) * 4];
+        out[8 + y * w + x] = Math.round(sum / (f * f));
+      }
+      return out;
+    });
+    if (!b) return null;
+    const v = new DataView(b), w = v.getUint32(0, true), h = v.getUint32(4, true);
+    return {w, h, data: new Uint8Array(b, 8, w * h)};
   },
   async shell(spec) {
     // v: bump when the shells change but the furniture doesn't (2: apartments, which were built as a medium house).

@@ -36,6 +36,8 @@ export class GameClient {
   envMap(path) { return this.call('envMap', path); }
   /** The game renderer's lookup tables: {attenuation: Uint8Array(256)} (worker.js tables). */
   tables() { return this.call('tables'); }
+  /** A light's mask texture, its red channel at most 128 a side: {w, h, data: Uint8Array} or null (worker.js lightMask). */
+  lightMask(path) { return this.call('lightMask', path); }
   /** Texture detail for models built from now on: 512 (standard) or 4096 (the game's own sizes). */
   textureSize(size) { return this.call('textureSize', size); }
   /** ArrayBuffer (.glb) of a player character, skinned and animated: {race, face, hair, tail, colors} (chara.js). */

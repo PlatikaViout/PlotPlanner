@@ -596,6 +596,7 @@ uniform float cameraNear, cameraFar;
 uniform vec4 blend;      // the game's cConstant1[1]: the weight's scale and power, gamma when moving and when still
 uniform mat4 reproject;  // this frame's NDC to the last frame's clip space
 uniform bool keep;       // there is a last result (not the first frame, nor the first after a resize)
+uniform float confCap;   // at most this confidence taken from the last result (CutAO.render: 1/2 to start the averaging over)
 #include <packing>
 float curAt( ivec2 p ) { return texelFetch( tCur, clamp( p, ivec2( 0 ), textureSize( tCur, 0 ) - 1 ), 0 ).r; }
 vec4 fresh( ivec2 c, float cur, float z ) {
@@ -620,9 +621,10 @@ void main() {
 	for ( int y = - 1; y <= 1; y ++ ) for ( int x = - 1; x <= 1; x ++ ) { float a = curAt( c + ivec2( x, y ) ); sum += a; sum2 += a * a; }
 	float m = sum / 9.0, sig = sqrt( max( sum2 / 9.0 - m * m, 0.0 ) );
 	float hc = min( m + g * sig, max( m - g * sig, h.x ) );
-	float conf = velW * h.y, w = conf > 0.0 ? clamp( pow( conf * blend.x, blend.y ), 0.0, 1.0 ) : 0.0;
+	float conf = velW * min( h.y, confCap ), w = conf > 0.0 ? clamp( pow( conf * blend.x, blend.y ), 0.0, 1.0 ) : 0.0;
 	gl_FragColor = vec4( mix( cur, hc, w ), clamp( 1.0 / ( 2.0 - conf ), 0.0, 1.0 ), z, 1.0 );
 }`;
+const _aoViewProj = new THREE.Matrix4(), _aoSphere = new THREE.Sphere(), _aoUp = new THREE.Vector3();  // CutAO.sceneChanged
 const GAME_AO_PX = new THREE.Vector2(1, 1);  // one pixel of the full picture, in the screen's 0-1 (the AO is half its size)
 class CutAO extends GTAOPass {
   constructor(...a) {
@@ -649,14 +651,18 @@ class CutAO extends GTAOPass {
       uniforms: {tAO: {value: null}, tEdges: {value: this.gtaoRenderTarget.texture}, blur: {value: 1}, scale: {value: 1}}, ...flat});
     this.temporalMaterial = new THREE.ShaderMaterial({vertexShader: m.vertexShader, fragmentShader: GAME_GTAO_TEMPORAL_FRAG,
       uniforms: {tCur: {value: this.pdRenderTarget.texture}, tHist: {value: null}, tDepth: {value: this.depthTexture}, cameraNear: {value: 0},
-        cameraFar: {value: 0}, blend: {value: new THREE.Vector4(0.99, 1, 0.75, 6)}, reproject: {value: new THREE.Matrix4()}, keep: {value: false}}, ...flat});
+        cameraFar: {value: 0}, blend: {value: new THREE.Vector4(0.99, 1, 0.75, 6)}, reproject: {value: new THREE.Matrix4()}, keep: {value: false}, confCap: {value: 1}}, ...flat});
     const half = () => new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, depthBuffer: false});
     this.dnTargets = [half(), half()]; this.hist = [half(), half()];
     // The lights read the AO with a filtering sampler, so the half-size picture is stretched smoothly over the screen.
     this.hist.forEach(t => { t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter; });
     for (const t of [...this.dnTargets, ...this.hist]) t.setSize(this.width, this.height);
-    // The last frame's view and lens (to reproject from), and how many steps since it last moved.
-    this.still = {view: new THREE.Matrix4(), proj: new THREE.Matrix4(), viewProj: new THREE.Matrix4(), frames: 0, size: ''};
+    // The last frame's view and lens (to reproject from), how many steps since it or what it sees last moved
+    // (sceneChanged), and whether the averaging starts over once it holds still (render).
+    this.still = {view: new THREE.Matrix4(), proj: new THREE.Matrix4(), viewProj: new THREE.Matrix4(), frames: 0, size: '', restart: false};
+    this.sig = new Float64Array(4096); this.sigSpare = new Float64Array(4096); this.sigN = 0; this.sigKey = ''; this.sigLook = null;  // sceneChanged
+    this.sigView = new THREE.Frustum();
+    this.settled = false;
     this.frameNo = 0;      // the noise's frame index (cb1[4].x): one up each step, moving or not
     this.valid = false;    // the history holds a result (false at first and after a resize)
     this.burst = 0;        // steps to run in the next still frame (wake: the rig's pictures, settled at once)
@@ -675,9 +681,61 @@ class CutAO extends GTAOPass {
   /** The AO steps to run this frame: one while the editor is busy; while it idles (a few frames a second) and the
    *  camera holds still, several (render), so the 64 frames of noise are averaged in a couple of seconds. */
   stepsFor(idle) { return idle ? 8 : 1; }
+  /** Whether what the AO sees changed since the last call: the opaque meshes in view, as the normals pass takes them
+   *  (renderOverride, and culled to the view as it is: what happens elsewhere in the house doesn't count), each by
+   *  its id and world matrix, compared exactly with last time's; and the character's pose where only her bones move:
+   *  her animation (and the end of its crossfade), and her look toward the selected item (lookAtSelected), once it is
+   *  0.01 rad (about half a degree) from where it last counted: her idle sway moves the head it aims from, so the
+   *  look's target wanders by a few thousandths without end. The animation's own sway isn't in it: standing, her AO
+   *  stays as it settled. Called every frame, moving or not, so a still frame is compared with one seen from the same
+   *  place. (The camera's matrices are current: render updated them.) */
+  sceneChanged() {
+    const prev = this.sig, unseen = m => m.transparent || !m.depthWrite, cam = this.camera, view = this.sigView;
+    view.setFromProjectionMatrix(_aoViewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    let cur = this.sigSpare, i = 0;
+    this.scene.traverseVisible(o => {
+      if (!o.isMesh || o.userData.vfx || (Array.isArray(o.material) ? o.material.every(unseen) : unseen(o.material))) return;
+      // (A character's meshes aren't culled, their bounds being the rest pose's: her whole height from where she stands.)
+      if (o.frustumCulled ? !view.intersectsObject(o) : !view.intersectsSphere(_aoSphere.set(_aoSphere.center.setFromMatrixPosition(o.matrixWorld), CHARA_TOP).translate(_aoUp.set(0, CHARA_TOP / 2, 0)))) return;
+      if (i + 13 > cur.length) { const g = new Float64Array(Math.max(4096, cur.length * 2)); g.set(cur); cur = g; }
+      const e = o.matrixWorld.elements;
+      cur[i++] = o.id;
+      for (let k = 0; k < 15; k++) if ((k & 3) !== 3) cur[i++] = e[k];
+    });
+    const L = chara.look?.root === chara.root ? chara.look : null, look = L ? [L.hy, L.hp, L.ey, L.ep] : null, was = this.sigLook;
+    const act = chara.actions?.[chara.cur], key = `${chara.cur} ${!act || act.getEffectiveWeight() >= 1}`, turned = !look !== !was || !!look?.some((a, j) => Math.abs(a - was[j]) > 0.01);
+    if (turned) this.sigLook = look;
+    let changed = turned || i !== this.sigN || key !== this.sigKey;
+    for (let k = 0; !changed && k < i; k++) changed = cur[k] !== prev[k];
+    this.sigSpare = prev; this.sig = cur; this.sigN = i; this.sigKey = key;
+    return changed;
+  }
   render(renderer) {
+    // Settled: the camera and everything the AO sees held still for 64 steps (every pattern of the noise once, see
+    // stepsFor), and no texture still on its way (a cut-out's). Then the averaged AO is kept as it is, and nothing is
+    // redrawn until something moves: run on, each new step still came in at a percent or two and the picture never
+    // stopped flickering where the AO is unsure (a wall behind strings and hanging lamps: half of what it sends out
+    // hits them), worst under a bright lamp, whose light it shades. The game's own frames are averaged again by its
+    // anti-aliasing, which hides that; here nothing does. (The scene's matrices are a frame behind at worst: a move
+    // shows one frame late.) A burst (wake) is run first. this.settled: this frame took that path (resStep leaves
+    // such frames out: they cost far less than a moving one).
+    const cam = this.camera, s = this.still, size = `${this.width}x${this.height}`;
+    cam.updateMatrixWorld();
+    const held = s.view.equals(cam.matrixWorld) && s.proj.equals(cam.projectionMatrix) && s.size === size;
+    s.view.copy(cam.matrixWorld); s.proj.copy(cam.projectionMatrix); s.size = size;
+    const seen = this.sceneChanged(), changed = held && seen;  // (taken every frame: in view of the same view as last frame's)
+    if (!held || changed || !this.valid) s.frames = 0;
+    // Something in view moved (an item placed, dragged, turned, undone; a door; her head): where the surfaces stayed,
+    // the history was kept, near full confidence, and 64 more steps would have left a quarter to a half of the old AO
+    // beside the change in the settled picture. So once it has held still for 16 steps (not at the first still frame:
+    // a slow or snapped drag and her easing head change only every few frames, and each restart is grain over the
+    // whole picture), one step takes the history at confidence 1/2, as a fresh start would, and the count of 64 starts
+    // over from it (the loop below), so they average out to the new AO. Likewise a burst. No settling before that.
+    if (changed || (held && this.burst)) s.restart = true;
+    this.settled = held && this.valid && !this.burst && !s.restart && s.frames >= 64 && !texQueue.size;
+    if (this.settled) { GAME_AO.map = this.hist[0].texture; return; }
     // XeGTAO's NDCToViewMul and Add from the projection (off-centre lenses too): x = ((2u − 1) + p8) / p0 × depth.
-    const cam = this.camera, p = cam.projectionMatrix.elements, u = this.gtaoMaterial.uniforms;
+    const p = cam.projectionMatrix.elements, u = this.gtaoMaterial.uniforms;
     u.ndcToView.value.set(2 / p[0], 2 / p[5], (p[8] - 1) / p[0], (p[9] - 1) / p[5]);
     if (this._renderGBuffer) {
       this.overrideVisibility();
@@ -689,11 +747,8 @@ class CutAO extends GTAOPass {
     u.cameraWorldMatrix.value.copy(cam.matrixWorld);
     // Each step: the noise's next pattern, and the averaging carried over from where the camera last stood. Held
     // still (same view, lens and size as last frame) and idling, several steps a frame until 64 have run since it
-    // last moved, then one; a burst (wake) waits for the first still frame (placing the camera is a move).
-    const s = this.still, size = `${this.width}x${this.height}`;
-    const held = s.view.equals(cam.matrixWorld) && s.proj.equals(cam.projectionMatrix) && s.size === size;
-    s.view.copy(cam.matrixWorld); s.proj.copy(cam.projectionMatrix); s.size = size;
-    if (!held) s.frames = 0;
+    // last moved (or something in view did), then settled (above); a burst (wake) waits for the first still frame
+    // (placing the camera is a move).
     const steps = held ? Math.min(this.burst || (s.frames < 64 ? this.steps || 1 : 1), 64) : 1;
     if (held) this.burst = 0;
     const d = this.denoiseMaterial.uniforms, t = this.temporalMaterial.uniforms;
@@ -715,6 +770,9 @@ class CutAO extends GTAOPass {
         this.renderPass(renderer, this.denoiseMaterial, dst);
         src = dst;
       }
+      const restart = held && s.restart && s.frames >= 16;  // (above)
+      t.confCap.value = restart ? 0.5 : 1;
+      if (restart) { s.restart = false; s.frames = 0; }
       t.tHist.value = this.hist[0].texture; t.keep.value = this.valid; this.valid = true;
       this.renderPass(renderer, this.temporalMaterial, this.hist[1]);
       this.hist.reverse();
@@ -5120,7 +5178,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
     fps.frames = 0; fps.since = now;
   }
   const dt = Math.min(clock.getDelta(), 0.05);
-  resStep(now, !idle && !busyJobs.length && !warm.busy && !document.hidden);
+  resStep(now, !idle && !busyJobs.length && !warm.busy && !document.hidden && !(aoPass.enabled && aoPass.settled && !pv.on));  // a settled AO's frame (last frame's) is no measure
   if (pv.on) {
     const a = innerWidth / innerHeight;
     if (pv.cam.aspect !== a) { pv.cam.aspect = a; pv.cam.updateProjectionMatrix(); }

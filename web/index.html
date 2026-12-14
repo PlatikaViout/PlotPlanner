@@ -798,8 +798,12 @@ const GAME_AO = {map: aoPass.hist[0].texture, on: 0, zone: 0.4, px: GAME_AO_PX};
 // The AO mask of the material being drawn (its glb extras: g_SSAOMask, and g_MultiSSAOMask for the second layer of a
 // two-layer material; see game/build.js), 1 where it has none (characters, the editor's own). One uniform shared by
 // every material, set from each material just before it draws (onBeforeRender): three.js uploads a material's
-// uniforms whenever the material changes, so each draw sees its own, with no shader of its own per value.
-const GAME_MAT = {mask: 1, multi: 1};
+// uniforms whenever the material changes, so each draw sees its own, with no shader of its own per value. With it the
+// glow's glare weight and the window glass's daylight while they are on (glare, day: GLARE, GAME_DAY_GLASS), kept
+// in GLOW_NOW by applyLighting for the glow materials it handles: not in userData, which a material's copies take
+// along (the selection's tinted copies, dyed copies), and off while the catalog preview draws (GLOW_NOW.off).
+const NO_DAY = new THREE.Vector3(), GLOW_NOW = Object.assign(new WeakMap(), {off: false});
+const GAME_MAT = {mask: 1, multi: 1, glare: 0, day: new THREE.Vector3()};
 // The room's ambient light as the game's room composite has it (0xcc18b55f_0001.asm): the ambient zone's SH taken
 // with the G-buffer normal in view space (m_ViewMatrix, 237-243; dp4_sat((n, 1), sh) × shRecipScale, 439-443), times
 // the bg model's own ambient strength per vertex (GAME_VAMB). The zone the game builds is not the .amb's world-space
@@ -825,8 +829,9 @@ THREE.ShaderChunk.uv_pars_fragment += '\n#ifdef GAME_VAMB\nvarying float vGameAm
 for (const id of ['standard', 'physical']) Object.assign(THREE.ShaderLib[id].uniforms, {gameAO: {value: GAME_AO}, gameMat: {value: GAME_MAT}, gameRoomAmb: {value: GAME_ROOM_AMB}});
 THREE.MeshStandardMaterial.prototype.onBeforeRender = function () {
   GAME_MAT.mask = this.userData.ssaoMask ?? 1; GAME_MAT.multi = this.userData.ssaoMaskMulti ?? GAME_MAT.mask;
+  const g = !GLOW_NOW.off && GLOW_NOW.get(this); GAME_MAT.glare = g ? g.glare : 0; GAME_MAT.day = g ? g.day : NO_DAY;
 };
-THREE.ShaderChunk.lights_pars_begin += '\n#ifdef STANDARD\nstruct GameAO { sampler2D map; float on; float zone; vec2 px; };\nuniform GameAO gameAO;\nstruct GameMat { float mask; float multi; };\nuniform GameMat gameMat;\nstruct GameRoomAmb { vec3 c; float on; float vamb; };\nuniform GameRoomAmb gameRoomAmb;\n#endif\n';
+THREE.ShaderChunk.lights_pars_begin += '\n#ifdef STANDARD\nstruct GameAO { sampler2D map; float on; float zone; vec2 px; };\nuniform GameAO gameAO;\nstruct GameMat { float mask; float multi; float glare; vec3 day; };\nuniform GameMat gameMat;\nstruct GameRoomAmb { vec3 c; float on; float vamb; };\nuniform GameRoomAmb gameRoomAmb;\n#endif\n';
 // gameOcc: the AO at this pixel, read once at the top of lights_fragment_begin (GAME_OCC_LIGHTS). Shaders built
 // before that patch (the stand-in reflections' room, pmrem below) have none.
 THREE.ShaderChunk.aomap_fragment += `
@@ -1196,6 +1201,66 @@ class SkinLightPass extends Pass {
     m.sw.value = u.sw.value; m.dirScale.value.set(0, 1);
   }
 }
+// The game's glare around glowing things (its glare chain: 0x1f06bb94, then a bright pass 0x8ffc63cb / 0xed8a98cf that
+// takes the colour × the glare share the room composite left in its alpha, blurred over several sizes and merged
+// back): the glass of a window by day spreads its glow over its bars and frame and onto the wall around it, and
+// glows hotter in the middle. Each glowing material marks its share in the picture's alpha (gameMat.glare, the
+// material's glare weight, see opaque_fragment above); this pass takes colour × share at half size, blurs it
+// (one Gaussian, sigma a fraction of the picture's height) and adds it back × strength, before the skin blur (which
+// reads the alpha's skin mark, kept). Fitted to three in-game shots at 12:00 ET (2026-12-14: the round window over
+// the stairs and the south one, glare weight 1; the Simple Arched Windows by the front door, 0.5; with the glass's
+// own glow and daylight, GAME_DAY_GLOW): sigma 0.83% of the picture's height, strength 3. The glare follows the
+// weight: fitted apart, the arched windows' came out 0.42× the round ones'. The game's threshold (cBrightPassParam.x)
+// is not taken, and its levels (sizes) are one here. In game, Glare on and off in the settings looked the same.
+const GLARE = {strength: 3, sigma: 0.0083};
+class GlarePass extends Pass {
+  constructor() {
+    super(); this.needsSwap = true;
+    const rt = () => new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, depthBuffer: false});
+    const quad = (uniforms, main) => new FullScreenQuad(new THREE.ShaderMaterial({uniforms, vertexShader: SSS_VERT,
+      fragmentShader: `varying vec2 vUv;\n${main}`, depthTest: false, depthWrite: false}));
+    this.half = rt(); this.tmp = rt();
+    // Colour × the glare share, at half size: four taps, one on each pixel underneath (its centre, so share and colour
+    // are taken together; for an odd size the last row and column take the edge twice).
+    this.bright = quad({tDiffuse: {value: null}, texel: {value: new THREE.Vector2()}}, `uniform sampler2D tDiffuse; uniform vec2 texel;
+vec3 tap( vec2 p ) { vec4 c = texture2D( tDiffuse, p * texel ); return c.rgb * clamp( c.a - 1.0, 0.0, 1.0 ); }
+void main() {
+	vec2 p = floor( gl_FragCoord.xy ) * 2.0 + 0.5;
+	gl_FragColor = vec4( 0.25 * ( tap( p ) + tap( p + vec2( 1.0, 0.0 ) ) + tap( p + vec2( 0.0, 1.0 ) ) + tap( p + 1.0 ) ), 1.0 );
+}`);
+    // One direction of the Gaussian: 16 taps a side out to 3 sigma (a step over a pixel uses the filtering between).
+    this.blur = quad({tDiffuse: {value: null}, dir: {value: new THREE.Vector2()}, sigma: {value: 1}}, `uniform sampler2D tDiffuse; uniform vec2 dir; uniform float sigma;
+void main() {
+	float stp = max( 1.0, 3.0 * sigma / 16.0 ), sum = 1.0;
+	vec3 acc = texture2D( tDiffuse, vUv ).rgb;
+	for ( int i = 1; i <= 16; i ++ ) {
+		float x = float( i ) * stp, w = exp( - 0.5 * x * x / ( sigma * sigma ) );
+		acc += w * ( texture2D( tDiffuse, vUv + dir * x ).rgb + texture2D( tDiffuse, vUv - dir * x ).rgb ); sum += 2.0 * w;
+	}
+	gl_FragColor = vec4( acc / sum, 1.0 );
+}`);
+    this.mix = quad({tDiffuse: {value: null}, tGlare: {value: null}, strength: {value: 0}}, `uniform sampler2D tDiffuse, tGlare; uniform float strength;
+void main() { vec4 c = texture2D( tDiffuse, vUv ); gl_FragColor = vec4( c.rgb + strength * texture2D( tGlare, vUv ).rgb, c.a ); }`);
+  }
+  setSize(w, h) {  // the composer's sizes can be fractional (resolution steps): its targets are allocated truncated
+    const hw = Math.ceil(Math.floor(w) / 2), hh = Math.ceil(Math.floor(h) / 2);
+    this.half.setSize(hw, hh); this.tmp.setSize(hw, hh);
+  }
+  render(renderer, writeBuffer, readBuffer) {
+    const b = this.bright.material.uniforms, u = this.blur.material.uniforms, m = this.mix.material.uniforms;
+    b.tDiffuse.value = readBuffer.texture; b.texel.value.set(1 / Math.floor(readBuffer.width), 1 / Math.floor(readBuffer.height));  // as allocated
+    renderer.setRenderTarget(this.half); this.bright.render(renderer);
+    u.sigma.value = GLARE.sigma * readBuffer.height / 2;
+    u.tDiffuse.value = this.half.texture; u.dir.value.set(1 / this.half.width, 0);
+    renderer.setRenderTarget(this.tmp); this.blur.render(renderer);
+    u.tDiffuse.value = this.tmp.texture; u.dir.value.set(0, 1 / this.half.height);
+    renderer.setRenderTarget(this.half); this.blur.render(renderer);
+    m.tDiffuse.value = readBuffer.texture; m.tGlare.value = this.half.texture; m.strength.value = GLARE.strength;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer); this.mix.render(renderer);
+  }
+}
+const glarePass = new GlarePass(); glarePass.enabled = false;  // on in Game lighting while something glares (applyLighting)
+composer.addPass(glarePass);
 const skinPass = new SkinLightPass();
 const sssMix = new ShaderPass(new THREE.ShaderMaterial({uniforms: sssUniforms(), vertexShader: SSS_VERT, fragmentShader: SSS_BLUR(true)}));  // a material: a shader's uniforms would be copied, without the kernel
 composer.addPass(skinPass); composer.addPass(sssMix);
@@ -1306,6 +1371,17 @@ const gameLights = [];  // three.js lights that came from the game (furniture, c
 // time of day (windows, skylights, doors: their object set, glowTime {day, night} on the group) follows Day and Night.
 const glowMats = new Set();
 const GLOW_SCALE = 0.6;  // Classic: with FURN_DIRECT, lamps look bright but light the room softly (Game: the game's own glow)
+// Window glass and the like by day (glows the time of day switches, in Game lighting), as three in-game shots at
+// 12:00 ET fit it (2026-12-14: the round window over the stairs and the south one, the Simple Arched Windows by the
+// front door; the glass compared pixel by pixel with its bars, frame and the wall around): its glow 1.5× the
+// material's (GAME_DAY_GLOW), its glare (GLARE), and daylight on it (GAME_DAY_GLASS): an even light in the colour of
+// the house windows' plane lights (86.4 77.2 53.2), 0.08 of the picture's linear range before the exposure. The same
+// three numbers fit both kinds of window. Not found yet: where the extra half of the glow comes from (the game's
+// G-buffer holds the material's glow at the instance's power 1, read from g_InstancingData, and its room composite
+// adds it once), and how the game lights the glass (its window light skips what lies behind its plane, and the glass
+// is 4 cm behind it).
+const GAME_DAY_GLOW = 1.5, GAME_DAY_GLASS = new THREE.Vector3(1, 0.893, 0.616);  // × 0.08 / GAME_EXPOSURE (set beside it, below)
+let GLARE_ALL = true;  // the glare pass for every glow (false: window glass by day only)
 function registerGlow(obj) {
   obj.traverse(m => {
     if (!m.isMesh || !m.material.emissiveMap || m.material.emissiveMap.userData.neutral) return;
@@ -1918,6 +1994,7 @@ const CHARA_FILL = 0.03 * GAME_LIGHT, CHARA_SPEC = 0.034 * GAME_LIGHT;
 // max) (0xa287c3e): its constants read from memory (`/lightdump extra adapt`, binding id 132) are min 1, max 3,
 // key 0.09, the rate per frame ~0.31; the adapted brightness is measured on the graphics card each frame, not read.
 const GAME_EXPOSURE = 0.90, GAME_AMBIENT = Math.PI;
+GAME_DAY_GLASS.multiplyScalar(0.08 / GAME_EXPOSURE);  // the window glass's daylight: 0.08 of the picture's range
 // Reflections are not in the game's units yet (the zones' reflection scale and offset are set at run time): by eye as
 // the earlier tuning had them in its final picture, so they keep that strength on screen whatever the exposure (÷ it;
 // 0.67 at that tuning's tone chain and exposure of 2.5).
@@ -1982,7 +2059,15 @@ function applyLighting() {
       : u.room ? room * ROOM_DIRECT : furn * FURN_DIRECT);  // lampsStep puts it in the lamp table
     if (gm && u.room && !l.isRectAreaLight && u.gameModel?.reach) setReach(l, u.gameModel.reach(room));  // the ceiling lights' reach follows the level
   }
-  for (const m of glowMats) m.emissiveIntensity = lit && (!gm || glowOn(m)) ? m.userData.glow * (gm ? 1 : GLOW_SCALE) * furn : 0;
+  let glare = false;
+  for (const m of glowMats) {
+    const on = lit && (!gm || glowOn(m)), day = on && gm && !night && !!m.userData.glowTime;  // window glass and the like by day
+    m.emissiveIntensity = on ? m.userData.glow * (gm ? (day ? GAME_DAY_GLOW : 1) : GLOW_SCALE) * furn : 0;
+    const g = {glare: on && gm && (GLARE_ALL || day) ? m.userData.glare ?? 1 : 0, day: day ? GAME_DAY_GLASS : NO_DAY};
+    GLOW_NOW.set(m, g);
+    glare ||= g.glare > 0 && m.emissiveIntensity > 0;
+  }
+  glarePass.enabled = glare;  // the loop then draws through the composer
   probe.visible = lit;  // without the room's: a neutral fill in its place (fillSH)
   probe.sh.copy(hasProbe ? roomSH : fillSH);
   // Ambient follows the Room level: little fill with the room lights off, more with them on (Game: a tenth left at 0,
@@ -2091,6 +2176,17 @@ for (const [chunk, sig, add] of [['map_fragment', '\tdiffuseColor *= sampledDiff
   if (THREE.ShaderChunk[chunk].includes(sig)) THREE.ShaderChunk[chunk] = THREE.ShaderChunk[chunk].replace(sig, add + sig);
   else console.warn(`three.js ${chunk} changed: game textures decoded as sRGB`);
 }
+// The glare's share of a glowing surface, for the glare pass (GLARE): added to the alpha of 1 that every opaque
+// surface writes, as the game's room composite writes it beside the colour (0xcc18b55f_0001.asm: the glare weight ×
+// the glow over the lit colour's largest channel; its specular part is not taken here). Skin writes -1 (SKIN_OUT).
+// The daylight on window glass (GAME_DAY_GLASS), where the glass glows, is light: part of the lit colour, not of the glow.
+THREE.ShaderChunk.opaque_fragment += `
+#if defined( STANDARD ) && defined( OPAQUE ) && defined( USE_EMISSIVEMAP )
+gl_FragColor.rgb += gameMat.day * step( 1e-4, max( max( emissiveColor.r, emissiveColor.g ), emissiveColor.b ) );
+gl_FragColor.a += gameMat.glare * clamp( max( max( totalEmissiveRadiance.r, totalEmissiveRadiance.g ), totalEmissiveRadiance.b ) /
+	max( max( max( gl_FragColor.r, gl_FragColor.g ), gl_FragColor.b ), 1e-4 ), 0.0, 1.0 );
+#endif
+`;
 const isGameBg = mat => /^bg/.test(mat.userData?.shader ?? '') && !mat.userData.vfx;  // bg.shpk, bgcolorchange.shpk, bguvscroll.shpk…
 /** Game background materials in `root` to the game's colour decoding (see GAMMA2). Run on a model once, as loaded. */
 function gameGamma(root) {
@@ -3871,6 +3967,7 @@ function cloneItem(o, entry, list, parent) {
   c.traverse(l => { if (l.isLight) setupGameLight(l, false); });
   const hex = c.userData.color ? c.userData.color.slice(0, 6) : catalog.get(c.userData.id)?.defaultColor;
   applyDye(c, hex ? new THREE.Color('#' + hex) : null);  // its own dye materials, so dyeing the copy leaves the original
+  registerGlow(c);  // those copies glow by the lighting too (attach then runs applyLighting)
   const m = meta.get(o);
   meta.set(c, {entry, list, parent, attached: []});
   m.attached.forEach(a => {
@@ -4392,7 +4489,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
-window.__v = {get together() { return together; }, skinPass, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, GAME_ROOM_AMB, setRoomAmb: (on, vamb = on) => { GAME_ROOM_AMB_ON = on; GAME_VAMB_ON = vamb; applyLighting(); }, composer, get shadows() { return shadows; }, get lampShadows() { return lampShadows; }, drawLampShadows, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
+window.__v = {get together() { return together; }, skinPass, glarePass, GLARE, GAME_DAY_GLASS, set glareAll(v) { GLARE_ALL = v; applyLighting(); }, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, GAME_ROOM_AMB, setRoomAmb: (on, vamb = on) => { GAME_ROOM_AMB_ON = on; GAME_VAMB_ON = vamb; applyLighting(); }, composer, get shadows() { return shadows; }, get lampShadows() { return lampShadows; }, drawLampShadows, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
   toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
   // For testing (the rig calls it before a picture): out of idle, and the AO's 64 frames averaged in the next frame.
   wake() { lastInput = performance.now(); aoPass.burst = 64; },
@@ -5001,7 +5098,7 @@ for (const type of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown
   addEventListener(type, () => { lastInput = performance.now(); }, {capture: true, passive: true});
 const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragState || Object.values(keys).some(Boolean) || together?.busy()
   || doors.leaves.some(d => d.open > 0 && d.open < 1);
-composer.render();  // compile the composer's own shaders now, while the scene is still empty
+{ const g = glarePass.enabled; glarePass.enabled = true; composer.render(); glarePass.enabled = g; }  // compile the composer's own shaders now, while the scene is still empty (the glare's too)
 (function loop() {
   requestAnimationFrame(loop);
   const now = performance.now();
@@ -5030,8 +5127,10 @@ composer.render();  // compile the composer's own shaders now, while the scene i
     // The house's lamps stay out, and so does its Warmth: the stage's light is white, so an item shows its own colours.
     // Its room ambient too (GAME_ROOM_AMB): the stage has its own fill.
     const warmth = LAMPS.warmth, {on, vamb} = GAME_ROOM_AMB; GAME_ROOM_AMB.on = GAME_ROOM_AMB.vamb = 0;
-    pv.controls.update(); LAMPS.count = 0; LAMPS.warmth = 0; renderer.render(pv.scene, pv.cam); LAMPS.warmth = warmth;
-    Object.assign(GAME_ROOM_AMB, {on, vamb}); return;
+    GLOW_NOW.off = true;  // nor the house's daylight on window glass (the stage shares the placed items' materials)
+    try { pv.controls.update(); LAMPS.count = 0; LAMPS.warmth = 0; renderer.render(pv.scene, pv.cam); }
+    finally { LAMPS.warmth = warmth; Object.assign(GAME_ROOM_AMB, {on, vamb}); GLOW_NOW.off = false; }
+    return;
   }
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
   doorsStep(dt); together?.step(dt);
@@ -5043,7 +5142,7 @@ composer.render();  // compile the composer's own shaders now, while the scene i
   if (fxOn && vfxMats.size && fxInView()) softPass();
   charaShadowStep();
   const skin = lit && !!chara.root?.visible && SSS_KERNEL.ready;  // the skin blur runs in the composer, so it draws with the character in view
-  if (skin || aoPass.enabled) {  // and the ambient occlusion
+  if (skin || aoPass.enabled || glarePass.enabled) {  // and the ambient occlusion and the glare
     skinPass.enabled = sssMix.enabled = skin;
     GAME_AO.on = aoPass.enabled ? 1 : 0; CHARA_MASK.value = 0; aoPass.steps = aoPass.stepsFor(idle);
     composer.render();

@@ -21,6 +21,10 @@ const K_VERTEX_TINT = 0x4F4F0636, V_VERTEX_TINT = 0xBD94649A;
 // bg_0188.asm 284-288). The Minimalist shell's walls and the placeholder wall and floor 0.4, its wood 0.5; most
 // fixtures and furniture 1, some furniture 0-0.8.
 const C_SSAO_MASK = 0xB7FA33E2, C_SSAO_MASK_MULTI = 0x926E860D;
+// The glare weight (bg.shpk's cb0[19].y, 1 by default): how much of a surface's glow the game's glare spreads around
+// it. The G-buffer pass writes it beside the glow (GBuffer4's alpha, max(weight, 2/255), bg_0060.asm). Window and door
+// glass 1, the door's bil_com_m0000_5n 0.7, the Simple Arched Window's 0.5 (see the viewer's glare pass, GLARE).
+const C_GLARE = 0xBFE9D12D;
 const NORMAL_MAP_SIZE = 256, EMISSIVE_MAP_SIZE = 256;
 export const WALL_SLOT = '/dyna/mat/wl/', FLOOR_SLOT = '/dyna/mat/fl/';
 const k4 = k => String(k).padStart(4, '0');
@@ -314,6 +318,7 @@ export class GlbBuilder {
             this.ext.add('KHR_materials_emissive_strength');
           }
           mat.extras.emissive = m.emissive.map(r4);
+          mat.extras.glare = r3(m.constants.get(C_GLARE)?.[0] ?? 1);
         }
       } catch (e) { this.warnings.push(`emissive ${m.specular}: ${e.message}`); }
     }

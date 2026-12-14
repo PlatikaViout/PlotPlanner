@@ -131,10 +131,10 @@ export function meshSkin(data, m, lod) {
   return out.weights && out.joints ? out : null;
 }
 
-/** One mesh's arrays: {pos, nrm, uv, bin, col} (Float32Array or null) and idx (Uint16Array). */
+/** One mesh's arrays: {pos, posW, nrm, uv, uv1, bin, col} (Float32Array or null) and idx (Uint16Array). */
 export function meshArrays(data, m, lod) {
   const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  const out = {pos: null, nrm: null, uv: null, uv1: null, bin: null, col: null};
+  const out = {pos: null, posW: null, nrm: null, uv: null, uv1: null, bin: null, col: null};
   for (const {stream, offset, type, usage, usageIndex} of m.decl) {
     if (!(usage in KEEP) || ((usage === 4 || usage === 6 || usage === 7) && usageIndex !== 0)) continue;
     const [name, keep] = KEEP[usage], [n, read] = READ[type];
@@ -142,6 +142,10 @@ export function meshArrays(data, m, lod) {
     const k = Math.min(keep, n), arr = new Float32Array(m.vc * k);
     for (let i = 0; i < m.vc; i++) for (let c = 0; c < k; c++) arr[i * k + c] = read(v, base + i * stride, c);
     out[name] = arr;
+    if (usage === 0 && n === 4) {  // the position's w: bg models keep a per-vertex ambient strength there (build.js: _AMB)
+      out.posW = new Float32Array(m.vc);
+      for (let i = 0; i < m.vc; i++) out.posW[i] = read(v, base + i * stride, 3);
+    }
     if (usage === 4 && n === 4) {  // a second UV set in z/w (two-layer bg materials)
       out.uv1 = new Float32Array(m.vc * 2);
       for (let i = 0; i < m.vc; i++) for (let c = 0; c < 2; c++) out.uv1[i * 2 + c] = read(v, base + i * stride, 2 + c);

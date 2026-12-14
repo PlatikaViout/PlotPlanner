@@ -795,15 +795,44 @@ const GAME_AO = {map: aoPass.hist[0].texture, on: 0, zone: 0.4, px: GAME_AO_PX};
 // every material, set from each material just before it draws (onBeforeRender): three.js uploads a material's
 // uniforms whenever the material changes, so each draw sees its own, with no shader of its own per value.
 const GAME_MAT = {mask: 1, multi: 1};
-for (const id of ['standard', 'physical']) Object.assign(THREE.ShaderLib[id].uniforms, {gameAO: {value: GAME_AO}, gameMat: {value: GAME_MAT}});
+// The room's ambient light as the game's room composite has it (0xcc18b55f_0001.asm): the ambient zone's SH taken
+// with the G-buffer normal in view space (m_ViewMatrix, 237-243; dp4_sat((n, 1), sh) × shRecipScale, 439-443), times
+// the bg model's own ambient strength per vertex (GAME_VAMB). The zone the game builds is not the .amb's world-space
+// SH: read from its memory (`/lightdump extra zones`, 2026-12-13/14, h1i2, one zone, at 08:37 and 15:09 ET alike),
+// each colour's row is (0, 0, c, c), so the light is c × (1 + n · toward the camera): 2c on faces turned to the
+// camera, c on faces seen edge-on, nothing on faces turned away. shRecipScale, the depth attenuation and the zone
+// weight are 1 there. The light level is taken to be in c (read at level 3, 0.64; other levels scaled by the game's
+// 0.1 + 0.9 × level / 5, not read). Characters light themselves from their own g_AmbientParam (skin.shpk cb8, not read
+// yet): they keep the .amb probe. Against the six in-game shots of 2026-12-12 the colour now matches (the .amb's was
+// warmer and more saturated: saturation 1.08-1.12 against 1.00), and with the exposure refitted (GAME_EXPOSURE) every
+// shot's ΔE fell (REFERENCE-SHOTS.md, 2026-12-14). The .amb's world-up SH had side faces 1.5-2.6× too bright (the
+// entrance's marble bed face, the kitchen bookshelf). The zone is the house's fallback (the only one): it skips the
+// composite's per-zone branch (skyVisibility 1, bakeLightRate 0 there anyway). Taken, not read: the same c in every
+// house (the interiors' .amb files are byte-identical; re-read in another house to confirm), and the instance's
+// m_SkyVisibility on the vertex strength (g_InstancingData, cb1[instance × 6 + 3].x in the vertex shaders) as 1.
+// Water (transparent) keeps the probe.
+const GAME_ROOM_C = [0.14746, 0.12101, 0.094372], GAME_ROOM_C_LEVEL = 0.64;
+const GAME_ROOM_AMB = {c: new THREE.Vector3(), on: 0, vamb: 0};
+let GAME_ROOM_AMB_ON = true, GAME_VAMB_ON = true;  // false: the .amb probe on the room / no per-vertex strength, as before (for comparing)
+THREE.ShaderChunk.uv_pars_vertex += '\n#ifdef GAME_VAMB\nattribute float gameAmb;\nvarying float vGameAmb;\n#endif\n';
+THREE.ShaderChunk.uv_vertex += '\n#ifdef GAME_VAMB\n\tvGameAmb = clamp( gameAmb, 0.0, 1.0 );\n#endif\n';  // the game saturates it (G-buffer 3.z)
+THREE.ShaderChunk.uv_pars_fragment += '\n#ifdef GAME_VAMB\nvarying float vGameAmb;\n#endif\n';
+for (const id of ['standard', 'physical']) Object.assign(THREE.ShaderLib[id].uniforms, {gameAO: {value: GAME_AO}, gameMat: {value: GAME_MAT}, gameRoomAmb: {value: GAME_ROOM_AMB}});
 THREE.MeshStandardMaterial.prototype.onBeforeRender = function () {
   GAME_MAT.mask = this.userData.ssaoMask ?? 1; GAME_MAT.multi = this.userData.ssaoMaskMulti ?? GAME_MAT.mask;
 };
-THREE.ShaderChunk.lights_pars_begin += '\n#ifdef STANDARD\nstruct GameAO { sampler2D map; float on; float zone; vec2 px; };\nuniform GameAO gameAO;\nstruct GameMat { float mask; float multi; };\nuniform GameMat gameMat;\n#endif\n';
+THREE.ShaderChunk.lights_pars_begin += '\n#ifdef STANDARD\nstruct GameAO { sampler2D map; float on; float zone; vec2 px; };\nuniform GameAO gameAO;\nstruct GameMat { float mask; float multi; };\nuniform GameMat gameMat;\nstruct GameRoomAmb { vec3 c; float on; float vamb; };\nuniform GameRoomAmb gameRoomAmb;\n#endif\n';
 // gameOcc: the AO at this pixel, read once at the top of lights_fragment_begin (GAME_OCC_LIGHTS). Shaders built
 // before that patch (the stand-in reflections' room, pmrem below) have none.
 THREE.ShaderChunk.aomap_fragment += `
 #if defined( STANDARD ) && defined( OPAQUE )
+#ifndef CHARA_FILL  // the room's ambient light, the game's way (GAME_ROOM_AMB): in place of the probe's, × albedo, no 1/π
+if ( gameRoomAmb.on > 0.5 ) reflectedLight.indirectDiffuse = clamp( gameRoomAmb.c * ( 1.0 + normal.z ), 0.0, 1.0 ) * material.diffuseColor;
+#endif
+#ifdef GAME_VAMB  // the bg model's own ambient strength per vertex, on the zone's light (game/build.js: _AMB); below a tenth
+// it fades to g_BGAmbientParameter (read from memory: 0.005 grey, × 10), as the composite does (406-417, 480-481)
+if ( gameRoomAmb.vamb > 0.5 ) reflectedLight.indirectDiffuse = mix( vec3( 0.005 ) * material.diffuseColor, reflectedLight.indirectDiffuse * vGameAmb, min( vGameAmb * 10.0, 1.0 ) );
+#endif
 #ifdef CHARA_SKIN  // skin.shpk's second pass (skin_0081.asm 401-411): the ambient light taken a fifth of the way toward the
 // skin's own colour at its own brightness (lerp(ambient, colour, 0.2) × luma(ambient) / luma(that), in the game's units:
 // the probe's light is, GAME_AMBIENT), then at 0.75. A weak ambient light takes on more of the colour.
@@ -1760,14 +1789,16 @@ const GAME_LIGHT = Math.PI;
 // Game only (Classic's stronger ambient light does that job). Its strength is the engine's own:
 // InstanceParameter.CameraLight.DiffuseSpecular (LightDump: 0.03 0.03 0.03 0.034; z diffuse, w shine).
 const CHARA_FILL = 0.03 * GAME_LIGHT, CHARA_SPEC = 0.034 * GAME_LIGHT;
-// The room's ambient light in the game's units. The room composite (0xcc18b55f) adds the zone's SH(n) × albedo² to the
-// light passes' sum with no 1/π, as the lights have none (GAME_LIGHT): × π here, where three.js's probe divides by it.
-// It follows the light level as the game's does: × (0.1 + 0.9 × level / 5), an ambient term in the game's environment
-// manager that LightDump shows at 0.1, 0.28, 0.64 and 1 for off, 1, 3 and 5. The zone's own scale (shRecipScale) is
-// set at run time and taken as 1: six in-game shots without ReShade (2026-12-12) put it at 1.0–1.2 against this form.
-// The exposure is fitted to those shots (the median brightness of their flat areas); the game's own (eye adaptation)
-// is set at run time.
-const GAME_EXPOSURE = 1.07, GAME_AMBIENT = Math.PI;
+// The .amb probe's ambient light in the game's units: × π, where three.js's probe divides by it, as the game's ambient
+// has no 1/π (GAME_LIGHT). It now lights the characters only (their own g_AmbientParam is not read yet); the room takes
+// the game's own zone (GAME_ROOM_AMB, shRecipScale read as 1). It follows the light level as the game's does:
+// × (0.1 + 0.9 × level / 5), an ambient term in the game's environment manager that LightDump shows at 0.1, 0.28, 0.64
+// and 1 for off, 1, 3 and 5.
+// The exposure is fitted to those shots (the least mean ΔE of the six; refitted 2026-12-14 with the game's own room
+// ambient, GAME_ROOM_AMB: 1.07 → 0.90). The game's own is its eye adaptation, clamp(key / adapted brightness, min,
+// max) (0xa287c3e): its constants read from memory (`/lightdump extra adapt`, binding id 132) are min 1, max 3,
+// key 0.09, the rate per frame ~0.31; the adapted brightness is measured on the graphics card each frame, not read.
+const GAME_EXPOSURE = 0.90, GAME_AMBIENT = Math.PI;
 // Reflections and windows are not in the game's units yet (the zones' reflection scale and offset are set at run
 // time; planelighting.shpk not read): by eye as the earlier tuning had them in its final picture, so they keep that
 // strength on screen whatever the exposure (÷ it; 0.67 and 2.4 at that tuning's tone chain and exposure of 2.5).
@@ -1818,6 +1849,8 @@ function applyLighting() {
   // Ambient follows the Room level: little fill with the room lights off, more with them on (Game: a tenth left at 0,
   // as in game; Classic: none). The Ambient slider scales it overall.
   probe.intensity = (gm ? GAME_AMBIENT * (0.1 + 0.9 * room) : AMBIENT_SCALE * room) * +$('ambLvl').value;
+  GAME_ROOM_AMB.on = gm && lit && hasProbe && GAME_ROOM_AMB_ON ? 1 : 0; GAME_ROOM_AMB.vamb = gm && lit && GAME_VAMB_ON ? 1 : 0;  // characters keep the probe (see GAME_ROOM_AMB)
+  GAME_ROOM_AMB.c.fromArray(GAME_ROOM_C).multiplyScalar((0.1 + 0.9 * room) / GAME_ROOM_C_LEVEL * +$('ambLvl').value);
   hemi.visible = !lit || !hasProbe;  // no probe (no shell): fall back to a neutral fill
   hemi.intensity = lit ? 0.6 * room * +$('ambLvl').value : 1.8;
   hemi.color.set(lit ? 0xfff2e0 : 0xffffff); hemi.groundColor.set(lit ? 0x3a3530 : 0x555560);
@@ -1927,7 +1960,13 @@ function gameGamma(root) {
   root.traverse(m => {
     if (!m.isMesh) return;
     for (const mat of [m.material].flat()) {
-      if (!isGameBg(mat) || mat.defines?.GAME_GAMMA2 !== undefined) continue;
+      if (!isGameBg(mat)) continue;
+      // The bg model's ambient strength per vertex (game/build.js: _AMB), on the room's ambient light (GAME_VAMB).
+      if (m.geometry.attributes._amb) {
+        if (!m.geometry.attributes.gameAmb) m.geometry.setAttribute('gameAmb', m.geometry.attributes._amb);
+        if (mat.defines?.GAME_VAMB === undefined) { mat.defines = {...mat.defines, GAME_VAMB: ''}; mat.needsUpdate = true; }
+      }
+      if (mat.defines?.GAME_GAMMA2 !== undefined) continue;
       mat.defines = {...mat.defines, GAME_GAMMA2: '', GAME_BG: ''};  // GAME_BG: the room composite's rules (gameComposite)
       for (const t of [mat.map, mat.emissiveMap]) if (t && !t.userData.neutral) { t.colorSpace = THREE.NoColorSpace; t.needsUpdate = true; }
       const c = mat.color.clone().convertLinearToSRGB(); mat.color.setRGB(c.r * c.r, c.g * c.g, c.b * c.b);
@@ -4214,7 +4253,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
-window.__v = {get together() { return together; }, skinPass, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, composer, get shadows() { return shadows; }, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
+window.__v = {get together() { return together; }, skinPass, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, GAME_ROOM_AMB, setRoomAmb: (on, vamb = on) => { GAME_ROOM_AMB_ON = on; GAME_VAMB_ON = vamb; applyLighting(); }, composer, get shadows() { return shadows; }, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
   toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
   // For testing (the rig calls it before a picture): out of idle, and the AO's 64 frames averaged in the next frame.
   wake() { lastInput = performance.now(); aoPass.burst = 64; },
@@ -4587,8 +4626,10 @@ composer.render();  // compile the composer's own shaders now, while the scene i
     const a = innerWidth / innerHeight;
     if (pv.cam.aspect !== a) { pv.cam.aspect = a; pv.cam.updateProjectionMatrix(); }
     // The house's lamps stay out, and so does its Warmth: the stage's light is white, so an item shows its own colours.
-    const warmth = LAMPS.warmth;
-    pv.controls.update(); LAMPS.count = 0; LAMPS.warmth = 0; renderer.render(pv.scene, pv.cam); LAMPS.warmth = warmth; return;
+    // Its room ambient too (GAME_ROOM_AMB): the stage has its own fill.
+    const warmth = LAMPS.warmth, {on, vamb} = GAME_ROOM_AMB; GAME_ROOM_AMB.on = GAME_ROOM_AMB.vamb = 0;
+    pv.controls.update(); LAMPS.count = 0; LAMPS.warmth = 0; renderer.render(pv.scene, pv.cam); LAMPS.warmth = warmth;
+    Object.assign(GAME_ROOM_AMB, {on, vamb}); return;
   }
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
   doorsStep(dt); together?.step(dt);

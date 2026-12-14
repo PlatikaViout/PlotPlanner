@@ -97,7 +97,7 @@ export class GlbBuilder {
       const m = info.meshes[i];
       const extras = m.mat < info.materials.length ? this.mats[matbase + m.mat].extras ?? {} : {};
       if (SKIP_SHADERS.has(extras.shader)) continue;  // light-beam / effect geometry, not a visible surface
-      let {pos, nrm, uv, uv1, col, idx} = meshArrays(data, m, lod);
+      let {pos, posW, nrm, uv, uv1, col, idx} = meshArrays(data, m, lod);
       // Water: only surfaces facing up (the level of a pool, pond, bathtub or tank). The game also uses its water
       // material for aquarium tank sides and showcase glass, which drawn this way came out as milky, striped sheets
       // hiding the fish and the shelves.
@@ -111,6 +111,14 @@ export class GlbBuilder {
       const attributes = {POSITION: this._add(pos, 5126, 'VEC3', 34962, true)};
       if (nrm) attributes.NORMAL = this._add(nrm, 5126, 'VEC3', 34962);
       if (uv) attributes.TEXCOORD_0 = this._add(uv, 5126, 'VEC2', 34962);
+      // The bg shaders' ambient strength per vertex, kept in the position's w (0.25-1 on furniture, 0.6-1 on a house's
+      // walls, stairs and door frames): their G-buffer vertex shaders pass |m_SkyVisibility| × position.w on (the
+      // instance's, g_InstancingData; bg_0023, bgcolorchange_0005, bguvscroll, bgcrestchange, bgprop alike: TEXCOORD4.w),
+      // the pixel shaders write it to G-buffer 3.z (saturated), and the room composite multiplies the ambient zone's
+      // light by it (0xcc18b55f_0001.asm: x0[3], r13 = r5.w × SH). Every bg mesh gets one, 1 where the position has no
+      // w (as the game's input stage fills it), so a material never lacks it (index.html: GAME_VAMB). bgdecal writes no
+      // G-buffer 3 in game (a decal takes the surface's): here it keeps its own.
+      if (/^bg/.test(extras.shader ?? '')) attributes._AMB = this._add(posW ?? new Float32Array(pos.length / 3).fill(1), 5126, 'SCALAR', 34962);
       if (extras.layer1 && uv1 && col) {  // the second layer's UVs and blend weight (vertex alpha)
         attributes._UV1 = this._add(uv1, 5126, 'VEC2', 34962);
         const w = new Float32Array(col.length / 4);

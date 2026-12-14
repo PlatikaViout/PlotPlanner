@@ -14,6 +14,7 @@ const SKIP_SHADERS = new Set();
 // along its local axis, cb0[1].xyz and cb0[2].xyz the directions its dust texture runs along per metre, cb0[2].w a
 // strength, cb0[3].xyz its colour, cb0[3].w its brightness seen edge-on, cb0[4].xy the dust's scroll).
 const SH_AXIS = 0x827BDD09, SH_U = 0x5926A043, SH_V = 0xC02FF1F9, SH_GAIN = 0x17A52926, SH_EDGE = 0x71DBDA81, SH_COLOR = 0xD27C58B9;
+const SH_SCROLL = 0x14D8E13D;  // the dust's scroll: whole texture lengths (U, V) per unit of the game's shaft time
 const SH_STREAKS = 0x213CB439, SH_DUST = 0x563B84AF;  // its samplers: g_Sampler0 the streaks, g_Sampler1 the dust
 // water.shpk constants (as read from pools and fountains): the water's colour, its deep colour, the wave map's tiling
 // and its scroll speed.
@@ -377,7 +378,7 @@ export class GlbBuilder {
       if (t) try { put(await this.image(t, 'rgb')); } catch (e) { this.warnings.push(`light shaft ${t}: ${e.message}`); }
     }
     mat.extras = {shader: m.shader, shaft: {axis: c(SH_AXIS, [0, 0, 1]), u: c(SH_U, [0, 0, -1]), v: c(SH_V, [0, -1, 0]),
-      gain: c(SH_GAIN, [0.25])[0], edge: c(SH_EDGE, [0])[0], color: c(SH_COLOR, [1, 1, 1]).slice(0, 3)}};
+      gain: c(SH_GAIN, [0.25])[0], edge: c(SH_EDGE, [0])[0], color: c(SH_COLOR, [1, 1, 1]).slice(0, 3), scroll: c(SH_SCROLL, [0, 0]).slice(0, 2)}};
     return mat;
   }
 

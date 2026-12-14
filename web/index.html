@@ -2644,18 +2644,30 @@ const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
 // see SHAFT_VS). That strength brightens what lies behind the sheet by that share of its own colour (the picture × (1
 // + strength)), not by a glow of its own: in the south window's day shot the game's shaft raised the white wainscot
 // behind it 7 times as much as the dark wall, the floor in between. Added, the strength that matched the wainscot left
-// the wall 7 times too bright; multiplied, one strength fits both (the floor: the game's 1.7 times). The game scrolls
-// the dust with time; here it stands still (a moving picture would keep the editor drawing). The game's time-of-day
-// strength and its other scales aren't read: SHAFT_GAIN is fitted to that shot (with the dust as it stands here, 5 makes
-// the wall 1.00 of the game's, the wainscot 0.99 to 1.01, the floor 1.7; both sheets of the cross drawn).
+// the wall 7 times too bright; multiplied, one strength fits both (the floor: the game's 1.7 times). The dust drifts
+// as the game's does (SHAFT_DRIFT; effectsNear keeps drawing while a lit shaft is in view). The game's time-of-day
+// strength and its other scales aren't read: SHAFT_GAIN is fitted to that shot (with the dust at its starting phase, 5
+// makes the wall 1.00 of the game's, the wainscot 0.99 to 1.01, the floor 1.7; both sheets of the cross drawn). Not
+// quite the game's: in a wider view, nine frames with the dust matched phase for phase (correlation 0.87), the
+// wainscot comes out 1.16, but the dark wall under the window 2.5 and the floor 2.3, and the game's beam leaves the
+// window glass as it is, where this one brightens it: the game's looks like light added under the surfaces' colour,
+// drawn before the glass, more than a multiply of the picture.
 // Shafts are drawn on the effects' layer (no clicks, no soft-particle depth), cast and take no shadow, and have an
 // empty bounding box: an item's size (its outline, how it settles, where the camera flies to) leaves its shaft out.
 // display: drawn straight to the screen (no composer: no AO, glare or skin), where the colour behind is the tone-mapped,
 // encoded one: × (1 + strength)^(1/2.2) there, about the same brightening of the light.
-const SHAFT_GAIN = 5, SHAFT = {strength: {value: 0}, ray: {value: WINDOW_RAY}, display: {value: false}};
+const SHAFT_GAIN = 5, SHAFT = {strength: {value: 0}, ray: {value: WINDOW_RAY}, display: {value: false}, time: {value: 0}, hold: null};
+// The dust's drift: the game adds scroll × its shaft time (g_Parameter[0].w) to the dust's place, scroll being whole
+// texture lengths ((50, -25) on the house windows), so its time can wrap from 1 to 0 unseen. SHAFT_DRIFT: that time's
+// steps a second, measured: nine game frames of the south window over a minute, each matched against the editor at
+// the same camera with the dust at every phase (the picture repeats every 1/25 of that time); one rate and starting
+// phase fit them all, 0.00101 a second (a thousandth within the fit's precision), the picture's cycle 40 s.
+const SHAFT_DRIFT = 0.00101;
+// SHAFT.hold: a phase to keep the dust at instead (the rig's pictures, so that they don't depend on the time since load).
+function shaftStep(now) { SHAFT.time.value = SHAFT.hold ?? now * 0.001 * SHAFT_DRIFT % 1; }
 const SHAFT_VS = `#include <common>
 attribute vec2 _shaft;
-uniform vec3 axis, uDir, vDir, ray; uniform float edge;
+uniform vec3 axis, uDir, vDir, ray; uniform vec2 scroll; uniform float edge, time;
 varying vec2 vUv0, vUv1; varying float vB;
 void main() {
 	mat3 rot = mat3( normalize( modelMatrix[ 0 ].xyz ), normalize( modelMatrix[ 1 ].xyz ), normalize( modelMatrix[ 2 ].xyz ) );
@@ -2664,7 +2676,7 @@ void main() {
 	wp.xyz += length( axis * sc ) * _shaft.x * ray;
 	gl_Position = projectionMatrix * viewMatrix * wp;
 	vUv0 = uv;
-	vUv1 = vec2( dot( rot * uDir, wp.xyz ), dot( rot * vDir, wp.xyz ) );
+	vUv1 = vec2( dot( rot * uDir, wp.xyz ), dot( rot * vDir, wp.xyz ) ) + floor( scroll + 0.5 ) * time;  // whole lengths: seamless as time wraps
 	// The sheet's normal turned as the game turns it: the mesh's own normal, from the shaft's own axis onto the rays
 	// (about their cross product), both as in the model, the item's turn left out (so a south window's flat sheet faces
 	// a camera looking down at it, as in game; turned with the item it was edge-on).
@@ -2689,7 +2701,8 @@ function shaftMeshes(root) {
     m.material = new THREE.ShaderMaterial({
       uniforms: {axis: {value: new THREE.Vector3(...sh.axis)}, uDir: {value: new THREE.Vector3(...sh.u)}, vDir: {value: new THREE.Vector3(...sh.v)},
         edge: {value: sh.edge}, color: {value: new THREE.Vector3(...sh.color)}, streaks: {value: own.metalnessMap ?? NEUTRAL.white},
-        dust: {value: own.aoMap ?? NEUTRAL.white}, ray: SHAFT.ray, strength: SHAFT.strength, display: SHAFT.display},
+        dust: {value: own.aoMap ?? NEUTRAL.white}, scroll: {value: new THREE.Vector2(...(sh.scroll ?? [0, 0]))}, time: SHAFT.time,
+        ray: SHAFT.ray, strength: SHAFT.strength, display: SHAFT.display},
       vertexShader: SHAFT_VS, fragmentShader: SHAFT_FS, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
       // The colour behind × (1 + the shaft's strength); the target's alpha (the AO and glare shares) left as it is.
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor,
@@ -2697,6 +2710,10 @@ function shaftMeshes(root) {
     m.material.userData.shaft = sh;
     for (const t of [own.metalnessMap, own.aoMap]) if (t) t.wrapS = t.wrapT = THREE.RepeatWrapping;
     m.userData.shaft = true; m.renderOrder = 10; m.layers.set(VFX_LAYER); m.frustumCulled = false;
+    // Where the beam starts (the window end: each vertex taken back along the axis by its share), for shaftInView.
+    const P = m.geometry.attributes.position, F = m.geometry.attributes._shaft, base = new THREE.Vector3();
+    for (let i = 0; i < P.count; i++) base.x += P.getX(i) - F.getX(i) * sh.axis[0], base.y += P.getY(i) - F.getX(i) * sh.axis[1], base.z += P.getZ(i) - F.getX(i) * sh.axis[2];
+    m.userData.shaftBase = base.divideScalar(Math.max(P.count, 1));
     m.geometry.boundingBox = new THREE.Box3();  // empty: see above
   });
 }
@@ -2919,7 +2936,8 @@ function waterStep(now) {
 function showEffects() { for (const g of [root, shell]) g?.traverse(m => { if (m.userData.vfx) m.visible = fxOn; }); }
 $('fxOn').checked = fxOn;
 $('fxOn').onchange = e => { fxOn = e.target.checked; localStorage.setItem('fx', fxOn ? '1' : '0'); showEffects(); };
-// An effect near the view keeps idle drawing at 15 frames a second instead of 4, so a flame doesn't stutter.
+// An effect near the view keeps idle drawing at 15 frames a second instead of 4, so a flame doesn't stutter; so does
+// a daylight shaft in view, so its dust drifts smoothly.
 const fxNear = {at: 0, yes: false};
 function effectsNear(now) {
   if (now - fxNear.at < 1000) return fxNear.yes;
@@ -2927,7 +2945,26 @@ function effectsNear(now) {
   if (!fxOn) return false;
   const p = new THREE.Vector3();
   for (const g of [root, shell]) g?.traverse(m => { if (!fxNear.yes && m.userData.vfx && m.getWorldPosition(p).distanceToSquared(cam.position) < 25 * 25) fxNear.yes = true; });
+  if (!fxNear.yes && SHAFT.strength.value > 0) fxNear.yes = shaftInView();
   return fxNear.yes;
+}
+const _shView = new THREE.Frustum(), _shM = new THREE.Matrix4(), _shSphere = new THREE.Sphere(), _shA = new THREE.Vector3();
+/** Whether a shaft the daylight lights is in view and within 25 m (each sheet: a sphere round the beam, which runs
+ *  from the window along WINDOW_RAY as far as its axis is long; see SHAFT_VS). */
+function shaftInView() {
+  cam.updateMatrixWorld();
+  _shView.setFromProjectionMatrix(_shM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+  let yes = false;
+  for (const g of [root, shell]) g?.traverseVisible(m => {
+    if (yes || !m.userData.shaft) return;
+    const s = m.matrixWorld.elements, a = m.material.uniforms.axis.value;
+    _shA.set(s[0] * a.x + s[4] * a.y + s[8] * a.z, s[1] * a.x + s[5] * a.y + s[9] * a.z, s[2] * a.x + s[6] * a.y + s[10] * a.z);
+    const len = _shA.length();
+    if (len < 1e-4 || _shA.dot(WINDOW_RAY) / len < 0.05) return;  // the rays graze it or come from behind: dark
+    _shSphere.center.copy(m.userData.shaftBase).applyMatrix4(m.matrixWorld).addScaledVector(WINDOW_RAY, len / 2); _shSphere.radius = len / 2 + 1;
+    yes = _shSphere.center.distanceTo(cam.position) < 25 + _shSphere.radius && _shView.intersectsSphere(_shSphere);
+  });
+  return yes;
 }
 const vfxTurn = new THREE.Matrix4(), vfxEuler = new THREE.Euler();
 /** The effects at this moment. (Materials are per model, shared by its copies, so copies flicker together.) */
@@ -4800,7 +4837,7 @@ $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
 window.__v = {get together() { return together; }, skinPass, glarePass, GLARE, GAME_DAY_GLASS, set glareAll(v) { GLARE_ALL = v; applyLighting(); }, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, GAME_ROOM_AMB, setRoomAmb: (on, vamb = on) => { GAME_ROOM_AMB_ON = on; GAME_VAMB_ON = vamb; applyLighting(); }, composer, get shadows() { return shadows; }, get lampShadows() { return lampShadows; }, drawLampShadows, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
-  toggleLit, gameLights, glowMats, SHAFT, windowMasks, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
+  toggleLit, gameLights, glowMats, SHAFT, shaftInView, windowMasks, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
   // For testing (the rig calls it before a picture): out of idle, and the AO's 64 frames averaged in the next frame.
   wake() { lastInput = performance.now(); aoPass.burst = 64; },
   // For testing: a fresh game reader (new code in game/*.js, no page reload) and your character built again from it.
@@ -5458,7 +5495,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
   }
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
   doorsStep(dt); together?.step(dt);
-  if (fxOn) { vfxStep(now); waterStep(now); }
+  if (fxOn) { vfxStep(now); waterStep(now); shaftStep(now); }
   lampShadowsStep(now); lampsStep(); shadowsStep(now);
   if (!shadersReady(now)) return;
   compileAdded();

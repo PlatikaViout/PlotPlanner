@@ -914,6 +914,10 @@ const HAIR_TANGENT = 'anisotropyB';  // the strand's direction on the game's hai
 const TONE = {expo: 0, con: 0, sat: 0, gam: 0, hl: 0};
 for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.toneAdj = {value: TONE};
 const CHARA_SLOTS = 4;
+// The shadow atlas: the character's four 2048 px tiles (4096 × 4096), then a band of LAMP_SHADOW_TILES 1024 px tiles for
+// the spot and plane lights' shadows (lampShadowsStep), 4 across; none where a texture can't be that tall.
+const LAMP_SHADOW_PX = 1024, LAMP_SHADOW_TILES = renderer.capabilities.maxTextureSize >= 4096 + 2 * LAMP_SHADOW_PX ? 8 : 0,
+  SHADOW_ATLAS_H = 4096 + Math.ceil(LAMP_SHADOW_TILES / 4) * LAMP_SHADOW_PX;
 // Shared by every lit material, as the lamp table is (a plain object is not copied per material): each slot's depth
 // map, the matrix from view space into it, its near and far planes, and its light's place (world and view space) to
 // match the light by.
@@ -928,13 +932,19 @@ function charaDepthMat(m) {
 }
 /** Build the character's shadow shaders in the background: drawn first when walking started, they held the frame. */
 function compileCharaShadow() {
-  // One texture for all four maps (2048 px tiles of a 4096 px atlas, about 1 mm per pixel around the character):
-  // a shader may use only 16 textures, and furniture with all its maps plus the room's shadows is at that already.
-  if (!charaShadow.atlas) {
-    charaShadow.atlas = new THREE.WebGLRenderTarget(4096, 4096);
-    charaShadow.atlas.depthTexture = new THREE.DepthTexture(4096, 4096, THREE.FloatType);
-  }
+  shadowAtlas();
   return withCharaDepth(() => renderer.compileAsync(chara.root, charaShadow.slots[0].cam));  // drawn alone: no lights
+}
+/** One texture for the character's four maps (2048 px tiles, about 1 mm per pixel around the character) and the spot and
+ *  plane lights' (1024 px tiles below them): a shader may use only 16 textures, and some character materials use all 16
+ *  already. Its colour is a single byte (only the depth is read): the depth is 4 bytes a pixel, the colour was 4 more. */
+function shadowAtlas() {
+  if (!charaShadow.atlas) {
+    charaShadow.atlas = new THREE.WebGLRenderTarget(4096, SHADOW_ATLAS_H, {format: THREE.RedFormat});
+    charaShadow.atlas.depthTexture = new THREE.DepthTexture(4096, SHADOW_ATLAS_H, THREE.FloatType);
+    CHARA_SH.map = charaShadow.atlas.depthTexture;
+  }
+  return charaShadow.atlas;
 }
 /** Run `f` with the character's meshes in their shadow materials, drawing into the shadow atlas. */
 function withCharaDepth(f) {
@@ -1022,7 +1032,8 @@ function charaShadowStep() {
   // shadow, or one in the wrong place.
   const atlas = charaShadow.atlas;
   try {
-    atlas.viewport.set(0, 0, 4096, 4096); atlas.scissorTest = false;
+    // Cleared within its own tiles only: the spot and plane lights' are below them, drawn only when something moves.
+    atlas.viewport.set(0, 0, 4096, 4096); atlas.scissor.set(0, 0, 4096, 4096); atlas.scissorTest = true;
     renderer.setRenderTarget(atlas); renderer.clear(); renderer.autoClear = false;
     picks.slice(0, CHARA_SLOTS).forEach(([, l], k) => {
       const sc = charaShadow.slots[k].cam, tx = (k % 2) * 2048, ty = (k >> 1) * 2048;
@@ -1038,7 +1049,7 @@ function charaShadowStep() {
     });
     CHARA_SH.map = charaShadow.atlas.depthTexture;
   } finally {
-    atlas.viewport.set(0, 0, 4096, 4096); atlas.scissorTest = false;
+    atlas.viewport.set(0, 0, 4096, SHADOW_ATLAS_H); atlas.scissorTest = false;
     renderer.setRenderTarget(rt); renderer.autoClear = ac; renderer.setViewport(vp); renderer.setScissorTest(st);
     for (const [o, m] of swapped) { if (m) o.material = m; else o.visible = true; }
   }
@@ -1380,7 +1391,7 @@ async function setEnvMap(path) {
 THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace(
   'if ( cutoffDistance > 0.0 ) {\n\t\tdistanceFalloff *= pow2( saturate( 1.0 - pow4( lightDistance / cutoffDistance ) ) );\n\t}',
   'if ( cutoffDistance > 0.0 ) distanceFalloff = decayExponent < 0.0 ? gameFalloff( lightDistance, cutoffDistance, - decayExponent ) : pow( saturate( 1.0 - lightDistance / cutoffDistance ), decayExponent );');
-const MAX_LAMPS = 128, LAMP_TEXELS = 6, ATT_ROWS = Math.ceil(256 / (4 * LAMP_TEXELS));  // the lamp table (below), then the falloff table
+const MAX_LAMPS = 128, LAMP_TEXELS = 11, ATT_ROWS = Math.ceil(256 / (4 * LAMP_TEXELS));  // the lamp table (below), then the falloff table
 // Light model "Game": the falloff of the game's point and spot light shaders (pointlighting.shpk: m_Attenuation),
 // with each light's own values from its scene file, checked against the engine's live lights (LightDump):
 // strength / (F · distance ^ n), capped at full strength, n the falloff exponent (2 or 3) and F the falloff factor.
@@ -1410,9 +1421,11 @@ if (!THREE.ShaderChunk.lights_pars_begin.includes('gameFalloff(')) console.warn(
 // every shader loops over. three.js writes each of its lights into every shader, so with dozens of lamps the
 // shaders grew huge: seconds to build (and Firefox builds them while the page waits), and built again whenever the
 // number of lamps changed. The loop is the same code for any number of lamps: placing or deleting lamps never
-// rebuilds anything, and the shaders build much faster. Per lamp, 6 texels: position and reach; colour × strength
+// rebuilds anything, and the shaders build much faster. Per lamp, 11 texels: position and reach; colour × strength
 // and the falloff exponent; spot direction and outer cone cosine (-2 for a point lamp, -3 for a window); inner cone
-// cosine; for a window, half its width and half its height as vectors. It uses three.js's own lighting maths
+// cosine; for a window, half its width and half its height as vectors; for a spot or plane light with a shadow tile
+// (lampShadowsStep), the matrix into it (4 texels) and the tile, its near and far planes and a texel's size per metre
+// from it (else -1). It uses three.js's own lighting maths
 // (RE_Direct) and the falloff above, so a lamp looks exactly as a three.js light.
 // Windows (the game's plane lights) are soft rectangles of light: lit from the window's nearest point, as much as
 // the window's size and angle give (radiance × area × cos / (distance² + area / π): bounded right in front of it),
@@ -1506,6 +1519,7 @@ const float CHARA_SHADOW_BIAS = 0.006;  // skin: half (pointlighting_0049: m_Cha
 #else
 const float CHARA_SHADOW_BIAS = 0.012;
 #endif
+const vec2 CHARA_TILE = vec2( 0.5, ${2048 / SHADOW_ATLAS_H} );  // a tile's size in the atlas (shadowAtlas)
 float charaShadowAt( sampler2D map, vec2 tile, mat4 m, vec2 nf, vec3 pos, vec3 n, vec3 light ) {  // tile: its corner in the atlas; light: in view space
 	vec4 c = m * vec4( pos + n * CHARA_SHADOW_BIAS * ( 1.0 - saturate( abs( dot( n, normalize( light - pos ) ) ) ) ), 1.0 );
 	vec3 p = c.xyz / c.w * 0.5 + 0.5;
@@ -1518,7 +1532,7 @@ float charaShadowAt( sampler2D map, vec2 tile, mat4 m, vec2 nf, vec3 pos, vec3 n
 	// light, every lit shader took about 9 s to compile on Windows (Direct3D), and opening a house a minute.
 	for ( int i = 0; i < 18 + min( int( nf.x ), 0 ); i ++ ) {
 		vec2 o = turn * CHARA_PCF[ i % 9 ] * ( i < 9 ? 1.0 : - 1.0 ) * texel;
-		float z = textureLod( map, tile + clamp( p.xy * 0.5 + o, half_, vec2( 0.5 ) - half_ ), 0.0 ).r;  // within its tile
+		float z = textureLod( map, tile + clamp( p.xy * CHARA_TILE + o, half_, CHARA_TILE - half_ ), 0.0 ).r;  // within its tile
 		lit += step( c.w - 0.003, nf.x * nf.y / ( nf.y - z * ( nf.y - nf.x ) ) );
 	}
 	return lit / 18.0;
@@ -1532,9 +1546,9 @@ float charaShade( vec3 place, vec3 pos, vec3 n ) {
 	// variables in every shader (console noise on each fresh build).
 	vec2 tile = vec2( 0.0, 0.0 ); mat4 m = charaSh.m0; vec2 nf = charaSh.nf0; vec3 v = charaSh.v0; bool any_ = true;
 	if ( charaSh.on0 > 0.5 && distance( place, charaSh.w0 ) < 0.05 ) {}
-	else if ( charaSh.on1 > 0.5 && distance( place, charaSh.w1 ) < 0.05 ) { tile = vec2( 0.5, 0.0 ); m = charaSh.m1; nf = charaSh.nf1; v = charaSh.v1; }
-	else if ( charaSh.on2 > 0.5 && distance( place, charaSh.w2 ) < 0.05 ) { tile = vec2( 0.0, 0.5 ); m = charaSh.m2; nf = charaSh.nf2; v = charaSh.v2; }
-	else if ( charaSh.on3 > 0.5 && distance( place, charaSh.w3 ) < 0.05 ) { tile = vec2( 0.5, 0.5 ); m = charaSh.m3; nf = charaSh.nf3; v = charaSh.v3; }
+	else if ( charaSh.on1 > 0.5 && distance( place, charaSh.w1 ) < 0.05 ) { tile = vec2( CHARA_TILE.x, 0.0 ); m = charaSh.m1; nf = charaSh.nf1; v = charaSh.v1; }
+	else if ( charaSh.on2 > 0.5 && distance( place, charaSh.w2 ) < 0.05 ) { tile = vec2( 0.0, CHARA_TILE.y ); m = charaSh.m2; nf = charaSh.nf2; v = charaSh.v2; }
+	else if ( charaSh.on3 > 0.5 && distance( place, charaSh.w3 ) < 0.05 ) { tile = CHARA_TILE; m = charaSh.m3; nf = charaSh.nf3; v = charaSh.v3; }
 	else any_ = false;
 	float s = 1.0;
 	if ( any_ ) s = charaShadowAt( charaSh.map, tile, m, nf, pos, n, v );
@@ -1569,6 +1583,54 @@ float inBand( vec2 band, float y ) { return smoothstep( band.x - 0.01, band.x + 
 #define FLOOR_CLIP_VIEW( light, place )
 #define FLOOR_SPEC( place ) 1.0
 #define FLOOR_OCC( place ) gameOccDirect
+#endif
+#ifdef STANDARD
+// The house's shadow from a spot or plane light of the lamp table (lampShadowsStep), as spotlighting and planelighting.shpk
+// read their static map (spotlighting_0119, planelighting_0049: one map, a matrix into it, the point moved off the surface
+// by the angle-scaled normal offset, nine comparison taps on the lamps' disc turned per pixel, mirrored here as the
+// lamps' are). From the light's tile in the shadow atlas, below the character's, a view in perspective. info: the tile,
+// the near and far planes, and a texel's size per metre from the light. pos, n, l in view space. Outside its view: lit
+// (nearer than the near plane too, as the game's saturated depth has it).
+#define LAMP_SHADOW_RADIUS 2.0
+float lampShadowAt( int i, vec4 info, vec3 pos, vec3 n, vec3 l ) {
+	mat4 m = mat4( texelFetch( lamps.tex, ivec2( 6, i ), 0 ), texelFetch( lamps.tex, ivec2( 7, i ), 0 ),
+		texelFetch( lamps.tex, ivec2( 8, i ), 0 ), texelFetch( lamps.tex, ivec2( 9, i ), 0 ) );  // world to the light's clip space
+	vec3 wp = worldPoint( pos ), wn = transpose( mat3( viewMatrix ) ) * n;
+	float nl = saturate( abs( dot( n, l ) ) ), tex = info.w * ( m * vec4( wp, 1.0 ) ).w;  // a texel's size here
+	vec4 c = m * vec4( wp + wn * max( 0.0075, 1.5 * tex ) * ( 1.0 - nl ), 1.0 );
+	vec3 p = c.xyz / c.w * 0.5 + 0.5;
+	float s = 1.0;
+	if ( c.w > 0.0 && all( greaterThanEqual( p, vec3( 0.0 ) ) ) && all( lessThanEqual( p, vec3( 1.0 ) ) ) ) {
+		float d = c.w;  // metres from the light along its view
+		int k = int( info.x );
+		vec2 size = vec2( 0.25, ${LAMP_SHADOW_PX / SHADOW_ATLAS_H} ), corner = vec2( float( k % 4 ), float( k / 4 ) ) * size + vec2( 0.0, ${4096 / SHADOW_ATLAS_H} );
+		vec2 texel = 1.0 / vec2( textureSize( charaSh.map, 0 ) ), half_ = 0.5 * texel;
+		float a = 6.283185 * fract( sin( dot( gl_FragCoord.xy, vec2( 12.9898, 78.233 ) ) + 439.0 ) * 43758.546875 );
+		mat2 turn = mat2( cos( a ), sin( a ), - sin( a ), cos( a ) ) * LAMP_SHADOW_RADIUS;
+		// Receiver slope, as the lamps' (getPointShadowGame): a tap off the middle compares further out by its distance
+		// times the surface's slope to the light.
+		float slope = min( sqrt( 1.0 - nl * nl ) / max( nl, 0.05 ), 3.0 ) * tex, lit = 0.0;
+		for ( int t = 0; t < 18 + min( int( info.y ), 0 ); t ++ ) {  // bounded by a value read at run time: not unrolled
+			vec2 o = turn * CHARA_PCF[ t % 9 ] * ( t < 9 ? 1.0 : - 1.0 );  // in texels
+			float z = textureLod( charaSh.map, corner + clamp( p.xy * size + o * texel, half_, size - half_ ), 0.0 ).r;
+			lit += step( d - 0.003 - slope * length( o ), info.y * info.z / ( info.z - z * ( info.z - info.y ) ) );
+		}
+		// To nothing over the last 5% of its view: a window's view ends a little past its rectangle, which the window
+		// light (lit from the rectangle's nearest point) reaches beyond.
+		s = mix( 1.0, lit / 18.0, saturate( 20.0 * min( min( p.x, 1.0 - p.x ), min( p.y, 1.0 - p.y ) ) ) );
+	}
+	return s;
+}
+// Into charaVis (the light's shadows and AO by min, GAME_OCC_LIGHTS), where the lamp lights the point: characters from any
+// side (their skin and hair take light from behind), anything else facing it.
+#ifdef CHARA_FILL
+#define LAMP_FACING true
+#else
+#define LAMP_FACING ( dot( geometryNormal, lampLight.direction ) > 0.0 )
+#endif
+#define LAMP_SHADE( i ) { vec4 lpS = texelFetch( lamps.tex, ivec2( 10, i ), 0 ); if ( lpS.x > - 0.5 && la > 0.0 && charaVis > 0.0 && LAMP_FACING ) charaVis = min( charaVis, lampShadowAt( i, lpS, geometryPosition, geometryNormal, lampLight.direction ) ); }
+#else
+#define LAMP_SHADE( i )
 #endif
 `;
 // The earlier soft shadows (localStorage shadowFilter = 'soft'). three.js samples a point shadow on a fixed 3 × 3 grid,
@@ -1731,8 +1793,9 @@ for ( int i = 0; i < min( lamps.count, ${MAX_LAMPS} ); i ++ ) {
 	la *= inBand( lpD.yz, lampY );
 	charaVis = 1.0;
 	CHARA_SHADE_WORLD( lpA.xyz )
-	// No house shadow: min(the character's, AO) for a lamp that takes the AO (lpD.w + 2, see lampsStep), the
-	// character's alone for one that doesn't (GAME_OCC_LIGHTS).
+	LAMP_SHADE( i )
+	// min(the character's shadow, the house's (spot and plane lights with a tile), AO) for a lamp that takes the AO
+	// (lpD.w + 2, see lampsStep), the shadows alone for one that doesn't (GAME_OCC_LIGHTS).
 	lampLight.color = lpB.rgb * la * min( charaVis, lpD.w > 1.5 ? gameOccDirect : 1.0 );
 	vec3 spec0 = reflectedLight.directSpecular;
 	RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
@@ -4284,7 +4347,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
-window.__v = {get together() { return together; }, skinPass, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, GAME_ROOM_AMB, setRoomAmb: (on, vamb = on) => { GAME_ROOM_AMB_ON = on; GAME_VAMB_ON = vamb; applyLighting(); }, composer, get shadows() { return shadows; }, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
+window.__v = {get together() { return together; }, skinPass, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, GAME_ROOM_AMB, setRoomAmb: (on, vamb = on) => { GAME_ROOM_AMB_ON = on; GAME_VAMB_ON = vamb; applyLighting(); }, composer, get shadows() { return shadows; }, get lampShadows() { return lampShadows; }, drawLampShadows, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
   toggleLit, gameLights, glowMats, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
   // For testing (the rig calls it before a picture): out of idle, and the AO's 64 frames averaged in the next frame.
   wake() { lastInput = performance.now(); aoPass.burst = 64; },
@@ -4366,14 +4429,14 @@ $('texSharp').onchange = e => {
 };
 // Lamp shadows (Lit mode): the lamps the game gives shadows, by each light's own switch in its scene file ("shadows
 // from objects", as the engine's live lights have it): the house's ceiling lamps and some furniture lamps (candles,
-// braziers, a reading lamp); also the windows, which here cast none. Every point light's shadow means six more renders
+// braziers, a reading lamp); the spots' and windows' are in the shadow atlas (lampShadowsStep). Every point light's shadow means six more renders
 // of the house, so only the SHADOW_POINTS of them that light the view most cast them (picked again once the camera
 // has moved a metre or so), and the shadows are drawn again only when something moves, not every frame. Their number
 // stays the same: three.js compiles every material's shader again whenever it changes, which froze the view for a
 // second or more. Each one is a texture in every lit shader, and the characters' use 14 of the 16 a shader may have
 // with 3; the game's filter (18 taps, see getPointShadowGame) costs about half of the earlier soft edges, so 4 fit.
 // The shadow camera starts 0.4 m from the light, so a lamp's own shade doesn't put the lamp itself in the dark.
-const SHADOW_POINTS = 4, SHADOW_SPOTS = 0, SHADOW_NEAR = 0.4;  // spot shadows: none (their number would vary by house)
+const SHADOW_POINTS = 4, SHADOW_SPOTS = 0, SHADOW_NEAR = 0.4;  // spots: in the shadow atlas instead (lampShadowsStep)
 let shadowsOn = localStorage.getItem('shadows') !== '0';
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
 const shadows = {casters: new Set(), pickedAt: 0, pickedFrom: new THREE.Vector3(1e9, 0, 0), seen: -1, dirty: true};
@@ -4416,6 +4479,159 @@ function shadowsStep(now) {
   if (!shadows.casters.size) { shadows.dirty = false; return; }
   if (shadows.dirty || shadows.seen !== collidersChanged || dragState || doors.leaves.some(d => d.open > 0 && d.open < 1)) {
     renderer.shadowMap.needsUpdate = true; shadows.dirty = false; shadows.seen = collidersChanged;
+  }
+}
+// Spot and plane lights' shadows (Lit mode): the game's spot and plane lights with "shadows from objects" (the kitchen's
+// big spot; the windows and the front door's lights, by day) each have one shadow map, read as the lamps' are
+// (spotlighting / planelighting.shpk: one matrix into it, the same taps), starting at the light's own near distance (its
+// scene file's shadowNear: 1.1 m in front of the front door's, so what hangs on the door casts none from them; 0.5 m for
+// the windows). A spot's from its place across its cone. A window's in game is a box along its rays, which are parallel
+// (it lights nothing they only graze, the floor below it say); here a window lights from its nearest point (the lamp
+// loop), the floor too, and from a box the tops of what stands by it, lit from above, were in the shadow of their own
+// front: so a view through the window from a point behind its middle. Each is a 1024 px tile of the shadow atlas
+// (shadowAtlas), read in the lamp table's loop (lampShadowAt), so no shader has another texture or more code per light;
+// the LAMP_SHADOW_TILES of them that light the view most get one (picked again once the camera has moved a metre or so),
+// drawn only when something moves. The house alone casts into them: in game characters would only through the dynamic
+// map, and the character's own shadows (charaShadowStep) already take the spots that shadow it; the windows shadow no
+// character.
+const lampShadows = {tiles: new Map(), key: -1, pickedAt: 0, pickedFrom: new THREE.Vector3(1e9, 0, 0), seen: -1, off: false, dirty: false, bands: -1,
+  persp: new THREE.PerspectiveCamera(90, 1, 0.1, 10), moving: new THREE.Box3(), was: new THREE.Box3(), box: new THREE.Box3(),
+  view: new THREE.Frustum()};
+/** How much light a spot or window gives at `at`, as the lamp loop works it out (its level and colour included): for
+ *  picking the ones to shadow. A window: from its nearest point, only in front of it. */
+const _wq = new THREE.Vector3(), _wr = new THREE.Vector3(), _wu = new THREE.Vector3(), _wn = new THREE.Vector3();
+function lampShadowWeight(l, at) {
+  if (l.isSpotLight) return lightAt(l, at);
+  const p = l.getWorldPosition(_wq), m = l.matrixWorld;
+  _wn.set(0, 0, -1).transformDirection(m); _wr.set(1, 0, 0).transformDirection(m); _wu.set(0, 1, 0).transformDirection(m);
+  const rel = charaShadow.at.copy(at).sub(p);
+  if (rel.dot(_wn) <= 0) return 0;
+  const hw = l.width / 2, hh = l.height / 2, area = l.width * l.height;
+  p.addScaledVector(_wr, THREE.MathUtils.clamp(rel.dot(_wr), -hw, hw)).addScaledVector(_wu, THREE.MathUtils.clamp(rel.dot(_wu), -hh, hh));
+  const d = Math.max(p.distanceTo(at), 0.05);
+  if (d >= l.distance) return 0;
+  const cos = Math.max(0, charaShadow.at.copy(at).sub(p).dot(_wn) / d);
+  return area * cos / (d * d + area / Math.PI) * (1 - d / l.distance) * lampShadowLevel(l) * Math.max(l.color.r, l.color.g, l.color.b);
+}
+/** The storey `y` is in, as the room lights' bands have them (lightBands), or null in a house without. */
+function storeyAt(y) {
+  for (const l of gameLights) { const b = l.userData.band; if (b && y >= b[0] && y < b[1]) return b; }
+  return null;
+}
+const houseDepthMats = new Map();
+/** The depth material a house mesh draws its spot and plane shadows with: its cut-out kept, and its shadow side as three.js
+ *  takes it for the lamps' shadows (the material's shadowSide, else a one-sided surface's back). */
+function houseDepthMat(m) {
+  const cut = m.alphaTest > 0 && m.map ? `${m.map.uuid}|${m.alphaTest}` : '';
+  const side = m.shadowSide ?? (m.side === THREE.DoubleSide ? THREE.DoubleSide : m.side === THREE.BackSide ? THREE.FrontSide : THREE.BackSide);
+  const key = `${cut}|${side}`;
+  let d = houseDepthMats.get(key);
+  if (!d) houseDepthMats.set(key, d = new THREE.MeshDepthMaterial({map: cut ? m.map : null, alphaTest: cut ? m.alphaTest : 0, side}));
+  return d;
+}
+const lampShadowLevel = l => l.userData.level ?? l.userData.baseIntensity;
+const lampShadowCan = l => l.userData.game?.objectShadows && (l.isSpotLight || l.isRectAreaLight) && !l.castShadow && lampShadowLevel(l) > 0;
+function lampShadowsStep(now) {
+  // Picked again when the lights that could have one change (placed, deleted, a window out at night, Lit or shadows
+  // switched) or the colliders (the storeys), and once the camera has moved. A window of another storey is all but
+  // left out (lit through the floor, as the lamp loop has it for a window, it would take a tile from one in view); one
+  // that has a tile keeps it against one a little brighter (no swapping back and forth as the camera moves).
+  const on = shadowsOn && lit && !lampShadows.off;
+  floorBands();  // the storeys, before the first pick (lampsStep, which works them out too, comes after)
+  let key = on ? 1 : 0;
+  if (key) for (const l of gameLights) if (lampShadowCan(l)) key = (key * 31 + l.id) % 2147483647;
+  if (key !== lampShadows.key || lampShadows.bands !== floorsAt.seen || (now - lampShadows.pickedAt > 500 && cam.position.distanceToSquared(lampShadows.pickedFrom) > 1.5)) {
+    lampShadows.key = key; lampShadows.bands = floorsAt.seen; lampShadows.pickedAt = now; lampShadows.pickedFrom.copy(cam.position);
+    const list = [], tiles = lampShadows.tiles;
+    if (on) {
+      const at = _sv.copy(cam.position).addScaledVector(cam.getWorldDirection(_sp), 2);  // what is in view
+      const band = storeyAt(at.y);
+      for (const l of gameLights) if (lampShadowCan(l)) {
+        const y = l.getWorldPosition(_sp).y, away = band && (y < band[0] || y >= band[1]);
+        list.push([(lampShadowWeight(l, at) + 1e-6) * (away ? 1e-3 : 1) * (tiles.has(l) ? 1.5 : 1), l]);
+      }
+    }
+    const want = new Set(list.sort((a, b) => b[0] - a[0]).slice(0, LAMP_SHADOW_TILES).map(([, l]) => l));
+    if (want.size !== tiles.size || [...want].some(l => !tiles.has(l))) {
+      for (const l of [...tiles.keys()]) if (!want.has(l)) tiles.delete(l);
+      const used = new Set([...tiles.values()].map(t => t.k));
+      for (const l of want) if (!tiles.has(l)) {
+        let k = 0; while (used.has(k)) k++;
+        used.add(k); tiles.set(l, {k, m: new THREE.Matrix4(), near: 0.1, far: 1, texel: 0, at: new THREE.Matrix4(), stale: true, ready: false});
+      }
+    }
+  }
+  const ls = lampShadows, tiles = ls.tiles;
+  // shadowsStep clears shadows.dirty each frame, busy or not: kept here for when the tiles are drawn (an item shown
+  // while the lighting is prepared would cast none).
+  if (shadows.dirty) ls.dirty = true;
+  // Not while the house opens or the shaders are built: each item placed would draw them all again, and the first
+  // drawing builds the depth shaders. Until a tile is drawn, its light has none (lampsStep).
+  if (!tiles.size || warm.busy || busyJobs.length) return;
+  // Drawn again on the lamps' occasions (shadowsStep: items placed, moved or shown), all of them; while an item is
+  // dragged or a door swings, only those that see it, where it is and where it was last drawn (all eight took 17-20 ms,
+  // each frame); and one whose light moved (a lamp dragged with its item).
+  const all = ls.dirty || ls.seen !== collidersChanged;
+  ls.dirty = false; ls.seen = collidersChanged;
+  ls.moving.makeEmpty();
+  if (!all) {
+    if (dragState && sel) for (const x of family(sel)) ls.moving.union(ls.box.setFromObject(x));
+    for (const d of doors.leaves) if (d.open > 0 && d.open < 1) ls.moving.union(ls.box.setFromObject(d.leaf));
+  }
+  const near = ls.box.copy(ls.moving).union(ls.was);
+  for (const [l, t] of tiles) {
+    if (all || !t.at.equals(l.matrixWorld)) t.stale = true;
+    else if (!near.isEmpty() && ls.view.setFromProjectionMatrix(t.m).intersectsBox(near)) t.stale = true;
+  }
+  ls.was.copy(ls.moving);
+  if ([...tiles.values()].some(t => t.stale)) drawLampShadows(dragState ? LAMP_SHADOW_TILES : 3);
+}
+/** Draws up to `most` of the shadow tiles marked stale (lampShadowsStep): 3 a frame (2 ms each), the rest in the
+ *  next ones; all that need it while dragging. */
+function drawLampShadows(most = LAMP_SHADOW_TILES) {
+  const atlas = shadowAtlas(), rt = renderer.getRenderTarget(), ac = renderer.autoClear, upd = renderer.shadowMap.needsUpdate;
+  const hidden = [], swapped = [];
+  // The house's casters in their depth materials; the rest (characters, effects, what casts no shadow) hidden.
+  scene.traverse(o => {
+    if (!o.visible) return;
+    if (o === chara.root) { o.visible = false; hidden.push(o); }
+    else if (o.isMesh && o.castShadow && !Array.isArray(o.material)) { swapped.push([o, o.material]); o.material = houseDepthMat(o.material); }
+    else if (o.isMesh || o.isPoints || o.isLine || o.isSprite) { o.visible = false; hidden.push(o); }
+  });
+  try {
+    renderer.shadowMap.needsUpdate = false;  // the lamps' shadows are drawn with the frame, not with these
+    for (const [l, t] of lampShadows.tiles) {
+      if (!t.stale || most-- <= 0) continue;
+      t.stale = false; t.ready = true; t.at.copy(l.matrixWorld);
+      const g = l.userData.game || {};
+      let near = Math.max(g.shadowNear ?? 0.1, 0.1), far = Math.max(l.distance, near + 0.1);
+      let c;
+      if (l.isSpotLight) {
+        c = lampShadows.persp; c.position.copy(l.getWorldPosition(_sp)); c.lookAt(l.target.getWorldPosition(_sv));
+        c.fov = Math.min(THREE.MathUtils.radToDeg(2 * l.angle), 170);
+        t.texel = 2 * Math.tan(THREE.MathUtils.degToRad(c.fov / 2)) / LAMP_SHADOW_PX;  // per metre from the light
+        c.aspect = 1;
+      } else {
+        // The rectangle and a margin (the filter's reach, the fade at the view's edge: lampShadowAt) seen 60° each way of
+        // its larger side; the window faces its -Z, as the camera looks.
+        const w = l.width * 1.12 + 0.1, h = l.height * 1.12 + 0.1, back = Math.max(w, h) / 2 / Math.tan(Math.PI / 3);
+        c = lampShadows.persp; l.matrixWorld.decompose(c.position, c.quaternion, _sv);
+        c.position.add(_sv.set(0, 0, back).applyQuaternion(c.quaternion));
+        c.fov = THREE.MathUtils.radToDeg(2 * Math.atan(h / 2 / back)); c.aspect = w / h;
+        t.texel = Math.max(w, h) / back / LAMP_SHADOW_PX;
+        near += back; far += back;
+      }
+      c.near = near; c.far = far; c.updateProjectionMatrix(); c.updateMatrixWorld(true);
+      t.m.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse); t.near = near; t.far = far;
+      const x = (t.k % 4) * LAMP_SHADOW_PX, y = 4096 + Math.floor(t.k / 4) * LAMP_SHADOW_PX;
+      atlas.viewport.set(x, y, LAMP_SHADOW_PX, LAMP_SHADOW_PX); atlas.scissor.set(x, y, LAMP_SHADOW_PX, LAMP_SHADOW_PX); atlas.scissorTest = true;
+      renderer.setRenderTarget(atlas); renderer.autoClear = false; renderer.clear(); renderer.render(scene, c);
+    }
+  } finally {
+    atlas.viewport.set(0, 0, 4096, SHADOW_ATLAS_H); atlas.scissorTest = false;
+    renderer.setRenderTarget(rt); renderer.autoClear = ac; renderer.shadowMap.needsUpdate = upd;
+    for (const [o, m] of swapped) o.material = m;
+    for (const o of hidden) o.visible = true;
   }
 }
 // Shaders in the background: three.js builds every material's shader again whenever the lighting changes shape
@@ -4507,6 +4723,9 @@ function lampsStep() {
       lampData[o + 8] = d.x; lampData[o + 9] = d.y; lampData[o + 10] = d.z; lampData[o + 11] = Math.cos(l.angle);
       lampData[o + 12] = Math.cos(l.angle * (1 - l.penumbra));
     } else lampData[o + 11] = -2;
+    const sh = lampShadows.tiles.get(l);
+    if (sh?.ready) { lampData.set(sh.m.elements, o + 24); lampData[o + 40] = sh.k; lampData[o + 41] = sh.near; lampData[o + 42] = sh.far; lampData[o + 43] = sh.texel; }
+    else lampData[o + 40] = -1;
   }
   LAMPS.count = n; if (n) lampTex.needsUpdate = true;
 }
@@ -4725,7 +4944,7 @@ composer.render();  // compile the composer's own shaders now, while the scene i
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
   doorsStep(dt); together?.step(dt);
   if (fxOn) { vfxStep(now); waterStep(now); }
-  lampsStep(); shadowsStep(now);
+  lampShadowsStep(now); lampsStep(); shadowsStep(now);
   if (!shadersReady(now)) return;
   compileAdded();
   frameNo++;

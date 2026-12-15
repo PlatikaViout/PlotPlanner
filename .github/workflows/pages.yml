@@ -23,6 +23,9 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # together.js under a new address with every publish: browsers keep a script for ten minutes, and the new page with
+      # the old script doesn't start.
+      - run: sed -i "s#'./together.js'#'./together.js?v=${GITHUB_SHA::8}'#" web/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -738,8 +738,13 @@ class CutAO extends GTAOPass {
     // Each mesh: its id, its world matrix's 12 entries, its geometry's bounding sphere (centre, radius), and 1 for a
     // character's (frustumCulled off: her bounds are her height, see changeAt) or 0.
     let cur = this.sigSpare, i = 0;
+    this.skinned = false;  // a character (hers, a friend's) in view: her bones move unseen here (ShaftPass)
     this.scene.traverseVisible(o => {
       if (!o.isMesh || o.userData.vfx || o.userData.shaft || (Array.isArray(o.material) ? o.material.every(unseen) : unseen(o.material))) return;
+      if (o.isSkinnedMesh && !this.skinned) {
+        _aoV.setFromMatrixPosition(o.matrixWorld);
+        this.skinned = this.sigView.intersectsBox(this.charaBox(_aoV));
+      }
       if (i + N > cur.length) { const g = new Float64Array(Math.max(4096, cur.length * 2)); g.set(cur); cur = g; }
       const e = o.matrixWorld.elements;
       cur[i++] = o.id;
@@ -784,6 +789,12 @@ class CutAO extends GTAOPass {
   charaBox(p) {
     _aoBox.min.set(p.x - 0.6, p.y, p.z - 0.6); _aoBox.max.set(p.x + 0.6, p.y + CHARA_TOP, p.z + 0.6);
     return _aoBox;
+  }
+  /** The normals-and-depth pass alone, drawn again for this frame (the AO's own result kept as it settled): ShaftPass. */
+  drawDepth(renderer) {
+    this.overrideVisibility();
+    this.renderOverride(renderer, this.normalMaterial, this.normalRenderTarget, 0x7777ff, 1.0);
+    this.restoreVisibility();
   }
   /** A change at the mesh of chunk k of a sceneChanged list, as placed there: its bounds into _aoBox, then markChange. */
   changeAt(a, k) {
@@ -1429,6 +1440,31 @@ const skinPass = new SkinLightPass();
 const sssMix = new ShaderPass(new THREE.ShaderMaterial({uniforms: sssUniforms(), vertexShader: SSS_VERT, fragmentShader: SSS_BLUR(true)}));  // a material: a shader's uniforms would be copied, without the kernel
 composer.addPass(skinPass); composer.addPass(sssMix);
 const outputPass = new OutputPass(); outputPass.uniforms.toneAdj = {value: TONE};
+// The windows' light shafts, added to the finished picture (SHAFT_OUT; see Light shafts).
+const shaftTarget = new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, depthBuffer: false});
+const SHAFT_OUT = {map: {value: shaftTarget.texture}, on: {value: 0}};
+Object.assign(outputPass.uniforms, {shaftLight: SHAFT_OUT.map, shaftOn: SHAFT_OUT.on});
+{
+  const m = outputPass.material, end = m.fragmentShader.lastIndexOf('}');
+  m.fragmentShader = (m.fragmentShader.slice(0, end) + '\tif ( shaftOn > 0.5 ) gl_FragColor.rgb += texture2D( shaftLight, vUv ).rgb;\n' +
+    m.fragmentShader.slice(end)).replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, shaftLight;\nuniform float shaftOn;');  // (a raw shader: after its precision)
+  if (!m.fragmentShader.includes('shaftLight;')) console.warn('three.js OutputPass changed: no light shafts');
+}
+// They are drawn right after the AO pass (whose depth hides them; see ShaftPass), before the picture: drawShafts.
+// The AO's depth is drawn again whenever the camera or anything in view moves, but not for a character's bones: while
+// the AO is settled with one in view (aoPass.skinned), her idle sway would leave the beam cut out where she stood, so
+// its depth is drawn again for them (drawDepth: shaders already built, the AO's result left as it is). With SSAO off,
+// the soft pass's depth, drawn fresh by the loop (softShafts).
+class ShaftPass extends Pass {
+  constructor() { super(); this.needsSwap = false; }
+  render(renderer) {
+    if (!SHAFT_OUT.on.value) return;
+    if (!aoPass.enabled) { drawShafts(softTarget.depthTexture, softTarget.width, softTarget.height); return; }
+    if (aoPass.settled && aoPass.skinned) aoPass.drawDepth(renderer);
+    drawShafts(aoPass.depthTexture, aoPass.normalRenderTarget.width, aoPass.normalRenderTarget.height);
+  }
+}
+composer.insertPass(new ShaftPass(), composer.passes.indexOf(aoPass) + 1);
 composer.addPass(outputPass);
 // Edge smoothing on the finished picture as well: multisampling smooths only the edges of triangles, so cut-out
 // edges (hair, tails, lace, leaves) stayed jagged. (Alpha to coverage, the other way, speckled the game's hair.)
@@ -2638,25 +2674,33 @@ const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
 // swings the shaft's far end onto the daylight's direction (WINDOW_RAY): each vertex goes back along the shaft's own
 // axis by its share of it (the vertex colour's red, 0 at the window) and out along the rays as far, and the sheets turn
 // with it. Its strength: the streaks across the sheets (the first texture) × the dust (the second, laid in the world:
-// the material's cb0[1] and cb0[2] per metre) × its colour (cb0[3]) × the vertex's brightness (its colour's alpha) × how
-// squarely the rays run along the shaft (squared: none through an east or west window, nor one turned to the room)
-// × how much the sheet faces you (n·v² from the material's edge-on cb0[3].w to 1; the sheet turned as the game turns it,
-// see SHAFT_VS). That strength brightens what lies behind the sheet by that share of its own colour (the picture × (1
-// + strength)), not by a glow of its own: in the south window's day shot the game's shaft raised the white wainscot
-// behind it 7 times as much as the dark wall, the floor in between. Added, the strength that matched the wainscot left
-// the wall 7 times too bright; multiplied, one strength fits both (the floor: the game's 1.7 times). The dust drifts
-// as the game's does (SHAFT_DRIFT; effectsNear keeps drawing while a lit shaft is in view). The game's time-of-day
-// strength and its other scales aren't read: SHAFT_GAIN is fitted to that shot (with the dust at its starting phase, 5
-// makes the wall 1.00 of the game's, the wainscot 0.99 to 1.01, the floor 1.7; both sheets of the cross drawn). Not
-// quite the game's: in a wider view, nine frames with the dust matched phase for phase (correlation 0.87), the
-// wainscot comes out 1.16, but the dark wall under the window 2.5 and the floor 2.3, and the game's beam leaves the
-// window glass as it is, where this one brightens it: the game's looks like light added under the surfaces' colour,
-// drawn before the glass, more than a multiply of the picture.
-// Shafts are drawn on the effects' layer (no clicks, no soft-particle depth), cast and take no shadow, and have an
-// empty bounding box: an item's size (its outline, how it settles, where the camera flies to) leaves its shaft out.
-// display: drawn straight to the screen (no composer: no AO, glare or skin), where the colour behind is the tone-mapped,
-// encoded one: × (1 + strength)^(1/2.2) there, about the same brightening of the light.
-const SHAFT_GAIN = 5, SHAFT = {strength: {value: 0}, ray: {value: WINDOW_RAY}, display: {value: false}, time: {value: 0}, hold: null};
+// the material's cb0[1] and cb0[2] per metre, drifting: SHAFT_DRIFT) × its colour (cb0[3]) × the vertex's brightness
+// (its colour's alpha) × how squarely the rays run along the shaft (squared: none through an east or west window, nor
+// one turned to the room) × how much the sheet faces you (n·v² from the material's edge-on cb0[3].w to 1; the sheet
+// turned as the game turns it, see SHAFT_VS). The game draws it in its pass slot 10 (pass 0x2D0C1A37, lightshaft.shpk's
+// only pass; 3dui.shpk, the in-world UI, is the one other shader there), after the light, water and fog passes, and it
+// is added to the finished picture, after the tone curve: in the display's values. Here the same: the shafts are drawn
+// into a half-size buffer (drawShafts; hidden where the house's surfaces lie in front, by the AO's depth or the soft
+// pass's: ShaftPass) and the
+// output pass adds it after its tone mapping and encoding (SHAFT_OUT); without the composer they are drawn straight
+// onto the finished picture (shaftsOnScreen). Tried
+// against nine game frames of the south window by day (a minute apart, the editor's dust matched phase for phase),
+// the beam's rise above the background in each part of the picture, game ÷ editor: multiplying the picture (this
+// shaft's first form), 3.3 on the dark wall under the window, 1.15 on the white wainscot; the shaft as light on the
+// surfaces (× their colour), 0.64 and 0.39; added before the tone curve, 0.04 and 0.35; added after it, 0.8 and 1.1 to
+// 1.3, the floor 1.05 to 1.3 (correlation 0.90, the best of the four). It shows on the window glass as in the game
+// (the glass flickers with the dust in the game's frames too; here 1.4 × as much). Not read: the game's time-of-day
+// strength and its other scales (SHAFT_GAIN is fitted), and the beam's colour (the game's comes out a little warmer at
+// 11:49 ET, blue 0.68 of green against 0.76 here: the sun's colour, perhaps).
+// Shafts are drawn on their own layer (SHAFT_LAYER: in no other pass, no clicks), cast and take no shadow, and have
+// an empty bounding box: an item's size (its outline, how it settles, where the camera flies to) leaves its shaft out.
+// SHAFT_GAIN: the drift frames (11:49 ET) ask for 1.48, phase-matched, below the window; the reference shot (12:01 ET,
+// its dust phase not known) for 1.13 on the wainscot and floor: 1.3 between them.
+const SHAFT_GAIN = 1.3, SHAFT_LAYER = 3;  // (1 is the effects', 2 the skin pass's)
+// depth, depthSize, occlude: what hides the shafts where they draw into shaftTarget (drawShafts); occlude off where
+// they draw straight onto the screen, which has its own depth (shaftsOnScreen).
+const SHAFT = {strength: {value: 0}, ray: {value: WINDOW_RAY}, time: {value: 0}, hold: null,
+  depth: {value: null}, depthSize: {value: new THREE.Vector2(1, 1)}, occlude: {value: true}};
 // The dust's drift: the game adds scroll × its shaft time (g_Parameter[0].w) to the dust's place, scroll being whole
 // texture lengths ((50, -25) on the house windows), so its time can wrap from 1 to 0 unseen. SHAFT_DRIFT: that time's
 // steps a second, measured: nine game frames of the south window over a minute, each matched against the editor at
@@ -2687,35 +2731,49 @@ void main() {
 	vB = mix( edge, 1.0, nz * nz ) * pow2( saturate( dot( normalize( rot * axis ), ray ) ) ) * _shaft.y;
 }`;
 const SHAFT_FS = `#include <common>
-uniform sampler2D streaks, dust; uniform vec3 color; uniform float strength; uniform bool display;
+uniform sampler2D streaks, dust, sceneDepth; uniform vec3 color; uniform float strength; uniform vec2 depthSize; uniform bool occlude;
 varying vec2 vUv0, vUv1; varying float vB;
 void main() {
-	vec3 s = texture2D( streaks, vUv0 ).rgb * texture2D( dust, vUv1 ).rgb * color * ( vB * strength );
-	gl_FragColor = vec4( display ? pow( 1.0 + s, vec3( 1.0 / 2.2 ) ) - 1.0 : s, 1.0 );
+	if ( occlude && gl_FragCoord.z > texture2D( sceneDepth, gl_FragCoord.xy / depthSize ).r ) discard;  // behind the house's surface here
+	gl_FragColor = vec4( texture2D( streaks, vUv0 ).rgb * texture2D( dust, vUv1 ).rgb * color * ( vB * strength ), 1.0 );
 }`;
 function shaftMeshes(root) {
   root.traverse(m => {
     const sh = m.isMesh && m.material.userData?.shaft;
     if (!sh || !m.geometry.attributes._shaft) return;
     const own = m.material;
-    m.material = new THREE.ShaderMaterial({
+    m.material = new THREE.ShaderMaterial({name: 'lightshaft',
       uniforms: {axis: {value: new THREE.Vector3(...sh.axis)}, uDir: {value: new THREE.Vector3(...sh.u)}, vDir: {value: new THREE.Vector3(...sh.v)},
         edge: {value: sh.edge}, color: {value: new THREE.Vector3(...sh.color)}, streaks: {value: own.metalnessMap ?? NEUTRAL.white},
         dust: {value: own.aoMap ?? NEUTRAL.white}, scroll: {value: new THREE.Vector2(...(sh.scroll ?? [0, 0]))}, time: SHAFT.time,
-        ray: SHAFT.ray, strength: SHAFT.strength, display: SHAFT.display},
+        ray: SHAFT.ray, strength: SHAFT.strength, sceneDepth: SHAFT.depth, depthSize: SHAFT.depthSize, occlude: SHAFT.occlude},
       vertexShader: SHAFT_VS, fragmentShader: SHAFT_FS, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
-      // The colour behind × (1 + the shaft's strength); the target's alpha (the AO and glare shares) left as it is.
-      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor,
+      forceSinglePass: true,  // both sides at once: added up, the order doesn't matter (and one shader, not two)
+      // added up (the depth test: none in shaftTarget, which has no depth buffer; the screen's own in shaftsOnScreen)
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
       blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor});
     m.material.userData.shaft = sh;
     for (const t of [own.metalnessMap, own.aoMap]) if (t) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    m.userData.shaft = true; m.renderOrder = 10; m.layers.set(VFX_LAYER); m.frustumCulled = false;
+    m.userData.shaft = true; m.renderOrder = 10; m.layers.set(SHAFT_LAYER); m.frustumCulled = false;
     // Where the beam starts (the window end: each vertex taken back along the axis by its share), for shaftInView.
     const P = m.geometry.attributes.position, F = m.geometry.attributes._shaft, base = new THREE.Vector3();
     for (let i = 0; i < P.count; i++) base.x += P.getX(i) - F.getX(i) * sh.axis[0], base.y += P.getY(i) - F.getX(i) * sh.axis[1], base.z += P.getZ(i) - F.getX(i) * sh.axis[2];
     m.userData.shaftBase = base.divideScalar(Math.max(P.count, 1));
     m.geometry.boundingBox = new THREE.Box3();  // empty: see above
+    warmShaft(m);
   });
+}
+/** Its shader built ahead, as drawShaftList draws it (its own render: no lights, no shadow map), into shaftTarget
+ *  and onto the screen (two shaders: three.js keys them by the target's colour space, though the shaft's writes the
+ *  same values to both). The house's builds (compileBoth, compileModel) build it with the house's lights, which three.js
+ *  may draw with as well (the same code: a shaft takes no light); before any of them, the first frame with a shaft in
+ *  view built and waited for its own. */
+function warmShaft(m) {
+  const target = renderer.getRenderTarget();
+  try {
+    cam.updateMatrixWorld(); shaftCam.copy(cam); shaftCam.layers.set(SHAFT_LAYER);
+    for (const t of [shaftTarget, null]) { renderer.setRenderTarget(t); renderer.compile(m, shaftCam, m); }
+  } catch (e) { console.warn(e); } finally { renderer.setRenderTarget(target); }
 }
 // ---------- Effects: the game's flames, running water and glows (the item's .avfx, built into its model) ----------
 // Each effect mesh's material says what to animate (game/avfx.js, GlbBuilder.effect): its colour over time, and its
@@ -2745,12 +2803,12 @@ cam.layers.enable(VFX_LAYER);
 let frameNo = 0, fxDrawnAt = -10;
 function fxDrawn() { fxDrawnAt = frameNo; }
 const fxInView = () => frameNo - fxDrawnAt <= 2;
-function softPass() {
+function softPass(fresh = false) {  // fresh: drawn now, not up to 15 frames old (the shafts' depth with SSAO off: ShaftPass)
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   SOFT.viewSize.value.copy(size); SOFT.camNear.value = cam.near; SOFT.camFar.value = cam.far;
   const w = Math.max(1, size.x >> 1), h = Math.max(1, size.y >> 1);
   const key = cam.matrixWorld.elements.join() + cam.projectionMatrix.elements.join() + w + h;
-  if (key === softState.key && ++softState.age < 15) return;  // moved items show within a quarter second
+  if (!fresh && key === softState.key && ++softState.age < 15) return;  // moved items show within a quarter second
   softState.key = key; softState.age = 0;
   if (softTarget.width !== w || softTarget.height !== h) softTarget.setSize(w, h);
   const c = softState.cam; c.copy(cam); c.layers.set(0);
@@ -2949,22 +3007,51 @@ function effectsNear(now) {
   return fxNear.yes;
 }
 const _shView = new THREE.Frustum(), _shM = new THREE.Matrix4(), _shSphere = new THREE.Sphere(), _shA = new THREE.Vector3();
-/** Whether a shaft the daylight lights is in view and within 25 m (each sheet: a sphere round the beam, which runs
- *  from the window along WINDOW_RAY as far as its axis is long; see SHAFT_VS). */
-function shaftInView() {
+/** Whether a shaft the daylight lights is in view and within `far` m (each sheet: a sphere round the beam, which runs
+ *  from the window along WINDOW_RAY as far as its axis is long, see SHAFT_VS, `margin` m wider); with `all`, every
+ *  such shaft is put in it (not only the first). */
+function shaftInView(far = 25, margin = 1, all = null) {
   cam.updateMatrixWorld();
   _shView.setFromProjectionMatrix(_shM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
   let yes = false;
   for (const g of [root, shell]) g?.traverseVisible(m => {
-    if (yes || !m.userData.shaft) return;
+    if ((yes && !all) || !m.userData.shaft) return;
     const s = m.matrixWorld.elements, a = m.material.uniforms.axis.value;
     _shA.set(s[0] * a.x + s[4] * a.y + s[8] * a.z, s[1] * a.x + s[5] * a.y + s[9] * a.z, s[2] * a.x + s[6] * a.y + s[10] * a.z);
     const len = _shA.length();
     if (len < 1e-4 || _shA.dot(WINDOW_RAY) / len < 0.05) return;  // the rays graze it or come from behind: dark
-    _shSphere.center.copy(m.userData.shaftBase).applyMatrix4(m.matrixWorld).addScaledVector(WINDOW_RAY, len / 2); _shSphere.radius = len / 2 + 1;
-    yes = _shSphere.center.distanceTo(cam.position) < 25 + _shSphere.radius && _shView.intersectsSphere(_shSphere);
+    _shSphere.center.copy(m.userData.shaftBase).applyMatrix4(m.matrixWorld).addScaledVector(WINDOW_RAY, len / 2); _shSphere.radius = len / 2 + margin;
+    const seen = _shSphere.center.distanceTo(cam.position) < far + _shSphere.radius && _shView.intersectsSphere(_shSphere);
+    if (seen) { yes = true; all?.push(m); }
   });
   return yes;
+}
+// The shafts to draw this frame (shaftsFound, each frame by day): those the daylight lights, in view (each with 2 m to
+// spare: the sphere is the beam's length, not its width), at any distance. Each is drawn on its own (render of the
+// mesh, its parents' matrices brought up to date first): a render of the scene through a camera that sees only their
+// layer would see none of its lights either, and three.js keeps one light set per scene, so every lit material in the
+// frame after it would look its shader up again.
+const shaftCam = new THREE.PerspectiveCamera(), shaftList = [];
+function shaftsFound() { shaftList.length = 0; return SHAFT.strength.value > 0 && shaftInView(Infinity, 2, shaftList); }
+function drawShaftList() {
+  cam.updateMatrixWorld();
+  const c = shaftCam; c.copy(cam); c.layers.set(SHAFT_LAYER);
+  for (const m of shaftList) { m.updateWorldMatrix(true, false); renderer.render(m, c); }
+}
+/** Into shaftTarget, at the size of the depth that hides them: the AO's (drawn before the picture whenever the camera
+ *  or anything in view moves, kept while it holds still), or the soft pass's, drawn fresh for them (ShaftPass). */
+function drawShafts(depth, w, h) {
+  if (shaftTarget.width !== w || shaftTarget.height !== h) shaftTarget.setSize(w, h);
+  SHAFT.depth.value = depth; SHAFT.depthSize.value.set(w, h); SHAFT.occlude.value = true;
+  const target = renderer.getRenderTarget(), ac = renderer.autoClear, cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha();
+  renderer.setRenderTarget(shaftTarget); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.autoClear = false;
+  try { drawShaftList(); } finally { renderer.autoClear = ac; renderer.setRenderTarget(target); renderer.setClearColor(cc, ca); }
+}
+/** Without the composer: straight onto the finished picture (tone-mapped and encoded by the materials), behind the
+ *  house's surfaces by the screen's own depth. */
+function shaftsOnScreen() {
+  SHAFT.occlude.value = false; const ac = renderer.autoClear; renderer.autoClear = false;
+  try { drawShaftList(); } finally { renderer.autoClear = ac; SHAFT.occlude.value = true; }
 }
 const vfxTurn = new THREE.Matrix4(), vfxEuler = new THREE.Euler();
 /** The effects at this moment. (Materials are per model, shared by its copies, so copies flicker together.) */
@@ -4837,7 +4924,7 @@ $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
 window.__v = {get together() { return together; }, skinPass, glarePass, GLARE, GAME_DAY_GLASS, set glareAll(v) { GLARE_ALL = v; applyLighting(); }, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, GAME_ROOM_AMB, setRoomAmb: (on, vamb = on) => { GAME_ROOM_AMB_ON = on; GAME_VAMB_ON = vamb; applyLighting(); }, composer, get shadows() { return shadows; }, get lampShadows() { return lampShadows; }, drawLampShadows, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
-  toggleLit, gameLights, glowMats, SHAFT, shaftInView, windowMasks, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
+  toggleLit, gameLights, glowMats, SHAFT, shaftInView, shaftList, windowMasks, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
   // For testing (the rig calls it before a picture): out of idle, and the AO's 64 frames averaged in the next frame.
   wake() { lastInput = performance.now(); aoPass.burst = 64; },
   // For testing: a fresh game reader (new code in game/*.js, no page reload) and your character built again from it.
@@ -5500,15 +5587,22 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
   if (!shadersReady(now)) return;
   compileAdded();
   frameNo++;
-  if (fxOn && vfxMats.size && fxInView()) softPass();
   charaShadowStep();
   const skin = lit && !!chara.root?.visible && SSS_KERNEL.ready;  // the skin blur runs in the composer, so it draws with the character in view
-  if (skin || aoPass.enabled || glarePass.enabled) {  // and the ambient occlusion and the glare
+  const composed = skin || aoPass.enabled || glarePass.enabled;  // and the ambient occlusion and the glare
+  const shafts = shaftsFound(), softShafts = shafts && composed && !aoPass.enabled;  // (their depth: see drawShafts)
+  if ((fxOn && vfxMats.size && fxInView()) || softShafts) softPass(softShafts);
+  SHAFT_OUT.on.value = shafts && composed ? 1 : 0;
+  if (composed) {
     skinPass.enabled = sssMix.enabled = skin;
     GAME_AO.on = aoPass.enabled ? 1 : 0; CHARA_MASK.value = 0; aoPass.steps = aoPass.stepsFor(idle);
     composer.render();
     CHARA_MASK.value = 1; GAME_AO.on = 0;
-  } else { SHAFT.display.value = true; renderer.render(scene, cam); SHAFT.display.value = false; }
+  } else {
+    renderer.render(scene, cam);
+    if (shafts) shaftsOnScreen();
+  }
+  SHAFT_OUT.on.value = 0;
 })();
 
 

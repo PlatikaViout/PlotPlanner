@@ -40,15 +40,23 @@ and then cached in the browser for that game version. After a game patch the cac
 - **Everything comes from your game.** Every indoor housing item, with its icon, searchable and by category. The
   house interiors for every district and size, including apartments and Free Company private chambers, with their
   walls, floors, ceiling lights, doors and windows. Nothing is downloaded, so it's current the day a patch lands.
-- **Looks like the game.** The game's materials, for furniture and the character alike, its lamps and windows
-  lighting the room, soft shadows, dyes, and wallpaper and flooring on partitions. Fireplaces and candles burn and
-  waterfalls run (a Settings switch turns the effects off). A warmth slider matches the light to how it looks on
-  your screen in game.
+- **Looks like the game.** The game's materials, for furniture and the characters alike, and its lighting: lamps
+  and windows light the room and cast soft shadows, light falls through the windows in shafts, and corners get the
+  game's ambient occlusion. Dyes, and wallpaper and flooring on partitions. Fireplaces and candles burn and waterfalls
+  run (a Settings switch turns the effects off). A warmth slider matches the light to how it looks on your screen in
+  game.
 - **Placing like in game.** Move and rotate with arrows, snap to the house's grid, and settle items onto the floor
   or flat against a wall as MakePlace does. Items on a table move with it. Exact positions can be typed in.
   Undo, redo, duplicate.
-- **Walk through it.** Walk mode, first or third person as a Miqo'te built from the game, with the game's Standard
-  or Legacy movement, autorun, collision, gravity and doors that open as you come near. She looks at the item you select.
+- **Walk through it.** Walk mode, first or third person as a Miqo'te or an Au Ra built from the game, with the game's
+  Standard or Legacy movement, autorun, collision, gravity and doors that open as you come near. She looks at the item
+  you select.
+- **Together.** Edit one house with friends, each in their own browser with their own game folder: send an invite
+  link and they're in. You see each other walk around, with name tags, and what the others have selected is outlined
+  in their colour. A dropped connection comes back by itself, with nothing lost. Only the house's layout goes to your
+  friends, never game files, and it goes from your browser straight to theirs (encrypted through a relay where a
+  network doesn't allow that). A free connection service introduces the browsers; an invite code swapped by hand works
+  without it.
 - **Preview** catalog items one at a time on a plain stage, with their size, and try dyes on them before placing.
 - **Runs in the browser, on modest PCs too.** No install. Work you haven't saved survives a reload.
 
@@ -56,6 +64,8 @@ and then cached in the browser for that game version. After a game patch the cac
 |---|---|
 | ![The editor: a living room with the House, Lighting and placed-item panels](docs/editor.png) | ![Preview: the Everkeep Platform Bed alone on a plain stage, dyed Ruby Red, with its name and size](docs/preview.png) |
 | The editor, with the game's lighting | Preview, with Ruby Red tried on |
+| ![Together, as the host sees it: Moon in the foreground, her friend Sun across the table with her name over her head, the armchair Sun has selected outlined in her blue, and the Together panel listing who is here](docs/together-host.png) | ![Together, as the friend sees it in her own browser: Sun in the foreground, Moon across the table, and the sofa Moon has selected outlined in Moon's gold](docs/together-friend.png) |
+| Together: Moon's view, with her friend Sun | Sun's view, in her own browser |
 
 ## Controls
 
@@ -112,7 +122,8 @@ press, relative to the camera)
 
 `web/game/` reads the game's archives (SqPack), sheets, models, materials and textures in JavaScript and turns
 furniture and houses into glTF models, in a web worker. The editor itself (`web/index.html`) uses
-[three.js](https://threejs.org/).
+[three.js](https://threejs.org/). Together (`web/together.js`) connects the browsers directly with WebRTC, through
+[PeerJS](https://peerjs.com/).
 
 - `client.js`, `worker.js`, `folder.js`: talking to the worker, caching, and the game folder as the browser hands it over.
 - `library.js`, `build.js`, `shell.js`, `encode.js`: what the editor asks for, the glTF builder, the house interior, image encoding.
@@ -129,6 +140,7 @@ Licensed under the [GNU General Public License v3.0 or later](LICENSE).
 ## Credits
 
 - [three.js](https://threejs.org/) and [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) (MIT)
+- [PeerJS](https://peerjs.com/) (MIT)
 - [Bootstrap](https://getbootstrap.com/) (MIT)
 - [Font Awesome Free](https://fontawesome.com/) (icons CC BY 4.0, fonts SIL OFL 1.1, code MIT)
 - The Havok skeleton and animation readers (`web/game/havok.js`) are based on [physis](https://github.com/redstrate/Physis)'

@@ -178,7 +178,7 @@ const K_SKIN_KIND = 0x380CAED0, V_SKIN_FUR = 0x57FF3B64;
 const softLight = (g, t) => t <= 0.5 ? 2 * g * t + (1 - 2 * t) * g * g : 2 * g * (1 - t) + (2 * t - 1) * Math.sqrt(g);
 
 class CharaBuilder extends GlbBuilder {
-  constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; this.shapes = []; this.boneScale = new Map(); this.headTop = -Infinity; }
+  constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; this.shapes = []; this.boneScale = new Map(); this.boneMove = new Map(); this.sized = new Map(); this.headTop = -Infinity; }
 
   /** The skin tile's layer as its average (red, green, blue, alpha, 0-1): the game tiles it 20 times over a face and
    *  100 over a body (on the second UV set), and layer 63, the one skin uses, is flat to within 1-2%, so its average
@@ -576,7 +576,12 @@ class CharaBuilder extends GlbBuilder {
           J[v * 4 + k] = j; W[v * 4 + k] = q; left -= q;
         });
       }
-      if (/_(fac|hir|zer|met)\.mdl$/.test(path)) for (let v = 1; v < pos.length; v += 3) this.headTop = Math.max(this.headTop, pos[v]);
+      if (/_(fac|hir|zer|met)\.mdl$/.test(path)) for (let v = 0; v < m.vc; v++) {
+        const [x, y, z] = pos.subarray(v * 3, v * 3 + 3);
+        let top = 0;
+        for (let k = v * 4; k < v * 4 + 4; k++) { const s = this.sized.get(J[k]); top += W[k] / 255 * (s ? s[1] * x + s[5] * y + s[9] * z + s[13] : y); }
+        this.headTop = Math.max(this.headTop, top);
+      }
       const attributes = {POSITION: this._add(pos, 5126, 'VEC3', 34962, true), JOINTS_0: this._add(J, 5123, 'VEC4', 34962),
                           WEIGHTS_0: this._add(W, 5121, 'VEC4', 34962)};
       this.accs[attributes.WEIGHTS_0].normalized = true;
@@ -716,11 +721,19 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   const sk = await skeleton(repo, race, face, hair);
 
   const roots = addBones(b, sk);
-  // Bust, tail and ear size scale those bones (the first of a tail's or an ear's, and so the rest of it), over whatever
-  // the animations do (their scale tracks are multiplied by it too).
-  const part = /^j_mune_[lr]$/, tailRoot = /^n_sippo_a$/, earRoot = /^j_(mimi|zer[a-d]_a)_[lr]$/;
-  for (const [bones, by] of [[part, size?.bust], [tailRoot, size?.tail && Array(3).fill(size.tail)], [earRoot, size?.ears && Array(3).fill(size.ears)]]) if (by)
-    sk.names.forEach((n, i) => { if (bones.test(n)) { b.nodes[i].scale = b.nodes[i].scale.map((s, k) => s * by[k]); b.boneScale.set(i, by); } });
+  // Bust size scales the breasts' bones, over whatever the animations do (their scale tracks are multiplied by it too).
+  if (size?.bust) sk.names.forEach((n, i) => { if (/^j_mune_[lr]$/.test(n)) { b.nodes[i].scale = b.nodes[i].scale.map((s, k) => s * size.bust[k]); b.boneScale.set(i, size.bust); } });
+  // Tail and ear size, as the game's code has it: the second bone of a tail or of a Viera's ear sits at `size` times its
+  // distance from the first, and the mesh on the bones is scaled along them (a bone's x axis) only, so a short tail is as
+  // thick as a long one; an Au Ra's tail is scaled every way. The distances between the bones after that stay. `flesh`:
+  // what a bone does to the mesh on it, in the bone's own space (in its inverse bind matrix, so no bone below inherits it).
+  const flesh = new Map(), auRa = race === 1301 || race === 1401, viera = race === 1701 || race === 1801;
+  const stretch = (bones, second, by) => sk.names.forEach((n, i) => {
+    if (bones.test(n)) flesh.set(i, by);
+    if (second?.test(n)) { b.nodes[i].translation = b.nodes[i].translation.map(x => x * by[0]); b.boneMove.set(i, by[0]); }
+  });
+  if (size?.tail) stretch(/^n_sippo_[b-e]$/, /^n_sippo_b$/, auRa ? Array(3).fill(size.tail) : [size.tail, 1, 1]);
+  if (size?.ears) stretch(viera ? /^j_zer[a-d]_[ab]_[lr]$/ : /^j_mimi_[lr]$/, viera ? /^j_zer[a-d]_b_[lr]$/ : null, [size.ears, 1, 1]);
   const jointOf = name => { const j = sk.names.indexOf(name); return j < 0 ? sk.names.indexOf('j_kao') : j; };
 
   // The body and gear of another race: the race deformer reshapes them to this one, after which everything binds to the
@@ -728,9 +741,16 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   // but seams open at the neck).
   const deform = gear === race ? null : await raceDeformer(repo, gear, race, sk);
   const gsk = gear === race || deform ? sk : await skeleton(repo, gear, 0, 0);
+  const sized = (i, m) => { const by = flesh.get(i); return by ? m.map((x, k) => (k & 3) < 3 ? x * by[k & 3] : x) : m; };
+  // Where the sizes put the mesh on a bone, standing as modelled (for how high the ears reach).
+  const rest = restWorld(sk.parents, sk.pose.map((p, i) => ({...p, t: b.nodes[i].translation})));
+  for (const i of flesh.keys()) b.sized.set(i, mul(rest[i], sized(i, invert(sk.world[i]))));
   const ibm = worlds => {
     const out = new Float32Array(sk.names.length * 16);
-    sk.names.forEach((n, i) => { const gi = worlds === sk.world ? i : gsk.names.indexOf(n); out.set(invert(gi >= 0 ? worlds[gi] : sk.world[i]), i * 16); });
+    sk.names.forEach((n, i) => {
+      const gi = worlds === sk.world ? i : gsk.names.indexOf(n);
+      out.set(sized(i, invert(gi >= 0 ? worlds[gi] : sk.world[i])), i * 16);
+    });
     return out;
   };
   const joints = sk.names.map((_, i) => i);
@@ -853,8 +873,9 @@ function addClip(b, clip, an, node, rest = null, retarget = null) {
         const out = new Float32Array(frames * size);
         samples.forEach((pose, f) => out.set(rest ? addPose(rest[target], pose[k], key)
           : retarget ? retargetPose(retarget, bone, target, pose[k], key) : pose[k][key].slice(0, size), f * size));
-        const extra = key === 's' && b.boneScale?.get(target);  // bust size, kept under the animation
-        if (extra) for (let i = 0; i < out.length; i++) out[i] *= extra[i % 3];
+        const bust = key === 's' && b.boneScale?.get(target), move = key === 't' && b.boneMove?.get(target);  // sizes, kept under the animation
+        if (bust) for (let i = 0; i < out.length; i++) out[i] *= bust[i % 3];
+        if (move) for (let i = 0; i < out.length; i++) out[i] *= move;
         samplers.push({input, output: b._add(out, 5126, size === 4 ? 'VEC4' : 'VEC3'), interpolation: 'LINEAR'});
         channels.push({sampler: samplers.length - 1, target: {node: target, path}});
       }

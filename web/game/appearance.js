@@ -82,11 +82,10 @@ export function specFromCustomize(c) {
  *  human.cmp after the colour blocks (18 shared + 5 per tribe and gender), 10 rows per race (its two tribes first), each
  *  14 floats: a man's height at 0 and 100, his race feature's, a woman's height and feature, then bust x y z at 0 and at
  *  100. E.g. Au Ra women 0.93–1.01, men 1.16–1.24; Viera women 1.111–1.189. Checked against the game: an Au Ra woman at
- *  height 0 and a Miqo'te at 0 stood as tall as in screenshots of them (LightDump + rig.py match), and the Miqo'te's
- *  tail, at 0 too, was 0.6 of the model's: as the table has it.
+ *  height 0 and a Miqo'te at 0 stood as tall as in screenshots of them (LightDump + rig.py match).
  *  {height: the whole body's scale, bust: the breast bones' scale [x, y, z] (women; null for men), and the race feature's
  *  size: muscle (Hyur, Roegadyn: the body's relief, 0.4–2.5), tail (Miqo'te, Au Ra, Hrothgar) or ears (Elezen, Lalafell,
- *  Viera)}, or null. */
+ *  Viera), both as chara.js applies them}, or null. */
 export async function bodySize(repo, c) {
   const d = await repo.read('chara/xls/charamake/human.cmp');
   const [race, female, , height, tribe] = c, bust = c[23];

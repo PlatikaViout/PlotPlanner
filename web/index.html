@@ -141,7 +141,7 @@ canvas{display:block}
 </head><body>
 <header id="top"><span id="brand">PlotPlanner</span><span id="title"></span><span class="tsep"></span>
   <button id="newBtn" class="btn btn-tool" title="Start a new house"><i class="fa-regular fa-file"></i><span class="lbl">New</span></button>
-  <button id="open" class="btn btn-tool" title="Open a MakePlace save. You can also drop one onto the page."><i class="fa-regular fa-folder-open"></i><span class="lbl">Open</span></button>
+  <button id="open" class="btn btn-tool" title="Open a MakePlace save. You can also drop a save onto the page."><i class="fa-regular fa-folder-open"></i><span class="lbl">Open</span></button>
   <button id="saveBtn" class="btn btn-tool" title="Save (Ctrl+S)"><i class="fa-regular fa-floppy-disk"></i><span class="lbl">Save</span></button>
   <button id="saveAsBtn" class="btn btn-tool" title="Save under a new name (Ctrl+Shift+S)"><i class="fa-solid fa-file-pen"></i><span class="lbl">Save as</span></button>
   <input id="file" type="file" accept=".json" hidden><span class="tsep"></span>
@@ -169,14 +169,14 @@ canvas{display:block}
 <label for="hFloor">Floor</label><select id="hFloor" class="form-select form-select-sm"></select>
 <label for="hLight">Lights</label><select id="hLight" class="form-select form-select-sm" title="Ceiling lights on this floor"></select></div>
 <div id="houseStat" class="small text-body-secondary mt-1"></div></section>
-<section id="expoRow" hidden><h6><i class="fa-regular fa-lightbulb"></i>Lighting</h6><label title="Light level, as the game's setting: 0 is the house lights off, 5 a brightly lit room. It sets Room under Settings → Lighting, where everything can be fine-tuned."><span>Brightness <b id="brightV"></b></span><input id="bright" class="form-range" type="range" min="0" max="5" step="1" value="3"></label>
+<section id="expoRow" hidden><h6><i class="fa-regular fa-lightbulb"></i>Lighting</h6><label title="Light level, as the game's setting: 0 is the house lights off, 5 a brightly lit room. Brightness sets Room under Settings → Lighting, where everything can be fine-tuned."><span>Brightness <b id="brightV"></b></span><input id="bright" class="form-range" type="range" min="0" max="5" step="1" value="3"></label>
 <label id="timeRow" title="Window light: daylight by day, none at night, as the windows follow the time of day in game"><span>Time of day</span><select id="timeOfDay" class="form-select form-select-sm"><option value="day">Day</option><option value="night">Night</option></select></label>
 <button id="lightMore" class="btn btn-link btn-sm p-0 small" title="Room, furniture, ambient and colour levels, and the tone of the picture">Fine-tune in Settings…</button></section>
 <section id="dyeRow" hidden><h6><i class="fa-solid fa-palette"></i>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
 <div id="dyes" hidden></div></section>
 <section id="fxRow" hidden><h6><i class="fa-solid fa-fire"></i>Effect</h6><div class="form-check form-switch small"><input id="fxItem" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxItem" title="This item's flames, steam, glows or screen. Off: not drawn. Effects the game lets you switch (steam on a meal, a lamp's glow) start off.">Show this item's effect</label></div></section>
 <section id="posRow" hidden><h6><i class="fa-solid fa-location-crosshairs"></i>Position</h6>
-<div id="posGrid" title="Type a value and press Enter. Metres; Y is the height. Items standing on this one move with it.">
+<div id="posGrid" title="Type a value and press Enter. Metres; Y is the height. Items standing on the selected item move with it.">
 <label for="posX">X</label><input id="posX" class="form-control form-control-sm" type="number" step="0.01">
 <label for="posY">Y</label><input id="posY" class="form-control form-control-sm" type="number" step="0.01">
 <label for="posZ">Z</label><input id="posZ" class="form-control form-control-sm" type="number" step="0.01">
@@ -185,13 +185,13 @@ canvas{display:block}
 <div id="matStat" class="small text-body-secondary mt-1"></div></section>
 <section id="keysBox" hidden><h6><i class="fa-regular fa-keyboard"></i>Controls</h6><table id="keys"></table></section>
 </aside>
-<aside id="list" class="dock"><div id="listHead"><button id="tabPlaced" class="tab on" title="Items in this house">Placed <span id="count"></span></button><button id="tabCat" class="tab" title="All housing items. Click one to place it.">Catalog</button></div><button id="listHide" class="fold" title="Hide the list"><i class="fa-solid fa-chevron-right"></i></button>
+<aside id="list" class="dock"><div id="listHead"><button id="tabPlaced" class="tab on" title="Items in this house">Placed <span id="count"></span></button><button id="tabCat" class="tab" title="All housing items. Click an item to place it.">Catalog</button></div><button id="listHide" class="fold" title="Hide the list"><i class="fa-solid fa-chevron-right"></i></button>
 <input id="filter" class="form-control form-control-sm" placeholder="Search" spellcheck="false"><div id="cats" hidden></div><div id="items"></div></aside>
 <div id="stage" hidden><div id="pvBar">
   <button id="pvPrev" class="btn btn-tool btn-sm" title="Previous item in the list (←)"><i class="fa-solid fa-chevron-left"></i></button>
   <span id="pvName"></span><span id="pvInfo"></span>
   <button id="pvNext" class="btn btn-tool btn-sm" title="Next item in the list (→)"><i class="fa-solid fa-chevron-right"></i></button>
-  <button id="pvPlace" class="btn btn-tool btn-sm" title="Place it in the house (Enter)"><i class="fa-solid fa-plus"></i> Place</button>
+  <button id="pvPlace" class="btn btn-tool btn-sm" title="Place this item in the house (Enter)"><i class="fa-solid fa-plus"></i> Place</button>
   <button id="pvClose" class="btn btn-tool btn-sm" title="Back to the house (Esc)"><i class="fa-solid fa-xmark"></i></button></div></div>
 <footer id="foot"><span id="stat">Loading…</span><span id="pick">Click an item to select it.</span><span id="fps" title="Frames per second. &quot;Idle&quot;: nothing is happening, so the view is only drawn a few times a second">– fps</span><span>Game version <span id="gameVer">–</span> · <button id="gameBtn" title="Use a different game folder">change folder</button></span></footer>
 <div id="settings" hidden><div id="setTabs"><button class="tab on" data-tab="general">General</button><button class="tab" data-tab="gfx">Graphics</button><button class="tab" data-tab="light">Lighting</button></div><div id="setBody"><div class="set-pane" data-pane="general"><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div>
@@ -199,13 +199,15 @@ canvas{display:block}
 <div class="set-label">View</div>
 <div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
 <div class="set-label">Character</div>
-<div class="btn-group w-100"><button data-chara="miqote" class="btn btn-tool btn-sm" title="Moon, a Miqo'te. Unless you pick one, you're her in your own house and the Au Ra in a friend's (Together), so you look different.">Miqo'te</button><button data-chara="aura" class="btn btn-tool btn-sm" title="An Au Ra. Unless you pick one, you're her in a friend's house (Together) and the Miqo'te in your own, so you look different.">Au Ra</button></div>
+<div class="btn-group w-100"><button data-chara="miqote" class="btn btn-tool btn-sm" title="Moon, a Miqo'te. Unless you pick a character, you start as Moon; in a friend's house (Together) you're the character your friend isn't, so you and your friend look different.">Miqo'te</button><button data-chara="aura" class="btn btn-tool btn-sm" title="An Au Ra. Unless you pick a character, you're the Au Ra in the house of a friend who plays the Miqo'te (Together), so you and your friend look different.">Au Ra</button></div>
 <div class="set-label">Outfit</div>
-<div class="btn-group w-100"><button data-outfit="pyjamas" class="btn btn-tool btn-sm" title="Chocobo pyjama shirt and a hair ribbon. Unless you pick one, the Miqo'te wears these.">Pyjamas</button><button data-outfit="casual" class="btn btn-tool btn-sm" title="A white jacket over a black top, shorts and sneakers. Unless you pick one, the Au Ra wears these.">Casual</button></div>
+<div class="btn-group w-100"><button data-outfit="pyjamas" class="btn btn-tool btn-sm" title="Chocobo pyjama shirt and a hair ribbon. Unless you pick an outfit, the Miqo'te wears the pyjamas.">Pyjamas</button><button data-outfit="casual" class="btn btn-tool btn-sm" title="A white jacket over a black top, shorts and sneakers. Unless you pick an outfit, the Au Ra wears the casual clothes.">Casual</button></div>
+<div class="set-label">Minion (what friends see while you fly)</div>
+<div class="btn-group w-100" title="What your friends see while you fly (Together); while you walk, they see your character. Unless you pick a minion, the Gaelikitten goes with the Miqo'te and the Starbird with the Au Ra."><button data-minion="gaelikitten" class="btn btn-tool btn-sm">Gaelikitten</button><button data-minion="starbird" class="btn btn-tool btn-sm">Starbird</button></div>
 <div class="set-label">Movement type</div>
-<div class="btn-group w-100"><button id="moveStd" class="btn btn-tool btn-sm" title="The game's default: W and S run forward and back up, A and D turn (or strafe while you hold the right mouse button), Q and E strafe. Holding the right button turns her to where the camera looks; dragging with the left button looks around without turning her.">Standard</button><button id="moveLegacy" class="btn btn-tool btn-sm" title="She runs the way you press, relative to the camera, and turns to face it: S runs toward the camera, A and D run across the screen.">Legacy</button></div>
-<div class="form-check form-switch mt-2 small"><input id="keepIn" class="form-check-input" type="checkbox"><label class="form-check-label" for="keepIn" title="Walking, jumping or falling out of the house puts you back inside. Turn it off to walk on items built outside the walls (nightclubs and other out-of-bounds builds).">Keep me inside the house</label></div>
-<div class="form-check form-switch mt-1 small"><input id="autorunKeys" class="form-check-input" type="checkbox"><label class="form-check-label" for="autorunKeys" title="As in the game: the middle mouse button or Num Lock keeps you running forward until you press it again (or W or S). Turn it off if you click the middle button by accident.">Autorun (middle mouse button, Num Lock)</label></div>
+<div class="btn-group w-100"><button id="moveStd" class="btn btn-tool btn-sm" title="The game's default: W and S run forward and back up, A and D turn (or strafe while you hold the right mouse button), Q and E strafe. Holding the right button turns your character to where the camera looks; dragging with the left button looks around without turning your character.">Standard</button><button id="moveLegacy" class="btn btn-tool btn-sm" title="Your character runs the way you press, relative to the camera, and turns to face that way: S runs toward the camera, A and D run across the screen.">Legacy</button></div>
+<div class="form-check form-switch mt-2 small"><input id="keepIn" class="form-check-input" type="checkbox"><label class="form-check-label" for="keepIn" title="Walking, jumping or falling out of the house puts you back inside. Turn this setting off to walk on items built outside the walls (nightclubs and other out-of-bounds builds).">Keep me inside the house</label></div>
+<div class="form-check form-switch mt-1 small"><input id="autorunKeys" class="form-check-input" type="checkbox"><label class="form-check-label" for="autorunKeys" title="As in the game: the middle mouse button or Num Lock keeps you running forward until you press it again (or W or S). Turn autorun off if you click the middle button by accident.">Autorun (middle mouse button, Num Lock)</label></div>
 </div><div class="set-pane" data-pane="gfx" hidden><h6><i class="fa-solid fa-gauge-high"></i>Frame rate limit</h6>
 <div id="fpsCaps" class="btn-group w-100" title="Fewer frames per second keep the computer cooler and quieter"></div>
 <div class="form-check form-switch mt-2 small"><input id="autoRes" class="form-check-input" type="checkbox"><label class="form-check-label" for="autoRes" title="When the graphics card can't keep up with the frame rate limit, the 3D view is drawn at a lower resolution (down to half), and back up when there's room. Menus and text stay sharp.">Dynamic resolution</label></div>
@@ -216,12 +218,12 @@ canvas{display:block}
 <div class="form-check form-switch mt-2 small"><input id="texSharp" class="form-check-input" type="checkbox"><label class="form-check-label" for="texSharp" title="Floors and walls stretching away from you stay crisp into the distance instead of blurring. Costs a little speed on a slower graphics card.">Anisotropic filtering</label></div>
 <div id="texStat" class="small text-body-secondary"></div>
 <h6 class="mt-3"><i class="fa-solid fa-circle-half-stroke"></i>Shadows</h6>
-<div class="form-check form-switch small"><input id="shadowsOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="shadowsOn" title="With Lighting on, the lamps and (by day) windows that light your view most cast shadows, as in the game. Turn it off on a slower computer.">Lamps and windows cast shadows</label></div>
+<div class="form-check form-switch small"><input id="shadowsOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="shadowsOn" title="With Lighting on, the lamps and (by day) windows that light your view most cast shadows, as in the game. Turn the shadows off on a slower computer.">Lamps and windows cast shadows</label></div>
 <h6 class="mt-3"><i class="fa-solid fa-fire"></i>Effects</h6>
 <div class="form-check form-switch small"><input id="fxOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxOn" title="Flames on candles and fireplaces, running water on waterfalls and fountains, glows: the game's effects, animated. Off: the view can rest when nothing happens.">Flames, water and glows</label></div></div><div class="set-pane" data-pane="light" hidden><h6><i class="fa-regular fa-lightbulb"></i>Light levels</h6>
-<label title="The house's ceiling lights, like the in-game light level. Brightness sets it; double-click to go back to that."><span>Room <b id="roomLvlV"></b></span><input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
+<label title="The house's ceiling lights, like the in-game light level. Brightness sets the Room level; double-click to go back to the level Brightness gives."><span>Room <b id="roomLvlV"></b></span><input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
 <label title="Lamps and glowing parts of furniture. Double-click to reset."><span>Furniture <b id="furnLvlV"></b></span><input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
-<label title="Ambient light: the room's even fill, which stands in for light bouncing around. It follows the Room level as the game's does (a tenth stays with the room lights off); this scales it. Raising it brightens shadows and dark corners while lit surfaces barely change. Double-click to reset."><span>Ambient <b id="ambLvlV"></b></span><input id="ambLvl" class="form-range" type="range" min="0" max="4" step="0.05" value="1"></label>
+<label title="Ambient light: the room's even fill, which stands in for light bouncing around. It follows the Room level as in the game (a tenth stays with the room lights off); this slider scales the ambient light. Raising the slider brightens shadows and dark corners while lit surfaces barely change. Double-click to reset."><span>Ambient <b id="ambLvlV"></b></span><input id="ambLvl" class="form-range" type="range" min="0" max="4" step="0.05" value="1"></label>
 <label title="Colour of the light: right is warmer (more golden), left cooler (bluer). 0 is the game's own colours. Double-click to reset."><span>Warmth <b id="warmLvlV"></b></span><input id="warmLvl" class="form-range" type="range" min="-1" max="1" step="0.05" value="0"></label>
 <h6 class="mt-3"><i class="fa-solid fa-sliders"></i>Tone</h6>
 <label title="Exposure: overall brightness, in stops (each doubles or halves the light)"><span>Exposure <b id="toneExpoV"></b></span><input id="toneExpo" class="form-range" type="range" min="-2" max="2" step="0.05" value="0"></label>
@@ -229,10 +231,10 @@ canvas{display:block}
 <label title="Saturation: strength of colour; left toward grey"><span>Saturation <b id="toneSatV"></b></span><input id="toneSat" class="form-range" type="range" min="-1" max="1" step="0.02" value="0"></label>
 <label title="Gamma: lifts or deepens the darks and mid-tones, leaving black and white in place; right is darker"><span>Gamma <b id="toneGamV"></b></span><input id="toneGam" class="form-range" type="range" min="-0.4" max="0.4" step="0.01" value="0"></label>
 <label title="Highlight roll-off: how much bright light is compressed before it reaches white. Left (none) keeps the most dynamic range, as the game's screenshots have; right compresses the brights for a flatter picture"><span>Highlights <b id="toneHlV"></b></span><input id="toneHl" class="form-range" type="range" min="0" max="1" step="0.02" value="0"></label>
-<button id="lightReset" class="btn btn-tool btn-sm w-100 mt-2" title="Every value here back to what Brightness and the defaults give">Reset to defaults</button></div></div></div>
+<button id="lightReset" class="btn btn-tool btn-sm w-100 mt-2" title="Every lighting value back to what Brightness and the defaults give">Reset to defaults</button></div></div></div>
 <div id="together" hidden><h6><i class="fa-solid fa-user-group"></i>Together</h6>
 <div class="set-label">Your name</div><input id="togName" class="form-control form-control-sm" maxlength="24" placeholder="Shown over your character">
-<div id="togIdle"><p class="small text-body-secondary mt-2 mb-2">Edit this house with friends, each in their own browser. They need PlotPlanner and their own game folder too. The house goes straight from your browser to theirs, or encrypted through a relay where a network doesn't allow that.</p>
+<div id="togIdle"><p class="small text-body-secondary mt-2 mb-2">Edit this house with friends, each in their own browser. They need PlotPlanner and their own game folder too. The house goes straight from your browser to theirs, or encrypted through a relay where a network doesn't allow a direct connection.</p>
 <button id="togHost" class="btn btn-tool btn-sm w-100" title="Share the house you have open: you get an invite link to send"><i class="fa-solid fa-share-nodes me-1"></i>Share this house</button>
 <div class="set-label">Join a friend</div>
 <div class="d-flex gap-1"><input id="togJoinCode" class="form-control form-control-sm" placeholder="Invite link or code"><button id="togJoinBtn" class="btn btn-tool btn-sm">Join</button></div>
@@ -255,7 +257,7 @@ canvas{display:block}
 <div id="bootName" hidden><label for="bootNameIn">You're joining a friend's house. Which name should they see?</label>
 <div class="d-flex gap-1"><input id="bootNameIn" class="form-control form-control-sm" maxlength="24" placeholder="Shown over your character" autocomplete="off"><button id="bootNameOk" class="btn btn-tool btn-sm">OK</button></div></div>
 <ul id="bootSteps"></ul><div class="bar"><div id="bootBar"></div></div><div id="bootNote"></div></div>
-<div id="bootGfx" hidden><div class="later">You can change these any time in Settings.</div></div></div></div>
+<div id="bootGfx" hidden><div class="later">You can change the graphics any time in Settings.</div></div></div></div>
 <script>// A start that fails before it begins (no WebGL, the libraries out of reach): said on the loading screen, not left blank.
 const bootFailed = why => {
   const steps = document.getElementById('bootSteps'), note = document.getElementById('bootNote');
@@ -267,7 +269,7 @@ addEventListener('error', e => { if (e.target instanceof HTMLScriptElement) boot
 <div id="gameDlg" hidden><div class="box">
 <h5 class="mb-3">Choose your game folder</h5>
 <p id="gameInvite" class="alert alert-info py-2 small mb-3" hidden>You're joining a friend's house. Their house is built from your own game files, so PlotPlanner needs your game folder first.</p>
-<p class="mb-2">PlotPlanner gets the furniture and house models, textures and item list from your own Final Fantasy XIV installation. Select the folder named <b>game</b> inside it, for example:</p>
+<p class="mb-2">PlotPlanner gets the furniture and house models, textures and item list from your own Final Fantasy XIV installation. Select the folder named <b>game</b> inside your installation, for example:</p>
 <ul class="small mb-3"><li>Windows: <code>C:\Program Files (x86)\SquareEnix\FINAL FANTASY XIV - A Realm Reborn\game</code></li>
 <li>Steam: <code>steamapps\common\FINAL FANTASY XIV Online\game</code></li>
 <li>Linux (XIVLauncher): <code>/home/<i>you</i>/.xlcore/ffxiv/game</code> (a hidden folder: press Ctrl+H in the folder window to show it, or Ctrl+L to type the path)</li></ul>
@@ -353,7 +355,7 @@ const EDIT_HELP = [
 const FLY_HELP = [
   ['W A S D', 'Fly'], ['E Space', 'Up'], ['Q C', 'Down'], ['Shift', 'Faster'],
   ['Right-drag Left-drag', 'Look around'], ['Wheel', 'Forward and back'],
-  ['Double-click', 'A row in the Placed list: look at it'], ...EDIT_HELP, ['F', 'Walk mode']];
+  ['Double-click', 'A row in the Placed list: look at the item'], ...EDIT_HELP, ['F', 'Walk mode']];
 showKeys(FLY_HELP);
 $('keysBox').hidden = localStorage.getItem('help') === '0';  // shown until turned off
 $('helpBtn').classList.toggle('on', !$('keysBox').hidden);
@@ -444,7 +446,7 @@ const boot = {
     $('bootName').hidden = false; this.nameBtn();
     if (this.unnamed) input.focus();
   },
-  nameBtn() { $('bootNameOk').innerHTML = this.ready ? 'Go in' : this.unnamed ? 'OK' : '<i class="fa-solid fa-check"></i>'; },
+  nameBtn() { $('bootNameOk').innerHTML = this.ready && together.arrived ? 'Join' : this.unnamed ? 'OK' : '<i class="fa-solid fa-check"></i>'; },
   /** The name is given, or there's no friend's house to go into any more: a screen kept up for it goes. */
   letIn() {
     if (!together.joining) { this.unnamed = false; $('bootName').hidden = true; }  // (no more asking)
@@ -458,7 +460,7 @@ const boot = {
       this.ready = n; $('bootName').classList.add('wait'); this.nameBtn();
       // (Not there yet after 20 s: your own house is open behind this, see joinAtStart.)
       $('bootTitle').textContent = together.arrived ? 'Everything is ready' : 'Still connecting to your friend';
-      this.note(together.arrived ? 'Enter your name to go in, or leave it empty to go in as Guest.' : 'Enter your name; their house opens as soon as it gets here.');
+      this.note(together.arrived ? 'Enter your name to join, or leave it empty to join as Guest.' : "Enter your name; your friend's house opens as soon as it gets here.");
       return $('bootNameIn').focus();
     }
     $('bootName').hidden = true; this.unnamed = false; together?.naming(false);  // (asked no more, answered or not: the others see you from now on)
@@ -943,9 +945,10 @@ class CutAO extends GTAOPass {
     this.sigSpare = prev; this.sig = cur; this.sigN = i; this.sigKey = key;
     return seen;
   }
-  /** A character's bounds round where she stands (p): her height, 0.6 m to each side, into _aoBox. */
+  /** A character's bounds round where she stands (p): her height, 0.6 m to each side, into _aoBox. (And as far down: a
+   *  minion's p is the middle of its body, and the Starbird's tail hangs below.) */
   charaBox(p) {
-    _aoBox.min.set(p.x - 0.6, p.y, p.z - 0.6); _aoBox.max.set(p.x + 0.6, p.y + CHARA_TOP, p.z + 0.6);
+    _aoBox.min.set(p.x - 0.6, p.y - 0.6, p.z - 0.6); _aoBox.max.set(p.x + 0.6, p.y + CHARA_TOP, p.z + 0.6);
     return _aoBox;
   }
   /** The normals-and-depth pass alone, drawn again for this frame (the AO's own result kept as it settled): ShaftPass. */
@@ -2919,7 +2922,7 @@ async function connectGame() {
     };
     $('gameFiles').onchange = () => attempt(async () => {
       const src = sourceFromFileList($('gameFiles').files); $('gameFiles').value = '';
-      if (!src) throw new Error('That is not the game folder. Select the folder named game inside your installation.');
+      if (!src) throw new Error('That folder is not the game folder. Select the folder named game inside your installation.');
       await startGame({files: src.files}, src.name);
     });
   });
@@ -2928,8 +2931,8 @@ $('gameBtn').onclick = async e => {
   e.currentTarget.blur();
   // (The reload ends a Together session: asked first, then ended before it, so nothing stops the reload once the
   // unsaved work is written. A guest keeps the friend's house as unsaved work, as when leaving.)
-  if (together.hosting && !confirm('Choosing the game folder again reloads PlotPlanner, which stops sharing your house: your friends keep a copy of it.')) return;
-  if (together.inHouse && !confirm(`Choosing the game folder again reloads PlotPlanner: you leave ${together.hostHouse} and keep it as unsaved work.`)) return;
+  if (together.hosting && !confirm('Choosing the game folder again reloads PlotPlanner, which stops sharing your house: your friends keep a copy of the house.')) return;
+  if (together.inHouse && !confirm(`Choosing the game folder again reloads PlotPlanner: you leave ${together.hostHouse} and keep a copy of the house as unsaved work.`)) return;
   if (together.active) together.leave();
   await writeDraft();  // unsaved work comes back after the reload
   edited = false; sessionStorage.setItem('askGame', '1'); location.reload();
@@ -3583,9 +3586,9 @@ const meta = new WeakMap();  // item object -> {entry (its JSON in the save), li
 /** Before another house replaces the open one: unsaved changes, or a house shared with friends (Together), asked
  *  about once. */
 function okToReplace() {
-  if (together?.inHouse) return confirm(`Leave ${together.hostHouse}? You keep nothing of it unless you save it first.`);
+  if (together?.inHouse) return confirm(`Leave ${together.hostHouse}? You keep no copy of the house unless you save it first.`);
   if (together?.role === 'host' && together.others)
-    return confirm((edited ? 'Discard your unsaved changes? ' : '') + 'Everyone here with you will see the other house instead of this one.');
+    return confirm((edited ? 'Discard your unsaved changes? ' : '') + 'Everyone here with you will see the house you open instead of this house.');
   return !edited || confirm('Discard unsaved changes?');
 }
 let opening = 0;  // houses opening (Together waits for them: a half-built house isn't compared or changed)
@@ -4080,13 +4083,13 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 $('walk').onclick = e => { e.currentTarget.blur(); toggleWalk(); };
 const PREVIEW_HELP = [
   ['Left-drag', 'Turn around the item'], ['Right-drag', 'Move the view'], ['Wheel', 'Closer or further'],
-  ['← ↑', 'Previous in the list'], ['→ ↓', 'Next in the list'], ['Click', 'A row in the catalog shows it'],
-  ['Enter', 'Place it, with the dye tried on'], ['Esc P', 'Back to the house']];
+  ['← ↑', 'Previous item in the list'], ['→ ↓', 'Next item in the list'], ['Click', 'A row in the catalog: look at the item'],
+  ['Enter', 'Place the item, with the dye tried on'], ['Esc P', 'Back to the house']];
 const WALK_HELP_END = [['Middle-click NumLock', 'Autorun on or off', 'autorun'], ['V', 'First or third person'],
   ['Wheel', 'Camera closer or further (third person)'], ...EDIT_HELP, ['F', 'Back to flying']];
 const WALK_HELP_STANDARD = [
   ['W S', 'Run forward; back up'], ['A D', 'Turn (strafe while holding the right button)'], ['Q E', 'Strafe'],
-  ['Shift', 'Walk'], ['Space', 'Jump'], ['Right-drag', 'Look around; she turns with it'], ['Left-drag', 'Look around without turning her'],
+  ['Shift', 'Walk'], ['Space', 'Jump'], ['Right-drag', 'Look around and turn your character'], ['Left-drag', 'Look around without turning your character'],
   ['Left + right', 'Run the way the camera faces'], ...WALK_HELP_END];
 const WALK_HELP_LEGACY = [
   ['W A S D', 'Run'], ['Shift', 'Walk'], ['Space', 'Jump'],
@@ -4325,10 +4328,10 @@ function prepCharacter(root) {
   maskCharacter(root);
   root.traverse(o => { if (o.isMesh && o.material?.isMeshStandardMaterial) { o.material.defines = {...o.material.defines, CHARA_FILL: ''}; o.material.needsUpdate = true; } });  // the camera light
 }
-// The looks: two races in two outfits, four in all (CHARAS × OUTFITS). Each is read and prepared once (charaLook), and
-// every character shown, yours or a friend's, is a copy of it (cloneSkinned: the same materials, textures and shaders),
+// The looks: two races in two outfits, four in all (CHARAS × OUTFITS), and the minions. Each is read and prepared once
+// (charaLook), and every character shown, yours or a friend's, is a copy of it (cloneSkinned: the same materials, textures and shaders),
 // so a friend in a look already here costs nothing; built for each, a friend's character was 85 MB of textures more
-// and its shaders built while drawing. All four are read behind the loading screen and their shaders built for every
+// and its shaders built while drawing. All of them are read behind the loading screen and their shaders built for every
 // lighting (prepareView); those nobody wears are then let go (releaseLooks), their shaders kept, and read again from
 // the browser's cache when a friend wears one: only its textures are sent then, before it is shown (compileAdded).
 const charaLooks = new Map();  // the spec's JSON -> a promise of the prepared glTF ({scene, animations, textures, used})
@@ -4359,7 +4362,7 @@ function useLook(gltf) {
   const root = cloneSkinned(gltf.scene), mixer = new THREE.AnimationMixer(root), actions = {};
   sharpen(root, true);  // the texture filtering as set now (the look was read before it may have changed; its textures are shared)
   for (const clip of gltf.animations) actions[clip.name] = mixer.clipAction(clip);
-  for (const name of ['jumpAir', 'jumpLand', 'blink']) {  // played once; a long fall holds the last frame
+  for (const name of ['jumpAir', 'jumpLand', 'blink', 'act1', 'act2']) {  // played once; a long fall holds the last frame
     const a = actions[name];
     if (a) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
   }
@@ -4372,6 +4375,7 @@ function useLook(gltf) {
 async function preloadLooks() {
   const specs = [];
   for (const c in CHARAS) for (const o in OUTFITS) specs.push({...CHARAS[c], gear: OUTFITS[o]});
+  for (const minion in MINIONS) specs.push({minion});
   let done = 0;
   boot.step('chara', 'run', 0, specs.length);
   const looks = await Promise.all(specs.map(sp => charaLook(sp).catch(e => { console.warn('character', e); return null; })
@@ -4427,6 +4431,11 @@ const CHARAS = {miqote: DEFAULT_CHARA, aura: AURA_CHARA};
 // falls back to the character's own outfit.)
 const OUTFITS = {pyjamas: DEFAULT_CHARA.gear, casual: [[27947], [36828, 6], [29455, 102], [32802, 101]]};
 const OWN_OUTFIT = {miqote: 'pyjamas', aura: 'casual'};
+// While you fly, your friends see a minion where your view is (chara.js MINIONS, the game's own). Never picked, it goes
+// with your character, so two of you have different ones. room: how far up from the middle of the body its idle acts
+// go (the Starbird flies a loop): not played under a lower ceiling. top: how far up the name floats.
+const MINIONS = {gaelikitten: {room: 0.6, reach: 0.65, top: 0.33}, starbird: {room: 2.1, reach: 1.45, top: 0.45}};
+const OWN_MINION = {miqote: 'gaelikitten', aura: 'starbird'};
 const picked = (key, list) => list[localStorage.getItem(key)] ? localStorage.getItem(key) : null;
 // Picked in Settings; never picked, Moon at home, and in a friend's house (Together) the one your host isn't, so the two
 // of you look different, each in her own outfit. You stay her after leaving it (you turned into Moon when the house
@@ -4442,6 +4451,7 @@ function guestLook(on, host = null) {
 }
 const outfitPick = () => picked('outfit', OUTFITS) ?? OWN_OUTFIT[charaPick()];
 const charaSpec = () => ({...CHARAS[charaPick()], gear: OUTFITS[outfitPick()]});
+const minionPick = () => picked('minion', MINIONS) ?? OWN_MINION[charaPick()];
 /** Your character changed (picked, or by joining someone): built again when shown, and the others see it too. */
 function charaChanged() {
   const key = JSON.stringify(charaSpec());
@@ -4455,6 +4465,7 @@ function charaChanged() {
 function showCharaPick() {
   for (const b of document.querySelectorAll('[data-chara]')) b.classList.toggle('on', b.dataset.chara === charaPick());
   for (const b of document.querySelectorAll('[data-outfit]')) b.classList.toggle('on', b.dataset.outfit === outfitPick());
+  for (const b of document.querySelectorAll('[data-minion]')) b.classList.toggle('on', b.dataset.minion === minionPick());
 }
 /** The move animation for a step `moved` at `speed`: in Standard, backing up and strafing have their own. */
 function moveAnim(moved, speed) {
@@ -4587,6 +4598,9 @@ function setMoveType(t) {
 setMoveType(moveType);
 for (const b of document.querySelectorAll('[data-chara], [data-outfit]'))
   b.onclick = () => { b.blur(); localStorage.setItem(b.dataset.chara ? 'chara' : 'outfit', b.dataset.chara || b.dataset.outfit); charaChanged(); };
+for (const b of document.querySelectorAll('[data-minion]'))
+  b.onclick = () => { b.blur(); localStorage.setItem('minion', b.dataset.minion); showCharaPick(); together?.charaChanged(); };
+showCharaPick();
 $('moveStd').onclick = e => { e.currentTarget.blur(); setMoveType('standard'); };
 $('moveLegacy').onclick = e => { e.currentTarget.blur(); setMoveType('legacy'); };
 setView(view);
@@ -5064,7 +5078,7 @@ async function saveEdits(saveAs = false) {
 // ---------- Furniture list: every placed item in save order, items on tables indented under them ----------
 const rowOf = new Map();  // item -> its row in the list
 let listMode = 'placed', catFilter = 0;  // 0 = every category
-const ROW_TIP = 'Click to select, double-click to look at it';
+const ROW_TIP = 'Click to select the item, double-click to look at it';
 function renderList() {
   if (listMode === 'catalog') return renderCatalog();
   const box = $('items'), q = $('filter').value.trim().toLowerCase();
@@ -5107,7 +5121,7 @@ function markRows() {
   for (const [o, by] of on) {
     const r = rowOf.get(o); markedRows.push(r);
     r.style.boxShadow = by.map((m, i) => `inset ${4 * (i + 1)}px 0 ${m.color}`).join();
-    r.title = `${by.map(m => m.name).join(' and ')} ${by.length > 1 ? 'have' : 'has'} this selected. ${ROW_TIP}`;
+    r.title = `${by.map(m => m.name).join(' and ')} ${by.length > 1 ? 'have' : 'has'} this item selected. ${ROW_TIP}`;
   }
 }
 function markListSelection() {
@@ -5143,7 +5157,7 @@ function renderCatalog() {
   const more = () => {
     for (const f of list.slice(shown, shown + CATALOG_PAGE)) {
       const r = document.createElement('div'); r.className = 'cat';
-      r.append(iconImg(f.icon), f.name); r.title = 'Click to place it in front of you (in preview: to look at it)';
+      r.append(iconImg(f.icon), f.name); r.title = 'Click to place the item in front of you (in preview: to look at it)';
       r.onclick = () => pv.on ? previewOf(f) : placeNew(f);
       if (pv.on && pv.list[pv.i]?.f === f) r.classList.add('sel');
       box.append(r); catRows.set(f, r);
@@ -5235,7 +5249,7 @@ function togglePreview() {
   pv.list = previewList();
   if (!pv.list.length) { $('pick').textContent = 'Nothing in the catalog to preview.'; if (pv.back !== listMode) setListMode(pv.back); return; }
   pv.on = true; $('stage').hidden = false; $('pvBtn').classList.add('on'); showKeys(PREVIEW_HELP);
-  $('tabPlaced').disabled = true; $('tabPlaced').title = 'Preview shows the catalog. Leave it (Esc) for the items in this house.';
+  $('tabPlaced').disabled = true; $('tabPlaced').title = 'Preview shows the catalog. Leave Preview (Esc) for the items in this house.';
   for (const r of ['posRow', 'matRow', 'fxRow']) $(r).hidden = true;  // they belong to the selected item in the house
   const i = id ? pv.list.findIndex(it => it.f.item === id) : -1;  // the selected item's catalog entry, if listed
   previewShow(Math.max(0, i));
@@ -5264,7 +5278,7 @@ async function previewShow(i) {
   if (seq !== pv.seq) return;  // another one was asked for meanwhile
   if (pv.obj) { pv.scene.remove(pv.obj); pv.obj = null; }
   markPreviewRow(it.f);
-  if (!p) { $('pvInfo').textContent = `${pv.i + 1} / ${n} · couldn't build it`; showDye(); return; }
+  if (!p) { $('pvInfo').textContent = `${pv.i + 1} / ${n} · couldn't build the item`; showDye(); return; }
   const o = p.clone(true), hex = previewHex(it);
   applyDye(o, hex ? new THREE.Color('#' + hex) : null);
   o.traverse(l => { if (l.isLight) l.visible = false; });  // the stage has its own light
@@ -5496,7 +5510,7 @@ async function rebuildItem(o) {
   if (sel === o) $('matStat').textContent = 'Building…';
   const p = await proto(modelKey(entry));
   if (o.userData.rebuild !== seq) return;
-  if (sel === o) $('matStat').textContent = p ? '' : "Couldn't build it.";
+  if (sel === o) $('matStat').textContent = p ? '' : "Couldn't build the item.";
   if (!p) return;
   const wasTinted = tintedObj === o;
   if (wasTinted) untint();
@@ -6303,7 +6317,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
   if (texQueue.size) texStep(boot.on ? 12 : busy(now) ? 2 : 6);  // every animation frame, idle too: it's a few seconds' work once
   const idle = !busy(now);
   if (idle) {
-    if (now - lastIdleFrame < (effectsNear(now) || together?.standing() ? 66 : IDLE_STEP)) return;  // (a friend standing in view breathes)
+    if (now - lastIdleFrame < (together?.standing() || (effectsNear(now) ? 66 : IDLE_STEP))) return;  // (a friend standing in view breathes, a minion beats its wings)
     lastIdleFrame = now;
   }
   if (fps.cap && !idle) {
@@ -6425,7 +6439,13 @@ function listSoon() {
   if (listMode !== 'placed' || listTimer) return;
   listTimer = setTimeout(() => { listTimer = 0; if (listMode === 'placed') renderList(); }, 150);
 }
-/** A friend's character: its own copy, with its own animations. */
+/** The minion a friend flies as: theirs, or (an older version of the page doesn't say) the one that goes with their
+ *  character. {spec: for buildCharacter, room, reach, top: see MINIONS}. */
+function friendMinion({minion, spec} = {}) {
+  const key = Object.hasOwn(MINIONS, minion) ? minion : JSON.stringify(spec?.customize) === JSON.stringify(AURA_CHARA.customize) ? 'starbird' : 'gaelikitten';
+  return {spec: {minion: key}, ...MINIONS[key]};
+}
+/** A friend's character (or their minion): its own copy, with its own animations. */
 async function buildCharacter(spec) {
   if (!game) return null;
   const gltf = await charaLook(spec || charaSpec()).catch(e => { console.warn('character', e); return null; });
@@ -6500,14 +6520,15 @@ function goToFriend(p) {
   return true;
 }
 const _view = new THREE.Frustum(), _viewM = new THREE.Matrix4(), _viewS = new THREE.Sphere();
-/** A spot (a friend's feet) is in the view, or near enough to its edge that a character standing there is. */
-function inView(p) {
+/** A spot (a friend's feet) is in the view, or near enough to its edge that a character standing there is. `up`: the
+ *  middle of what's there over it (0: a minion). */
+function inView(p, up = 0.9) {
   cam.updateMatrixWorld();  // (moved this frame: three.js brings its matrices up to date only when it draws)
   _viewM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _view.setFromProjectionMatrix(_viewM);
-  _viewS.center.copy(p); _viewS.center.y += 0.9; _viewS.radius = 1.2;
+  _viewS.center.copy(p); _viewS.center.y += up; _viewS.radius = 1.2;
   return _view.intersectsSphere(_viewS);
 }
-together = createTogether({THREE, $, scene, meta, family, charaSpec, guestLook, transformOf, houseSnap, houseDiff, housePatch,
+together = createTogether({THREE, $, scene, meta, family, charaSpec, minionPick, friendMinion, guestLook, transformOf, houseSnap, houseDiff, housePatch,
   get objs() { return objs; }, get cur() { return cur; }, get sel() { return sel; }, get game() { return game; },
   get gameVersion() { return $('gameVer').textContent; }, get opening() { return opening > 0; },
   starting: () => boot.startup,  // an invite pasted meanwhile waits for the start to finish (it checks then)
@@ -6536,6 +6557,10 @@ together = createTogether({THREE, $, scene, meta, family, charaSpec, guestLook, 
   setHouse: snap => { houseRestore(snap); fillHousePanel(); reloadShell(); markEdited(); },
   isDragging: o => !!dragState && !!sel && family(sel).includes(o),
   buildCharacter, releaseCharacter, pose: myPose, goTo: goToFriend, inView, shown: root => !!root.userData.shown,
+  near: (p, d) => cam.position.distanceTo(p) < d,
+  /** Room for a minion's act at p: h up, and r to every side (at its height and half way up). */
+  roomFor: (p, h, r) => !castFirst(p, UP, h) && [0, h * 0.45].every(up => [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([x, z]) =>
+    !castFirst(p.clone().setY(p.y + up), new THREE.Vector3(x, 0, z), r))),
   markItem,
   wake: () => { lastInput = performance.now(); }});
 // Hosting with friends here: closing the page ends it for them, so it asks first (as unsaved changes do).
@@ -6556,7 +6581,7 @@ try {
   const t0 = performance.now();
   let builtAt = texChanges;  // texture detail as the game was told (startGame); a change after it builds the house again
   // A first visit builds everything from the game's files (and the graphics driver its shaders): a minute or less, once.
-  setTimeout(() => { if (boot.startup) boot.note('The first start builds everything from your game files; after that it takes a few seconds.'); }, 5000);
+  setTimeout(() => { if (boot.startup) boot.note('The first start builds everything from your game files; later starts take a few seconds.'); }, 5000);
   loadCatalog().catch(() => {});  // (the house waits for it, and says if it failed)
   const looks = preloadLooks();
   // Opened with an invite (Together): the friend's house, behind this screen, your own unsaved work set aside for later.
@@ -6569,7 +6594,7 @@ try {
   const rebuild = async () => {
     if (texChanges === builtAt) return;
     while (texChanges !== builtAt) {
-      builtAt = texChanges; boot.step('tex', 'run', 'building them again');
+      builtAt = texChanges; boot.step('tex', 'run', 'building the textures again');
       await texJob;  // the models built at the other size forgotten first
       await Promise.all([reloadShell(), ...objs.map(o => rebuildItem(o))]);
     }

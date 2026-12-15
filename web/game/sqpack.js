@@ -43,7 +43,7 @@ export class Repo {
     if (!this.indexes.has(key)) this.indexes.set(key, (async () => {
       const base = `sqpack/${ex}/${hex2(cat)}${hex2(ex === 'ffxiv' ? 0 : +ex.slice(2))}00.win32`;
       const blob = await this.getFile(base + '.index');
-      if (!blob) throw new Error(`missing ${base}.index: is this the game folder?`);
+      if (!blob) throw new Error(`missing ${base}.index: is the chosen folder the game folder?`);
       const d = new DataView(await blob.arrayBuffer());
       const hdr = d.getUint32(0x0C, true), off = d.getUint32(hdr + 0x08, true), size = d.getUint32(hdr + 0x0C, true);
       const dirs = new Map();

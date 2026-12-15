@@ -28,7 +28,7 @@ const STUN = [{urls: 'stun:stun.l.google.com:19302'}];
 const COLORS = ['#d0a04c', '#3fa7ff', '#ff6fb1', '#7bd88f', '#c792ea', '#ff8a5c', '#5fd7d7', '#e8e36a'];
 const CHUNK = 48000;  // characters per data channel message (they're capped somewhere above 64 KB)
 const TICK = 120;     // ms between looks for changes
-const POSE_EVERY = 66, VIEW_EVERY = 250;  // ms between sends of where you are: walking, and flying (only when it moved)
+const POSE_EVERY = 66;  // ms between sends of where you are, walking or flying (while it changes)
 const BEHIND = 110;   // ms a friend's character is shown behind their last word: always two to move between, so it runs smoothly
 const RETRY_FOR = 60000, RETRY_EVERY = 3000;  // a dropped guest trying to get back in: for how long, how often
 const ANSWER_WAIT = 6000;  // ms a guest waits for the host's answer to their change before taking others' changes again
@@ -68,7 +68,7 @@ export function createTogether(api) {
     held: new Set(),     // item ids you were dragging at the last look: let go, they're sent as they are
     next: 0,
     queue: Promise.resolve(),  // the house's messages, one at a time (a new item's model loads before the next)
-    people: new Map(),   // person id -> {name, color, host, hello, link, avatar, next, mark, selLabel, sel, pose, track}
+    people: new Map(),   // person id -> {name, color, host, hello, link, avatar, next, minion, mark, selLabel, sel, pose, track}
     timer: 0, poseTimer: 0, sentSel: undefined, sentPose: '', poseAt: 0,
     failed: '',       // a guest's join that didn't work: why (the panel offers to try again)
     lost: 0,          // a dropped guest: trying to get back in until then (ms)
@@ -114,7 +114,7 @@ export function createTogether(api) {
    *  seconds under the button went unseen), with what you can do now. */
   function houseClosed(title, why) {
     $('togEndTitle').textContent = title;
-    $('togEndText').textContent = `${why}You're on your own now, in ${api.saved ? 'the copy you saved' : 'your own copy of the house'}: what you change here no longer reaches anyone.`
+    $('togEndText').textContent = `${why}You're on your own now, in ${api.saved ? 'your saved copy of the house' : 'your own copy of the house'}: what you change here no longer reaches anyone.`
       + (api.saved ? '' : " The copy isn't saved yet.");
     const away = api.awayName();
     $('togEndSave').hidden = api.saved; $('togEndBack').hidden = !away; $('togEndBackName').textContent = away || '';
@@ -148,7 +148,7 @@ export function createTogether(api) {
     const btn = $('togBtn'), live = host || (on && (s.synced || !!s.lost));
     btn.classList.toggle('live', live); btn.classList.toggle('lost', !!s.lost);
     btn.querySelector('.cnt').textContent = live ? String(s.people.size + 1) : '';
-    btn.title = live ? `Together: ${s.people.size + 1} here${s.lost ? ' (reconnecting)' : ''}` : 'Together: edit this house with friends, each in their own browser';
+    btn.title = live ? `Together: ${s.people.size + 1} in the house${s.lost ? ' (reconnecting)' : ''}` : 'Together: edit this house with friends, each in their own browser';
     $('togIdle').hidden = on; $('togOn').hidden = !on;
     $('togWarn').textContent = s.warn; $('togWarn').hidden = !s.warn;
     const away = api.awayName();
@@ -181,8 +181,8 @@ export function createTogether(api) {
   $('togHost').onclick = () => host();
   $('togCopy').onclick = async () => { try { await navigator.clipboard.writeText($('togLink').value); status('Invite link copied. Send it to your friend.'); } catch { $('togLink').select(); } };
   $('togLeave').onclick = () => {
-    if (s.role === 'host' && s.people.size && !confirm(`Stop sharing? ${[...s.people.values()].map(nameOf).join(', ')} will leave your house (they keep a copy of it as it is now).`)) return;
-    leave(s.role === 'host' ? 'You stopped sharing.' : s.synced || s.lost ? 'You left.' : '');
+    if (s.role === 'host' && s.people.size && !confirm(`Stop sharing? ${[...s.people.values()].map(nameOf).join(', ')} will leave your house (they keep a copy of the house as it is now).`)) return;
+    leave(s.role === 'host' ? 'You stopped sharing your house.' : s.synced || s.lost ? `You left ${hostHouse()}.` : '');
   };
   $('togRetry').onclick = () => { const room = s.joined; leave(); join(room); };
   $('togJoinBtn').onclick = () => { const v = $('togJoinCode').value.trim(); return v.startsWith('PP') ? manualGuest() : join(v); };
@@ -242,13 +242,13 @@ export function createTogether(api) {
     return L;
   };
   /** The connection server's errors, in words (PeerJS's error types). */
-  const serverError = e => ({network: "it can't be reached (offline, or a firewall)", 'server-error': 'it is having trouble',
-    'socket-error': 'the connection to it broke', 'socket-closed': 'the connection to it closed', 'unavailable-id': 'that invite code is taken',
-    'browser-incompatible': "this browser can't connect directly", 'ssl-unavailable': "it isn't available securely"})[e.type] || e.message || e.type;
+  const serverError = e => ({network: "the server can't be reached (offline, or a firewall)", 'server-error': 'the server is having trouble',
+    'socket-error': 'the connection to the server broke', 'socket-closed': 'the connection to the server closed', 'unavailable-id': 'that invite code is taken',
+    'browser-incompatible': "this browser can't connect directly", 'ssl-unavailable': "the server isn't available securely"})[e.type] || e.message || e.type;
 
   async function host() {
     if (s.role) return;  // (in a session already)
-    if (!api.cur.save) return status('Open or start a house first: that is the one you share.', true);
+    if (!api.cur.save) return status('Open or start a house first: you share the house you have open.', true);
     if (!api.game) return status('Choose your game folder first.', true);
     s.role = 'host'; me.color = COLORS[0]; s.gen++; s.synced = true; startSharing(); render();
     status('Connecting…');
@@ -312,7 +312,7 @@ export function createTogether(api) {
       peer.on('error', e => {
         if (!mine() || s.links.length) return;  // in already: the server going away doesn't matter
         if (s.lost) return retrySoon();
-        failed(e.type === 'peer-unavailable' ? "That invite isn't open any more: the host may have stopped sharing. Ask for a new one."
+        failed(e.type === 'peer-unavailable' ? "That invite isn't open any more: the host may have stopped sharing. Ask for a new invite."
           : `The connection server: ${serverError(e)}. Ask your friend to connect with codes instead.`);
       });
     } catch (e) {
@@ -333,8 +333,8 @@ export function createTogether(api) {
     if (!s.lost) return;
     if (performance.now() > s.lost) {
       const house = s.lostHouse;
-      leave(`Couldn't get back into ${house}. You have your own copy of it now.`, false, true);
-      return houseClosed(`Lost the connection to ${house}`, "It couldn't be made again. ");
+      leave(`Couldn't get back into ${house}. You have your own copy of the house now.`, false, true);
+      return houseClosed(`Lost the connection to ${house}`, "The connection couldn't be made again. ");
     }
     s.retry = setTimeout(() => { if (s.lost && s.role === 'guest' && !s.links.length) join(s.joined, true); }, RETRY_EVERY);
   }
@@ -377,7 +377,7 @@ export function createTogether(api) {
     s.joinTimer = setTimeout(() => {
       if (s.role !== 'guest' || s.synced || s.failed) return;
       status(byCode ? 'Waiting for your friend to paste your code…'
-        : "Still not connected. If it stays like this, your friend's invite may be old, or a firewall or VPN is in the way: try the codes instead.", !byCode);
+        : "Still not connected. If the connection doesn't come through, your friend's invite may be old, or a firewall or VPN is in the way: ask your friend to connect with codes instead.", !byCode);
     }, 20000);
   }
   async function manualHost() {
@@ -393,14 +393,14 @@ export function createTogether(api) {
     await pc.setLocalDescription(await pc.createOffer()); await gathered(pc);
     if (s.session !== session) return;
     $('togCode').value = await packCode({id, desc: pc.localDescription});
-    $('togManualText').textContent = 'Send this code to your friend. They paste it under "Join a friend" and send you one back: paste that below. (For another friend, make another code.)';
+    $('togManualText').textContent = 'Send this code to your friend. They paste it under "Join a friend" and send you a code back: paste their code below. (For another friend, make another code.)';
     $('togAnswerRow').hidden = false;
   }
   $('togAnswerBtn').onclick = async () => {
     try {
       const {id, desc} = await unpackCode($('togAnswer').value);
       const pc = manual.get(id) ?? (id === null && manual.size === 1 ? [...manual.values()][0] : null);
-      if (!pc) return status("That code isn't an answer to one of your codes here: make a new code and send it again.", true);
+      if (!pc) return status("That code isn't an answer to one of your codes here: make a new code and send the new code to your friend.", true);
       await pc.setRemoteDescription(desc);
       $('togAnswer').value = ''; $('togManualBox').hidden = true;
       status('Connecting…');
@@ -409,7 +409,7 @@ export function createTogether(api) {
   };
   async function manualGuest() {
     if (!api.game) return status('Choose your game folder first.', true);
-    let offer; try { offer = await unpackCode($('togJoinCode').value); } catch { return status("That doesn't look like a code from PlotPlanner.", true); }
+    let offer; try { offer = await unpackCode($('togJoinCode').value); } catch { return status("What you pasted doesn't look like a code from PlotPlanner.", true); }
     if (s.role) leave();
     s.role = 'guest'; s.joined = null; s.failed = ''; s.gen = 0; render(); joinTimeout(true);
     api.guestLook(true);  // unless you picked one, you look different from your host
@@ -429,11 +429,11 @@ export function createTogether(api) {
     if (s.session !== session) return;
     const box = $('togManualBox'); box.hidden = false; $('togAnswerRow').hidden = true;
     $('togCode').value = await packCode({id: offer.id, desc: pc.localDescription});
-    $('togManualText').textContent = 'Send this code back to your friend. You join as soon as they paste it.';
+    $('togManualText').textContent = 'Send this code back to your friend. You join their house as soon as they paste the code.';
   }
 
   // ---------- people ----------
-  const hello = () => ({id: me.id, name: me.name, spec: api.charaSpec(), ver: api.gameVersion, host: s.role === 'host', color: me.color, naming: s.naming || undefined});
+  const hello = () => ({id: me.id, name: me.name, spec: api.charaSpec(), minion: api.minionPick(), ver: api.gameVersion, host: s.role === 'host', color: me.color, naming: s.naming || undefined});
   function addLink(L) {
     if (!s.role) { try { L.close(); } catch {} return; }  // left meanwhile
     s.links.push(L); L.heard = performance.now();
@@ -461,7 +461,7 @@ export function createTogether(api) {
           if (L.left || !s.joined) {
             if (had) {
               const who = gone.find(p => p.host)?.name || 'The host';
-              leave(L.left ? `${who} stopped sharing. You have your own copy of the house now.` : `The connection to ${house} closed. You have your own copy of it now.`, false, !L.left);
+              leave(L.left ? `${who} stopped sharing. You have your own copy of the house now.` : `The connection to ${house} closed. You have your own copy of the house now.`, false, !L.left);
               if (L.left) houseClosed(`${who} stopped sharing`, ''); else houseClosed(`Lost the connection to ${house}`, '');
             }
             else if (L.left) leave('The host stopped sharing before their house got here.', true, true);
@@ -505,14 +505,14 @@ export function createTogether(api) {
   }
   function person(id, link) {
     let p = s.people.get(id);
-    if (!p) { p = {id, link, name: '', color: freeColor(), host: false, avatar: null, next: null, mark: null, selLabel: null, hello: null, sel: null, pose: null, track: []}; s.people.set(id, p); }
+    if (!p) { p = {id, link, name: '', color: freeColor(), host: false, avatar: null, next: null, minion: null, mark: null, selLabel: null, hello: null, sel: null, pose: null, track: []}; s.people.set(id, p); }
     return p;
   }
   const freeColor = () => COLORS.find((c, i) => i && c !== me.color && ![...s.people.values()].some(p => p.color === c)) || COLORS[1 + s.people.size % (COLORS.length - 1)];
   function dropPerson(id) {
     const p = s.people.get(id); if (!p) return;
     p.gone = true;
-    removeAvatar(p.avatar); removeAvatar(p.next); p.avatar = p.next = null;
+    removeAvatar(p.avatar); removeAvatar(p.next); removeAvatar(p.minion); p.avatar = p.next = p.minion = null;
     api.markItem(id, null);
     removeSprite(p.mark); removeSprite(p.selLabel);
     if (s.warnFrom === id) { s.warn = ''; s.warnFrom = null; }
@@ -725,14 +725,14 @@ export function createTogether(api) {
     if (u === s.sentSel) return;
     s.sentSel = u; broadcast({t: 'sel', g: s.gen, from: me.id, u});
   }
-  /** Where you are: walking, your character's feet, turn and animation, often (they run smoothly); flying, your view
-   *  (its place and direction), when it moved. Unchanged, now and then anyway, for anyone new. */
+  /** Where you are, often (it runs smoothly there): walking, your character's feet, turn and animation; flying, your
+   *  view (its place and direction). Unchanged, now and then anyway, for anyone new. */
   function sendPose() {
     if (!s.synced || !s.links.length || api.opening || s.naming) return;
-    const now = performance.now(), r3 = v => Math.round(v * 1000) / 1000, r2 = v => Math.round(v * 100) / 100, pose = api.pose();
-    const p = pose.f ? {f: pose.f.map(r3), y: r3(pose.y), a: pose.a} : {c: pose.c.map(r2), d: pose.d.map(r2)};
+    const now = performance.now(), r3 = v => Math.round(v * 1000) / 1000, pose = api.pose();
+    const p = pose.f ? {f: pose.f.map(r3), y: r3(pose.y), a: pose.a} : {c: pose.c.map(r3), d: pose.d.map(r3)};
     const key = JSON.stringify(p), quiet = now - s.poseAt;
-    if (key === s.sentPose ? quiet < 2000 : !pose.f && quiet < VIEW_EVERY) return;
+    if (key === s.sentPose && quiet < 2000) return;
     s.sentPose = key; s.poseAt = now;
     broadcast({t: 'pose', g: s.gen, from: me.id, p: {...p, t: Math.round(now)}});
   }
@@ -753,16 +753,17 @@ export function createTogether(api) {
         const isNew = !s.people.get(m.id)?.hello, p = person(m.id, L), was = p.hello;
         p.link = L;  // (back in after a dropped connection: its new one; the old one closing later doesn't take them)
         p.name = String(m.name || '').slice(0, 24); p.host = !!m.host; if (m.color) p.color = m.color;
-        p.hello = {id: m.id, name: p.name, spec: m.spec, ver: m.ver, host: p.host, color: p.color, naming: m.naming || undefined};
+        p.hello = {id: m.id, name: p.name, spec: m.spec, minion: m.minion, ver: m.ver, host: p.host, color: p.color, naming: m.naming || undefined};
         if (p.host && isNew && s.role === 'guest' && !s.had) api.guestLook(true, m.spec);  // unless you picked one, the look your host hasn't
         const news = () => status(m.naming ? 'A friend is joining…' : `${nameOf(p)} ${s.dropped.delete(p.id) ? 'is back' : 'joined'}.`, false, true);
         if (isNew) {
-          if (m.ver && api.gameVersion && m.ver !== api.gameVersion) s.warnFrom = p.id, s.warn = `${nameOf(p)} has game version ${m.ver}, you have ${api.gameVersion}: items new in one of them don't show for the other (they're kept in the house all the same).`;
+          if (m.ver && api.gameVersion && m.ver !== api.gameVersion) s.warnFrom = p.id, s.warn = `${nameOf(p)} has game version ${m.ver}, you have ${api.gameVersion}: items new in one version don't show in the other (they're kept in the house all the same).`;
           // (A guest hears of the host as it connects: "You're in …" follows once the house is open.)
           // (A guest: only those who come after them; the host's and the others' hellos as they connect aren't news.)
           if (s.role === 'host' || (s.synced && !p.host)) news();
         } else {
           if (was.naming && !m.naming) news();  // (they've given their name)
+          if (p.minion && !same(p.minion.spec, api.friendMinion(p.hello).spec)) { removeAvatar(p.minion); p.minion = null; if (p.pose?.c) ensureMinion(p); }
           if (!same(was.spec, m.spec)) rebuildAvatar(p);
           else if (was.name !== p.name || was.color !== p.color) relabel(p);
         }
@@ -775,8 +776,7 @@ export function createTogether(api) {
       case 'pose': {
         const p = s.people.get(m.from); if (!p || m.g < s.gen) return;  // (still in the house before)
         const was = p.pose; p.pose = m.p; p.poseGen = m.g;
-        if (m.p.f) { track(p, m.p); ensureAvatar(p); }
-        else p.track.length = 0;
+        track(p, m.p); if (m.p.f) ensureAvatar(p); else ensureMinion(p);
         showWhere(p);
         if (!was || !!was.f !== !!m.p.f) render();
         // Woken only for a real change that shows here (the 2 s repeats, or a friend busy in another room, left the
@@ -787,7 +787,7 @@ export function createTogether(api) {
     }
   }
   const _seen = new THREE.Vector3();
-  const seen = pose => api.inView(_seen.fromArray(pose.f || pose.c));
+  const seen = pose => api.inView(_seen.fromArray(pose.f || pose.c), pose.f ? undefined : 0);
   /** The house's messages, in turn. */
   async function receive(L, m) {
     if (m.t === 'open') return opened(L, m);
@@ -913,7 +913,7 @@ export function createTogether(api) {
     s.redo = redo.filter(([, msg]) => !(msg.q <= done));
     s.synced = false; s.lost = 0; clearTimeout(s.retry); s.failed = ''; s.pending.clear();
     for (const p of s.people.values()) { p.sel = null; showSel(p); }
-    render(); status(back ? 'Back in. Opening the house again…' : 'Opening the shared house…');
+    render(); status(back ? `Back in ${hostHouse()}. Opening the house again…` : 'Opening the shared house…');
     s.coming = true;
     let ok; try { ok = await api.joinSave(m.save, m.name); } finally { s.coming = false; }
     const open = s.session === session && ok !== false && api.cur.save === m.save;
@@ -921,7 +921,7 @@ export function createTogether(api) {
     // into: what's changed in it from now on is compared with it (and sent once back).
     if (s.session !== session || !s.links.includes(L)) { if (open) { adopt(m); s.opened?.(true); s.opened = null; } return; }
     if (ok === false) { leave('You stayed in your own house.'); return; }
-    if (!open) { s.had = false; return leave('You opened another house instead.', true); }  // (dropped in meanwhile)
+    if (!open) { s.had = false; return leave(`You left ${hostHouse()} and opened another house.`, true); }  // (dropped in meanwhile)
     adopt(m); s.synced = true; s.lostHouse = ''; s.sentSel = undefined; s.sentPose = '';
     for (const [id, u] of Object.entries(m.sels || {})) { const p = s.people.get(id); if (p) p.sel = u; }
     for (const p of s.people.values()) { if (p.selMsg?.g === s.gen) p.sel = p.selMsg.u; showSel(p); }  // (a newer one came while it opened)
@@ -929,7 +929,7 @@ export function createTogether(api) {
     s.redo = null;
     for (const [key, msg] of again) out(key, {...msg});
     render();
-    status(back ? `Back in ${hostHouse()}.` + (again.length ? ' What you changed meanwhile is sent again.' : lost ? ' What you changed meanwhile was in the house they left since.' : '')
+    status(back ? `Back in ${hostHouse()}.` + (again.length ? ' What you changed meanwhile is sent again.' : lost ? ' What you changed meanwhile was in the house the host has since left.' : '')
       : moved ? `${nameOf(hostOf() || {host: true})} opened ${String(m.name || 'another house').replace(/\.json$/i, '')}: you're there too.`
       : `You're in ${hostHouse()}. Changes show for everyone here.`, false, true);
     s.opened?.(true); s.opened = null;
@@ -987,32 +987,80 @@ export function createTogether(api) {
     if (p.selLabel) { api.markItem(p.id, null); removeSprite(p.selLabel); p.selLabel = null; }
     showWhere(p); showSel(p);
   }
-  /** Walking: their character; flying: their name where their view is. */
+  /** Their minion, for while they fly: built the first time, then kept. */
+  function ensureMinion(p) {
+    if (p.minion || p.hatching) return;
+    const {spec, room, reach, top} = api.friendMinion(p.hello ?? undefined), key = canon(spec);
+    if (p.failedMinion === key) return;
+    p.hatching = api.buildCharacter(spec).then(a => {
+      if (!a) { p.failedMinion = key; return; }  // (their name alone, then)
+      Object.assign(a, {spec, room, reach, top, at: new THREE.Vector3(Infinity), movedAt: -Infinity, actIn: 4 + Math.random() * 8});
+      if (p.gone || p.minion) return removeAvatar(a);
+      a.root.visible = false; api.scene.add(a.root); p.minion = a; showWhere(p);
+    }).finally(() => {
+      p.hatching = null;
+      if (!p.gone && p.minion && !same(p.minion.spec, api.friendMinion(p.hello).spec)) { removeAvatar(p.minion); p.minion = null; ensureMinion(p); }  // (another one meanwhile)
+    });
+  }
+  /** Walking: their character; flying: their minion where their view is (step places it and their name). */
   function showWhere(p) {
     const walk = !!p.pose?.f;
     if (p.avatar) p.avatar.root.visible = walk;
-    if (!walk && p.pose?.c) {
-      if (!p.mark) { p.mark = nameLabel(nameOf(p), p.color); p.mark.userData.avatar = true; api.scene.add(p.mark); }
-      p.mark.position.fromArray(p.pose.c); p.mark.visible = true;
-    } else hide(p.mark);
+    if (!p.pose?.c) { if (p.minion) p.minion.root.visible = false; hide(p.mark); }
+  }
+  /** Flying: their minion at their view, turned the way they look (and tipped a little that way), their name over it.
+   *  Not shown right at your own eye ("Go to" puts you exactly where they look from). */
+  const FLIES = 0.3;  // m/s from which it flies rather than hovers
+  function hover(p, at, dt) {
+    const m = p.minion, here = api.near(at.f, 0.7), inView = !here && api.inView(at.f, 0);
+    if (here) hide(p.mark); else { nameMark(p).position.copy(at.f).y += m?.top ?? 0; p.mark.visible = true; }
+    if (!m) { if (!at.still && inView) moving = true; return; }
+    m.root.visible = inView;
+    const now = performance.now(), went = m.at.distanceTo(at.f);
+    if (went > FLIES * dt) m.movedAt = now;
+    m.at.copy(at.f);
+    if (!inView) return;
+    if (went > 1e-4 || !at.still) moving = true;
+    m.root.position.copy(at.f); m.root.rotation.set(at.v * 0.4, at.y, 0, 'YXZ');
+    // (An act moves only its bones, as far as a metre or two, and the AO looks for a move of the whole: CutAO.sceneChanged.)
+    if (m.now?.startsWith('act') && (m.nudge = !m.nudge)) m.root.position.y += 5e-4;
+    // Flying, hovering, and while it hovers one of its own acts now and then (the game's idle animations).
+    if (now - m.movedAt < 250) m.play(m.now = 'move');
+    else if (m.now?.startsWith('act') && m.actions[m.now].isRunning()) { /* played to its end */ }
+    else if (m.now === 'idle' && (m.actIn -= dt) <= 0) {
+      m.actIn = 10 + Math.random() * 12;
+      const acts = ['act1', 'act2'].filter(a => m.actions[a]);
+      if (acts.length && api.roomFor(at.f, m.room, m.reach)) m.play(m.now = acts[Math.floor(Math.random() * acts.length)]);
+    } else m.play(m.now = 'idle');
+    m.mixer.update(dt);
   }
   /** Where they were was in the house before: not shown until they're in this one (their character stood there frozen,
    *  in a wall maybe, for as long as they were opening it). */
   function forgetWhere(p) { p.pose = null; p.track.length = 0; if (p.next) p.next.root.visible = false; showWhere(p); }
   /** Walking, without a character to show (it's being built, or can't be here): their name where they are. */
-  function markAt(p, f) {
+  function markAt(p, f) { nameMark(p).position.copy(f).y += 1.85; p.mark.visible = true; }
+  /** Their name on its own (their character carries one itself). */
+  function nameMark(p) {
     if (!p.mark) { p.mark = nameLabel(nameOf(p), p.color); p.mark.userData.avatar = true; api.scene.add(p.mark); }
-    p.mark.position.copy(f); p.mark.position.y += 1.85; p.mark.visible = true;
+    return p.mark;
   }
-  /** A friend's steps as they came: [their time, feet, turn, animation], a second's worth. */
+  /** A friend's steps as they came, a second's worth: their time, their feet (flying: their view), turn, animation,
+   *  and flying how far they look down. */
   function track(p, pose) {
-    const now = performance.now(), off = now - pose.t;
+    const now = performance.now(), off = now - pose.t, fly = !pose.f;
     // Their clock against ours: the fastest arrival (least delay) so far, creeping up slowly (clocks drift apart).
     p.off = p.off === undefined || off < p.off ? off : p.off + (off - p.off) * 0.01;
-    const tr = p.track, last = tr.at(-1);
+    const tr = p.track, f = pose.f ?? pose.c;
+    if (tr.length && tr.at(-1).fly !== fly) tr.length = 0;  // took off, or landed
+    const last = tr.at(-1);
     if (last && pose.t <= last.t) return;
-    if (last && Math.hypot(pose.f[0] - last.f[0], pose.f[1] - last.f[1], pose.f[2] - last.f[2]) > 4) tr.length = 0;  // jumped there (a teleport): no gliding
-    tr.push({t: pose.t, f: pose.f, y: pose.y, a: pose.a});
+    if (last && Math.hypot(f[0] - last.f[0], f[1] - last.f[1], f[2] - last.f[2]) > 4) tr.length = 0;  // jumped there (a teleport): no gliding
+    // Still until a moment ago (nothing is sent while nothing changes): the move began only now, not at the last word.
+    else if (last && pose.t - last.t > 400) tr.push({...last, t: pose.t - POSE_EVERY});
+    if (fly) {
+      const [x, y, z] = pose.d, flat = Math.hypot(x, z);  // (looking straight down or up: no way to turn to, so it keeps its own)
+      tr.push({t: pose.t, f, y: flat > 0.1 ? Math.atan2(x, z) : last?.y ?? 0, v: -Math.atan2(y, flat), fly});
+    } else tr.push({t: pose.t, f, y: pose.y, a: pose.a, v: 0, fly});
     while (tr.length > 2 && tr[1].t < pose.t - 1000) tr.shift();
   }
   /** Where their character is now: BEHIND ms ago in their time, between the two steps around it. */
@@ -1021,12 +1069,12 @@ export function createTogether(api) {
     const tr = p.track; if (!tr.length) return null;
     const t = performance.now() - p.off - BEHIND;
     let i = tr.findIndex(x => x.t > t);
-    if (i < 0) { const l = tr.at(-1); return {f: _at.fromArray(l.f), y: l.y, a: l.a, still: true}; }
-    if (i === 0) { const f = tr[0]; return {f: _at.fromArray(f.f), y: f.y, a: f.a, still: false}; }
+    if (i < 0) { const l = tr.at(-1); return {f: _at.fromArray(l.f), y: l.y, v: l.v, a: l.a, still: true}; }
+    if (i === 0) { const f = tr[0]; return {f: _at.fromArray(f.f), y: f.y, v: f.v, a: f.a, still: false}; }
     const a = tr[i - 1], b = tr[i], k = (t - a.t) / (b.t - a.t);
     _at.set(a.f[0] + (b.f[0] - a.f[0]) * k, a.f[1] + (b.f[1] - a.f[1]) * k, a.f[2] + (b.f[2] - a.f[2]) * k);
     let d = b.y - a.y; d = Math.atan2(Math.sin(d), Math.cos(d));
-    return {f: _at, y: a.y + d * k, a: k < 0.5 ? a.a : b.a, still: false};
+    return {f: _at, y: a.y + d * k, v: a.v + (b.v - a.v) * k, a: k < 0.5 ? a.a : b.a, still: false};
   }
   /** A nameplate as the game draws them: pale letters with a dark edge and a glow in the person's colour, no box, the
    *  same size on screen however far. */
@@ -1049,9 +1097,9 @@ export function createTogether(api) {
     moving = false;
     for (const p of s.people.values()) {
       if (p.next && api.shown(p.next.root)) { removeAvatar(p.avatar); p.avatar = p.next; p.next = null; showWhere(p); }
-      if (!p.pose?.f) continue;
-      const at = trackAt(p);
+      const at = p.pose && trackAt(p);
       if (!at) continue;
+      if (p.pose.c) { hover(p, at, dt); continue; }
       if (!(p.avatar && api.shown(p.avatar.root))) { markAt(p, at.f); if (!at.still && api.inView(at.f)) moving = true; }
       else if (p.mark?.visible) hide(p.mark);
       for (const a of [p.avatar, p.next]) {
@@ -1065,9 +1113,13 @@ export function createTogether(api) {
       }
     }
   }
-  /** Drawn at full speed: a friend in view moving or playing something. One standing still: slower (standing()). */
+  /** Drawn at full speed: a friend in view moving or playing something. One standing still, or hovering: slower
+   *  (standing(): ms between the frames, 0 with nobody in view). */
   const busy = () => moving || [...s.people.values()].some(p => p.next);
-  const standing = () => [...s.people.values()].some(p => p.avatar?.root.visible);
+  const standing = () => {
+    const all = [...s.people.values()];
+    return all.some(p => p.minion?.root.visible) ? 33 : all.some(p => p.avatar?.root.visible) ? 66 : 0;
+  };
   /** To them: beside their character, or where their view is. */
   function goTo(p) {
     if (!p.pose) return;
@@ -1084,7 +1136,7 @@ export function createTogether(api) {
     if (!room) return;
     if (s.role === 'guest' && s.joined === room) { if (!s.synced && !s.coming) show(true); return; }  // this one: on its way, or it failed (Try again)
     if (s.role === 'host' || s.synced || s.lost) {  // in a session: not left for another
-      show(true); return status(s.role === 'host' ? 'You are sharing your house: stop sharing first to join a friend.' : 'Leave this house first to join another.', true);
+      show(true); return status(s.role === 'host' ? 'You are sharing your house: stop sharing first to join a friend.' : "Leave this house first to join another friend's house.", true);
     }
     $('togJoinCode').value = room; show(true);
     if (!me.name && !s.asked) {  // your friend would see "Guest": asked first
@@ -1109,8 +1161,8 @@ export function createTogether(api) {
     /** A guest in the host's house (or getting back in): not one still joining, or whose join failed. */
     get inHouse() { return s.role === 'guest' && (s.synced || !!s.lost || s.had); },
     noteAgain,
-    /** Where the others' characters stand (their feet). */
-    feet: () => [...s.people.values()].filter(p => p.pose?.f).map(p => p.pose.f),
+    /** Where the others' characters stand (their feet); flying, the floor spot they'd stand on at that eye height. */
+    feet: () => [...s.people.values()].filter(p => p.pose).map(({pose: {f, c}}) => f ?? [c[0], c[1] - 1.6, c[2]]),
     /** Everyone's names in the picture now (the page keeps its outlines off them). */
     plates: () => [...s.people.values()].flatMap(p => [p.selLabel, p.mark, p.avatar?.label]).filter(x => x?.visible && x.parent?.visible),
     /** Started with an invite: joined while the loading screen is up, the friend's house opened behind it. True once
@@ -1132,5 +1184,5 @@ export function createTogether(api) {
     debug: () => ({role: s.role, synced: s.synced, gen: s.gen, links: s.links.length, items: s.known.size, ghosts: s.ghosts.size, pending: s.pending.size,
       lost: !!s.lost, failed: s.failed, color: me.color, room: s.room,
       people: [...s.people.values()].map(p => ({name: p.name, color: p.color, host: p.host, avatar: !!p.avatar, look: p.avatar?.key?.length, next: !!p.next, shown: !!p.avatar?.root.visible,
-        at: p.avatar?.root.position.toArray().map(v => +v.toFixed(2)), anim: p.pose?.a, walking: !!p.pose?.f, mark: !!p.mark?.visible, sel: p.sel, marked: !!p.selLabel?.visible}))})};
+        at: p.avatar?.root.position.toArray().map(v => +v.toFixed(2)), anim: p.pose?.a, walking: !!p.pose?.f, mark: !!p.mark?.visible, minion: p.minion && {kind: p.minion.spec.minion, shown: p.minion.root.visible && api.shown(p.minion.root), at: p.minion.root.position.toArray().map(v => +v.toFixed(2)), now: p.minion.now}, sel: p.sel, marked: !!p.selLabel?.visible}))})};
 }

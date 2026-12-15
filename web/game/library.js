@@ -6,7 +6,7 @@ import {furnitureSgb, defaultStain} from './sgb.js';
 import {GlbBuilder, WALL_SLOT, FLOOR_SLOT} from './build.js';
 import {buildShell, fixtureOptions} from './shell.js';
 import {decodeTex} from './textures.js';
-import {buildCharacter} from './chara.js';
+import {buildCharacter, buildMinion} from './chara.js';
 
 // Column indices verified by hand (see docs/FORMATS.md, "Excel sheets"). Re-check after big patches.
 const HF_MODEL_KEY = 0, HF_CATEGORY = 1, HF_ITEM = 7;   // HousingFurniture
@@ -109,9 +109,9 @@ export class GameLibrary {
     return glb;
   }
 
-  /** The .glb of a player character (skinned, with movement animations): see chara.js for `spec`. */
+  /** The .glb of a player character, or of a minion (skinned, with their animations): see chara.js for `spec`. */
   async character(spec) {
-    const {glb, warnings} = await buildCharacter(this.repo, spec, {encodeImage: this.encodeImage, images: this.images});
+    const {glb, warnings} = await (spec.minion ? buildMinion : buildCharacter)(this.repo, spec, {encodeImage: this.encodeImage, images: this.images});
     for (const w of warnings) this.log('  ' + w);
     return glb;
   }

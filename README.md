@@ -2,7 +2,7 @@
 
 A house editor for Final Fantasy XIV that runs in the browser and opens and saves MakePlace designs.
 
-It gets the furniture and house models, textures and item data straight from your own game installation. The game
+PlotPlanner gets the furniture and house models, textures and item data straight from your own game installation. The game
 files are only read, never changed, and they never leave your computer. No game files are included in this repository.
 Your designs stay on your computer too, unless you share one with friends (Together, below).
 
@@ -12,7 +12,7 @@ Your designs stay on your computer too, unless you share one with friends (Toget
 
 Open **https://platikaviout.github.io/PlotPlanner/** in Chrome, Edge or Firefox. Nothing to install.
 
-To run it yourself instead: the editor is a static page, so serve the `web/` folder with any web server, for example
+To run the editor yourself instead: it is a static page, so serve the `web/` folder with any web server, for example
 
 ```
 python -m http.server 8766 -d web
@@ -25,7 +25,7 @@ On first start, choose the game's `game` folder (the one containing `ffxivgame.v
 `C:\Program Files (x86)\SquareEnix\FINAL FANTASY XIV - A Realm Reborn\game` or, on Steam,
 `steamapps\common\FINAL FANTASY XIV Online\game`. On Linux with XIVLauncher it is `~/.xlcore/ffxiv/game`, a hidden
 folder (Ctrl+H shows it in the folder window, Ctrl+L lets you type the path). Picking the installation folder above
-it works too.
+the `game` folder works too.
 
 - Chrome and Edge remember the folder. Later visits only ask for permission again.
 - Firefox can't keep folder access, so it asks for the folder on every visit.
@@ -39,9 +39,10 @@ cached in the browser for that game version; after a game patch the cache starts
 
 - **Works with MakePlace saves.** Open a design, change it, save it. Only the items you touched are rewritten, and
   Save suggests a new file name, so the original stays as it was.
-- **Everything comes from your game.** Every indoor housing item, with its icon, searchable and by category. The
-  house interiors for every district and size, including apartments and Free Company private chambers, with their
-  walls, floors, ceiling lights, doors and windows. Nothing is downloaded, so it's current the day a patch lands.
+- **Everything comes from your game.** Every indoor housing item, with its icon, searchable and by category. The house
+  interiors for every district and size, including apartments and Free Company private chambers, with their walls,
+  floors, ceiling lights, doors and windows. Nothing is downloaded, so items and houses are current the day a patch
+  lands.
 - **Looks like the game.** The game's materials, for furniture and the characters alike, and its lighting: lamps
   and windows light the room and cast soft shadows, light falls through the windows in shafts, and corners get the
   game's ambient occlusion. Dyes, and wallpaper and flooring on partitions. Fireplaces and candles burn and waterfalls
@@ -50,16 +51,17 @@ cached in the browser for that game version; after a game patch the cache starts
 - **Placing like in game.** Move and rotate with arrows, snap to the house's grid, and settle items onto the floor
   or flat against a wall as MakePlace does. Items on a table move with it. Exact positions can be typed in.
   Undo, redo, duplicate.
-- **Walk through it.** Walk mode, first or third person as a Miqo'te or an Au Ra built from the game, with the game's
-  Standard or Legacy movement, autorun, collision, gravity and doors that open as you come near. She looks at the item
-  you select.
-- **Together.** Edit one house with friends, each in their own browser with their own game folder: send an invite
-  link and they're in. You see each other walk around, with name tags, and what the others have selected is outlined
-  in their colour. A short drop of the connection mends itself, with nothing lost. Your friends get the house's layout
-  and what they see of you (your name, character, where you are and what you have selected), never game files. It goes
-  from your browser straight to theirs, or encrypted through a relay where a network doesn't allow that. A free
-  connection service introduces the browsers; codes swapped by hand work without it, but need swapping again after a
-  drop.
+- **Walk through the house.** Walk mode, first or third person as a Miqo'te or an Au Ra built from the game, with the
+  game's Standard or Legacy movement, autorun, collision, gravity and doors that open as you come near. Your character
+  looks at the item you select.
+- **Together.** Edit one house with friends, each in their own browser with their own game folder: send an invite link
+  and they're in. You see each other walk around, with name tags, or fly around as a minion (a Gaelikitten or a
+  Starbird), and what the others have selected is outlined in their colour. A short drop of the connection mends
+  itself, with nothing lost. Your friends get the house's layout and what they see of you (your name, character and
+  minion, where you are and what you have selected), never game files. The house goes from your browser straight to
+  theirs, or encrypted through a relay where a network doesn't allow a direct connection. A free connection service
+  introduces the browsers; codes swapped by hand work without the service, but need swapping again when the connection
+  drops.
 - **Preview** catalog items one at a time on a plain stage, with their size, and try dyes on them before placing.
 - **Runs in the browser, on modest PCs too.** No install. Work you haven't saved survives a reload.
 
@@ -72,7 +74,7 @@ cached in the browser for that game version; after a game patch the cache starts
 
 ## Controls
 
-The **Controls** button shows these in the editor too, for the mode you are in.
+The **Controls** button shows these lists in the editor too, for the mode you are in.
 
 **Editing** (flying and walking alike)
 
@@ -95,7 +97,7 @@ The **Controls** button shows these in the editor too, for the mode you are in.
 | WASD, E / Space, Q / C | Fly; up; down. Hold Shift to go faster |
 | Left or right mouse button (drag) | Look around |
 | Wheel | Forward and back |
-| Double-click | A row in the Placed list: look at it |
+| Double-click | A row in the Placed list: look at the item |
 | F | Walk mode |
 
 **Walking** (Standard movement, the game's default; Settings switches to Legacy, where WASD run the way you
@@ -105,8 +107,8 @@ press, relative to the camera)
 |---|---|
 | W / S, Space | Run forward / back up, jump. Hold Shift to walk |
 | A / D, Q / E | Turn, strafe. With the right mouse button held, A / D strafe too |
-| Right mouse button | Look around; she turns with the camera while you hold it |
-| Left mouse button (drag) | Look around without turning her; while held, A / D leave the camera still |
+| Right mouse button | Look around; your character turns with the camera while you hold the button |
+| Left mouse button (drag) | Look around without turning your character; while held, A / D leave the camera still |
 | Left + right mouse button | Run the way the camera faces |
 | Middle mouse button, Num Lock | Autorun on or off (W or S stops it too; Settings can turn these keys off) |
 | V, wheel | First or third person; camera closer or further |
@@ -117,8 +119,8 @@ press, relative to the camera)
 | | |
 |---|---|
 | Left / right mouse button, wheel | Turn around the item, move the view, closer or further |
-| Arrow keys, click a catalog row | Previous or next item, or that one |
-| Enter | Place it, with the dye tried on |
+| Arrow keys, click a catalog row | Previous or next item, or the item you click |
+| Enter | Place the item, with the dye tried on |
 | Esc, P | Back to the house |
 
 ## How it works
@@ -130,8 +132,8 @@ furniture and houses into glTF models, in web workers. The editor itself (`web/i
 
 - `client.js`, `worker.js`, `folder.js`: talking to the workers, caching, and the game folder as the browser hands it over.
 - `library.js`, `build.js`, `shell.js`, `encode.js`: what the editor asks for, the glTF builder, the house interior, image encoding.
-- `chara.js`, `appearance.js`, `havok.js`, `dye.js`: the character (body, face, hair, gear, skeleton and animations),
-  appearance settings, and dye colours.
+- `chara.js`, `appearance.js`, `havok.js`, `dye.js`: the characters (body, face, hair, gear, skeleton and animations)
+  and the minions, appearance settings, and dye colours.
 - `sqpack.js`, `excel.js`, `mdl.js`, `sgb.js`, `avfx.js`, `textures.js`: game file formats.
 
 `docs/FORMATS.md` documents every file format, sheet column and path used, and what to check after a game patch.

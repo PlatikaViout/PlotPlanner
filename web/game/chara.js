@@ -3,6 +3,8 @@
 //
 // Body and underwear: the game has them for some races only (c0101 male, c0201 female, …); the others wear those,
 // reshaped by the race deformer (chara/xls/boneDeformer/human.pbd).
+//
+// And the two minions a flying friend shows as (buildMinion): a model, skeleton and animations of their own.
 
 import {GlbBuilder, normalMap, opaque} from './build.js';
 import {parseMdl, lodMeshes, meshArrays, meshSkin} from './mdl.js';
@@ -77,12 +79,25 @@ async function skeleton(repo, race, face, hair) {
       names.push(n); parents.push(p < 0 ? -1 : names.indexOf(part.names[p])); pose.push(part.pose[i]);
     });
   }
+  return {names, parents, pose, world: restWorld(parents, pose), ...extra};
+}
+/** Each bone's matrix in the rest pose, from the root down. */
+function restWorld(parents, pose) {
   const world = [];
-  names.forEach((_, i) => {
+  parents.forEach((p, i) => {
     const local = compose(pose[i].t, pose[i].r, pose[i].s);
-    world[i] = parents[i] < 0 ? local : mul(world[parents[i]], local);
+    world[i] = p < 0 ? local : mul(world[p], local);
   });
-  return {names, parents, pose, world, ...extra};
+  return world;
+}
+/** Bones as nodes (local rest pose), joint i = node i; the root bones are returned. For a builder without nodes yet. */
+function addBones(b, sk) {
+  sk.names.forEach((name, i) => {
+    const p = sk.pose[i];
+    b.nodes.push({name, translation: p.t, rotation: p.r, scale: p.s});
+  });
+  sk.parents.forEach((p, i) => { if (p >= 0) (b.nodes[p].children ??= []).push(i); });
+  return sk.parents.map((_, i) => i).filter(i => sk.parents[i] < 0);
 }
 
 /** The race deformer (chara/xls/boneDeformer/human.pbd) from race `from`'s models to race `to`: per joint of `sk`,
@@ -183,6 +198,9 @@ class CharaBuilder extends GlbBuilder {
     try { raw = await this.repo.read(path); m = parseMtrl(raw); } catch (e) { this.warnings.push(`material ${path}: ${e.message}`); return mat; }
     const find = (...ends) => m.textures.find(t => ends.some(e => t.endsWith(e)));
     const norm = find('_norm.tex', '_n.tex'), base = find('_base.tex', '_d.tex'), mask = find('_mask.tex', '_m.tex');
+    // The shine's colour, on materials from before the masks: the minions'. (Gear's is left out: of the outfits here only
+    // the pyjamas' shorts have one, and they shine a little more without it.)
+    const shineMap = path.startsWith('chara/monster/') ? find('_s.tex') : null;
     mat.extras = {shader: m.shader};
     const lin = c => [...c.map(srgb), 1];
     const tex = (path, size) => this.repo.read(path).then(b => decodeTex(b, size ?? CHARA_TEX_SIZE));
@@ -402,7 +420,7 @@ class CharaBuilder extends GlbBuilder {
         // Cut out by the normal map's blue, as character.shpk and characterlegacy.shpk both do (not the diffuse's alpha,
         // nor the normal map's: the pyjamas' round buttons are a circle in its blue, on a square card).
         const opacity = cut && norm ? (id ? await fit(norm, w, h) : s) : null;
-        const mk = mask ? await fit(mask, w, h) : null;
+        const mk = mask ? await fit(mask, w, h) : null, sm = shineMap ? await fit(shineMap, w, h) : null;
         const out = new Uint8Array(s.length), orm = new Uint8Array(s.length), spec = new Uint8Array(s.length);
         const emit = glow > 0 ? new Uint8Array(s.length) : null, last = rows.length - 1;
         for (let i = 0; i < s.length; i += 4) {
@@ -424,7 +442,7 @@ class CharaBuilder extends GlbBuilder {
           }
           for (let c = 0; c < 3; c++) {
             out[i + c] = toSrgb(Math.max(0, a[c] + (b[c] - a[c]) * t) * (dif ? (dif[i + c] / 255) ** 2 : 1));
-            spec[i + c] = toSrgb(Math.max(0, at(4 + c)) * shine);
+            spec[i + c] = toSrgb(Math.max(0, at(4 + c)) * shine * (sm ? (sm[i + c] / 255) ** 2 : 1));
             if (emit) emit[i + c] = toSrgb(Math.max(0, at(8 + c)) / glow);
           }
           orm[i] = Math.round(255 * ao); orm[i + 1] = Math.round(255 * Math.max(0.04, rough)); orm[i + 2] = Math.round(255 * metal);
@@ -599,13 +617,15 @@ function tangents(nrm, bin, n) {
 
 /** Where a character material lives, from its name: `/mt_c0201h0195_hir_a.mtrl` is in
  *  chara/human/c0201/obj/hair/h0195/material/v0001/ (a hairstyle may use another race's materials), face materials
- *  have no version folder, and gear's are under chara/equipment. */
+ *  have no version folder, gear's are under chara/equipment, and a minion's beside its model, under chara/monster. */
 function materialPath(name, variant = 1) {
   let m = /^\/mt_c(\d{4})([bfht])(\d{4})_/.exec(name);
   if (m) {
     const kind = {b: 'body', f: 'face', h: 'hair', t: 'tail'}[m[2]];
     return `chara/human/c${m[1]}/obj/${kind}/${m[2]}${m[3]}/material${m[2] === 'f' ? '' : '/v0001'}${name}`;
   }
+  m = /^\/mt_m(\d{4})b(\d{4})_/.exec(name);
+  if (m) return `chara/monster/m${m[1]}/obj/body/b${m[2]}/material/v${pad4(variant)}${name}`;
   m = /^\/mt_c\d{4}e(\d{4})_/.exec(name);
   return m ? `chara/equipment/e${m[1]}/material/v${pad4(variant)}${name}` : null;
 }
@@ -630,18 +650,12 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   b.facePaint = spec.facePaint ?? null;
   const sk = await skeleton(repo, race, face, hair);
 
-  // Bones as nodes (local rest pose), joint i = node i.
-  sk.names.forEach((name, i) => {
-    const p = sk.pose[i];
-    b.nodes.push({name, translation: p.t, rotation: p.r, scale: p.s});
-  });
-  sk.names.forEach((_, i) => { const p = sk.parents[i]; if (p >= 0) (b.nodes[p].children ??= []).push(i); });
+  const roots = addBones(b, sk);
   // Bust size scales the breast bones, over whatever the animations do (their scale tracks are multiplied by it too).
   if (size?.bust) for (const n of ['j_mune_l', 'j_mune_r']) {
     const i = sk.names.indexOf(n);
     if (i >= 0) { b.nodes[i].scale = b.nodes[i].scale.map((s, k) => s * size.bust[k]); b.boneScale.set(i, size.bust); }
   }
-  const roots = sk.names.map((_, i) => i).filter(i => sk.parents[i] < 0);
   const jointOf = name => { const j = sk.names.indexOf(name); return j < 0 ? sk.names.indexOf('j_kao') : j; };
 
   // The body and gear are the Hyur models: the race deformer reshapes them to the race, after which everything binds to
@@ -716,6 +730,34 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
 
   // Height: the whole character scaled about its feet, as the game scales the draw object.
   b.nodes.push({name: `c${r}`, children: [...roots, ...meshNodes], ...(size ? {scale: [size.height, size.height, size.height]} : {})});
+  return {glb: b.write(b.nodes.length - 1), warnings: b.warnings, bones: sk.names.length};
+}
+
+// The minions (Companion sheet: Gaelikitten row 139, Starbird 427; their Model is a ModelChara row: 988 and 3523, which
+// give the model and its body). middle: how high the middle of the body hovers over the model's origin in its idle.
+const MINIONS = {gaelikitten: {model: 8117, body: 1, middle: 0.28}, starbird: {model: 8386, body: 2, middle: 0.17}};
+const MINION_ANIMS = [['idle', 'id0'], ['move', '02f_lp0'], ['act1', 'idact1'], ['act2', 'idact2']];  // clip, the animation name's end (cbnm_ or cbbm_ before it)
+
+/** The .glb of a minion ({minion: a key of MINIONS}): its idle, its flight and what it does now and then while idle. Its
+ *  origin is the middle of its body, and it faces +z, as the characters do. */
+export async function buildMinion(repo, {minion}, {encodeImage, images} = {}) {
+  const {model, body, middle} = MINIONS[minion] ?? {};
+  if (!model) throw new Error(`no minion ${minion}`);
+  const m = `m${pad4(model)}`, o = `b${pad4(body)}`, dir = `chara/monster/${m}`;
+  const b = new CharaBuilder(repo, {encodeImage, images}, {cloth: [0.85, 0.85, 0.85]}, []);
+  const sk = readSkeleton(await repo.read(`${dir}/skeleton/base/b0001/skl_${m}b0001.sklb`)), roots = addBones(b, sk);
+  const bind = new Float32Array(sk.names.length * 16);
+  restWorld(sk.parents, sk.pose).forEach((w, i) => bind.set(invert(w), i * 16));
+  b.skins = [{joints: sk.names.map((_, i) => i), inverseBindMatrices: b._addMat(bind)}];
+  const mesh = await b.skinnedMesh(`${dir}/obj/body/${o}/model/${m}${o}.mdl`, 0, name => Math.max(0, sk.names.indexOf(name)));
+  b.animations = [];
+  const pap = readPap(await repo.read(`${dir}/animation/a0001/bt_common/resident/monster.pap`));
+  for (const [clip, end] of MINION_ANIMS) {
+    const info = pap.anims.find(a => a.name.endsWith('_' + end));
+    if (info) addClip(b, clip, splineAnimation(pap.container.bindings[info.index]), bone => bone);
+  }
+  b.nodes.push({name: m, children: [...roots, ...(mesh === null ? [] : [mesh])], translation: [0, -middle, 0]});
+  b.nodes.push({name: minion, children: [b.nodes.length - 1]});
   return {glb: b.write(b.nodes.length - 1), warnings: b.warnings, bones: sk.names.length};
 }
 

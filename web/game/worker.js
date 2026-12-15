@@ -62,7 +62,7 @@ const OPS = {
   async init(source) {
     const getFile = fileGetter(source), repo = new Repo(getFile);
     version = await repo.version();
-    if (!version) throw new Error('That is not the game folder: ffxivgame.ver is missing.');
+    if (!version) throw new Error('That folder is not the game folder: ffxivgame.ver is missing.');
     if (!await getFile('sqpack/ffxiv/0a0000.win32.index'))
       throw new Error('The game data (sqpack/ffxiv) is missing from this folder.');
     lib = new GameLibrary(repo, {encodeImage, log});
@@ -82,7 +82,8 @@ const OPS = {
     return cached(`model/${itemId}-${materialItem || 0}${detail(size)}.glb`, 'model/gltf-binary', () => lib.model(itemId, materialItem || null, size));
   },
   async character(spec) {
-    return cached(`character/${CHARA_FORMAT}-${await digest(spec)}.glb`, 'model/gltf-binary', () => lib.character(spec));
+    // (The minions by name: an older library, still in the browser's cache, would leave a character under the digest.)
+    return cached(`character/${CHARA_FORMAT}-${spec.minion ? `minion-${spec.minion}` : await digest(spec)}.glb`, 'model/gltf-binary', () => lib.character(spec));
   },
   /** The room's reflection cubemap (an EnvLocation .tex): six RGBA faces of `size`², one after the other
    *  (+x, -x, +y, -y, +z, -z, as the game stores them), after a u32 size. */

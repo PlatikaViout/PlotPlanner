@@ -488,6 +488,10 @@ As the shaders compute the colour (disassembled; every colour setting is a palet
 - `characterlegacy.shpk` / `character.shpk`: colour from the colour table, per pixel by the `_id` texture (red / 17 = row pair p; green from row 2p + 1 at 0 to row 2p at 255), times `_d`² if present. Cut out (when the material has `g_AlphaThreshold`) by the normal map's **blue** in both shaders, times the vertex alpha; never by `_d`'s alpha or the normal map's alpha (the legacy shader's row index). The pyjamas' buttons, lace hems and chains are shaped by it.
 - Dyes: the colour table's dye rows name a template and dye channel; colours come from `chara/base_material/stainingtemplate_gud.stm` (format in `dye.js`). Stain sheet ids: 1 Snow White, 2 Ash Grey, 101 Pure White.
 
+**Minions** (`chara.js`, `buildMinion`): Companion sheet row → its Model is a ModelChara row, which gives the model and body (Gaelikitten: 139 → 988 → `m8117`, `b0001`; Starbird: 427 → 3523 → `m8386`, `b0002`; kept as constants, the sheets aren't read).
+- Skeleton `chara/monster/m{model}/skeleton/base/b0001/skl_m{model}b0001.sklb`; model `…/obj/body/b{body}/model/m{model}b{body}.mdl`; materials `…/obj/body/b{body}/material/v{NNNN}/mt_m{model}b{body}_*.mtrl` (`characterlegacy.shpk`). Their `_s` texture is the shine's colour, multiplying the colour table's.
+- Animations: all in `chara/monster/m{model}/animation/a0001/bt_common/resident/monster.pap`: `cbnm_id0` hovering, `*_02f_lp0` flying (`cbnm_` or `cbbm_`), `cbnm_idact1/2` what it does now and then while idle.
+
 **Appearance** (`web/game/appearance.js`): the character creator saves `Documents/My Games/FINAL FANTASY XIV - A Realm Reborn/FFXIV_CHARA_NN.dat` (212 bytes: `u32 magic 0x2013FF14, u32 version, u32 checksum, u32 0`, the 26 customize bytes, then voice, timestamp, description). The byte meanings are listed in `appearance.js`. Notes:
 - Race code = the race's male code (Hyur 01, Highlander 03, Elezen 05, Miqo'te 07, Roegadyn 09, Lalafell 11, Au Ra 13, Hrothgar 15, Viera 17) + 1 for female, as `c0801`.
 - Face model = face + 100 for a race's second tribe (Keeper of the Moon face 4 is `f0104`); tail = race feature type.

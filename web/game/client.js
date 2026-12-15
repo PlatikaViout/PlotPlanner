@@ -58,7 +58,8 @@ export class GameClient {
   lightMask(path) { return this.call('lightMask', path); }
   /** Texture detail for models built from now on: 512 (standard) or 4096 (the game's own sizes). */
   textureSize(size) { return this.call('textureSize', size); }
-  /** ArrayBuffer (.glb) of a player character, skinned and animated: {race, face, hair, tail, colors} (chara.js). */
+  /** ArrayBuffer (.glb), skinned and animated, of a player character: {race, face, hair, tail, colors}, or of a minion:
+   *  {minion} (chara.js). */
   character(spec) { return this.call('character', spec); }
   close() { for (const w of this.workers) w.terminate(); }
 }

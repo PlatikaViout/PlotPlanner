@@ -7,7 +7,8 @@
 //
 // No server of ours: the browsers talk directly (WebRTC). To find each other they swap a short "how to reach me" note,
 // through PeerJS's free public server, or, if that's down or blocked, as codes you copy and paste to each other.
-// Only those notes go through it; the house and the edits go straight from browser to browser.
+// Only those notes go through it; the house and the edits go straight from browser to browser, or, where a network
+// doesn't allow that, encrypted through PeerJS's relays (TURN).
 //
 // How the edits travel. Every item has an id everyone agrees on (the host numbers the save's items in order and sends
 // the numbers with it; new items get the placer's own prefix). A few times a second each side compares every item with
@@ -60,9 +61,9 @@ export function createTogether(api) {
     gone: new Set(),     // item ids deleted: a change to one still on its way doesn't bring it back
     pending: new Map(),  // a guest's changes the host hasn't answered yet: item id (or 'house') -> {q, at, msg}
     lastQ: new Map(),    // a guest: the number of the latest change sent to each (its answer counts, even after the wait)
-    listOwner: new WeakMap(),
+    listOwner: new WeakMap(),  // an attachments list -> the entry it's in (what an item stands on, with a model or not)
     doneQ: new Map(),    // the host: the latest change taken from each guest (by their id)
-    redo: null,          // a guest back after a drop: what's to be sent again once the house is open (see opened)  // an attachments list -> the entry it's in (what an item stands on, with a model or not)
+    redo: null,          // a guest back after a drop: what's to be sent again once the house is open (see opened)
     seq: 0,
     held: new Set(),     // item ids you were dragging at the last look: let go, they're sent as they are
     next: 0,

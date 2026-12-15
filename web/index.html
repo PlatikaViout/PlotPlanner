@@ -162,7 +162,7 @@ canvas{display:block}
 <label for="hFloor">Floor</label><select id="hFloor" class="form-select form-select-sm"></select>
 <label for="hLight">Lights</label><select id="hLight" class="form-select form-select-sm" title="Ceiling lights on this floor"></select></div>
 <div id="houseStat" class="small text-body-secondary mt-1"></div></section>
-<section id="expoRow" hidden><h6><i class="fa-regular fa-lightbulb"></i>Lighting</h6><label title="Light level, as the game's setting: 0 is the house lights off, 5 a brightly lit room. It sets Room, Ambient and Contrast under Settings → Lighting, where everything can be fine-tuned."><span>Brightness <b id="brightV"></b></span><input id="bright" class="form-range" type="range" min="0" max="5" step="1" value="3"></label>
+<section id="expoRow" hidden><h6><i class="fa-regular fa-lightbulb"></i>Lighting</h6><label title="Light level, as the game's setting: 0 is the house lights off, 5 a brightly lit room. It sets Room under Settings → Lighting, where everything can be fine-tuned."><span>Brightness <b id="brightV"></b></span><input id="bright" class="form-range" type="range" min="0" max="5" step="1" value="3"></label>
 <label id="timeRow" title="Window light: daylight by day, none at night, as the windows follow the time of day in game"><span>Time of day</span><select id="timeOfDay" class="form-select form-select-sm"><option value="day">Day</option><option value="night">Night</option></select></label>
 <button id="lightMore" class="btn btn-link btn-sm p-0 small" title="Room, furniture, ambient and colour levels, and the tone of the picture">Fine-tune in Settings…</button></section>
 <section id="dyeRow" hidden><h6><i class="fa-solid fa-palette"></i>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
@@ -196,7 +196,7 @@ canvas{display:block}
 <div class="set-label">Outfit</div>
 <div class="btn-group w-100"><button data-outfit="pyjamas" class="btn btn-tool btn-sm" title="Chocobo pyjama shirt and a hair ribbon. Unless you pick one, the Miqo'te wears these.">Pyjamas</button><button data-outfit="casual" class="btn btn-tool btn-sm" title="A white jacket over a black top, shorts and sneakers. Unless you pick one, the Au Ra wears these.">Casual</button></div>
 <div class="set-label">Movement type</div>
-<div class="btn-group w-100"><button id="moveStd" class="btn btn-tool btn-sm" title="The game's default: W and S run forward and back up, A and D turn (or strafe while you hold the right mouse button), Q and E strafe. Holding the right button while moving turns her to where the camera looks; dragging with the left button looks around without turning her.">Standard</button><button id="moveLegacy" class="btn btn-tool btn-sm" title="She runs the way you press, relative to the camera, and turns to face it: S runs toward the camera, A and D run across the screen.">Legacy</button></div>
+<div class="btn-group w-100"><button id="moveStd" class="btn btn-tool btn-sm" title="The game's default: W and S run forward and back up, A and D turn (or strafe while you hold the right mouse button), Q and E strafe. Holding the right button turns her to where the camera looks; dragging with the left button looks around without turning her.">Standard</button><button id="moveLegacy" class="btn btn-tool btn-sm" title="She runs the way you press, relative to the camera, and turns to face it: S runs toward the camera, A and D run across the screen.">Legacy</button></div>
 <div class="form-check form-switch mt-2 small"><input id="keepIn" class="form-check-input" type="checkbox"><label class="form-check-label" for="keepIn" title="Walking, jumping or falling out of the house puts you back inside. Turn it off to walk on items built outside the walls (nightclubs and other out-of-bounds builds).">Keep me inside the house</label></div>
 <div class="form-check form-switch mt-1 small"><input id="autorunKeys" class="form-check-input" type="checkbox"><label class="form-check-label" for="autorunKeys" title="As in the game: the middle mouse button or Num Lock keeps you running forward until you press it again (or W or S). Turn it off if you click the middle button by accident.">Autorun (middle mouse button, Num Lock)</label></div>
 </div><div class="set-pane" data-pane="gfx" hidden><h6><i class="fa-solid fa-gauge-high"></i>Frame rate limit</h6>
@@ -209,7 +209,7 @@ canvas{display:block}
 <div class="form-check form-switch mt-2 small"><input id="texSharp" class="form-check-input" type="checkbox"><label class="form-check-label" for="texSharp" title="Floors and walls stretching away from you stay crisp into the distance instead of blurring. Costs a little speed on a slower graphics card.">Anisotropic filtering</label></div>
 <div id="texStat" class="small text-body-secondary"></div>
 <h6 class="mt-3"><i class="fa-solid fa-circle-half-stroke"></i>Shadows</h6>
-<div class="form-check form-switch small"><input id="shadowsOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="shadowsOn" title="With Lighting on, the strongest lamps near you cast shadows, as in the game. Turn it off on a slower computer.">Lamps cast shadows</label></div>
+<div class="form-check form-switch small"><input id="shadowsOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="shadowsOn" title="With Lighting on, the lamps and (by day) windows that light your view most cast shadows, as in the game. Turn it off on a slower computer.">Lamps and windows cast shadows</label></div>
 <h6 class="mt-3"><i class="fa-solid fa-fire"></i>Effects</h6>
 <div class="form-check form-switch small"><input id="fxOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxOn" title="Flames on candles and fireplaces, running water on waterfalls and fountains, glows: the game's effects, animated. Off: the view can rest when nothing happens.">Flames, water and glows</label></div></div><div class="set-pane" data-pane="light" hidden><h6><i class="fa-regular fa-lightbulb"></i>Light levels</h6>
 <label title="The house's ceiling lights, like the in-game light level. Brightness sets it; double-click to go back to that."><span>Room <b id="roomLvlV"></b></span><input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
@@ -225,7 +225,7 @@ canvas{display:block}
 <button id="lightReset" class="btn btn-tool btn-sm w-100 mt-2" title="Every value here back to what Brightness and the defaults give">Reset to defaults</button></div></div></div>
 <div id="together" hidden><h6><i class="fa-solid fa-user-group"></i>Together</h6>
 <div class="set-label">Your name</div><input id="togName" class="form-control form-control-sm" maxlength="24" placeholder="Shown over your character">
-<div id="togIdle"><p class="small text-body-secondary mt-2 mb-2">Edit this house with friends, each in their own browser. They need PlotPlanner and their own game folder too. The house goes straight from your browser to theirs.</p>
+<div id="togIdle"><p class="small text-body-secondary mt-2 mb-2">Edit this house with friends, each in their own browser. They need PlotPlanner and their own game folder too. The house goes straight from your browser to theirs, or encrypted through a relay where a network doesn't allow that.</p>
 <button id="togHost" class="btn btn-tool btn-sm w-100" title="Share the house you have open: you get an invite link to send"><i class="fa-solid fa-share-nodes me-1"></i>Share this house</button>
 <div class="set-label">Join a friend</div>
 <div class="d-flex gap-1"><input id="togJoinCode" class="form-control form-control-sm" placeholder="Invite link or code"><button id="togJoinBtn" class="btn btn-tool btn-sm">Join</button></div>
@@ -260,7 +260,7 @@ addEventListener('error', e => { if (e.target instanceof HTMLScriptElement) boot
 <ul class="small mb-3"><li>Windows: <code>C:\Program Files (x86)\SquareEnix\FINAL FANTASY XIV - A Realm Reborn\game</code></li>
 <li>Steam: <code>steamapps\common\FINAL FANTASY XIV Online\game</code></li>
 <li>Linux (XIVLauncher): <code>/home/<i>you</i>/.xlcore/ffxiv/game</code> (a hidden folder: press Ctrl+H in the folder window to show it, or Ctrl+L to type the path)</li></ul>
-<p class="small text-body-secondary mb-0">The game files are only read, never changed, and nothing is uploaded: everything happens on your computer. Models built from them are cached in your browser, so later visits load faster.</p>
+<p class="small text-body-secondary mb-0">The game files are only read, never changed, and never leave your computer. Models built from them are cached in your browser, so later visits load faster.</p>
 <p id="gameKeep" class="small text-body-secondary mb-0" hidden>Your browser will ask for permission to view the folder.</p>
 <div id="gameErr" class="alert alert-danger py-2 small mt-3 mb-0" hidden></div>
 <div class="d-flex gap-2 mt-3"><button id="gamePick" class="btn btn-primary"><i class="fa-regular fa-folder-open me-1"></i>Choose folder</button><button id="gameAgain" class="btn btn-tool" hidden>Use the last folder</button></div>
@@ -334,7 +334,7 @@ const $ = id => document.getElementById(id);
 // The Controls table: [keys, what they do]. Keys separated by spaces become key caps; "+" joins a combination.
 // The editing keys work the same flying and walking (one keydown handler), so both tables list them all.
 const EDIT_HELP = [
-  ['Click', 'Select an item'], ['Double-click', 'A row in the list: look at it'],
+  ['Click', 'Select an item'],
   ['G', 'Move mode (furniture)'], ['R', 'Rotate mode (furniture)'], ['X', 'Snap on or off'], ['H', 'Settle on or off'],
   ['Del Backspace', 'Delete'], ['Ctrl+D', 'Duplicate'], ['Ctrl+Z', 'Undo'], ['Ctrl+Y Ctrl+Shift+Z', 'Redo'],
   ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save as'], ['Esc', 'Deselect'],
@@ -342,7 +342,7 @@ const EDIT_HELP = [
 const FLY_HELP = [
   ['W A S D', 'Fly'], ['E Space', 'Up'], ['Q C', 'Down'], ['Shift', 'Faster'],
   ['Right-drag Left-drag', 'Look around'], ['Wheel', 'Forward and back'],
-  ...EDIT_HELP, ['F', 'Walk mode']];
+  ['Double-click', 'A row in the Placed list: look at it'], ...EDIT_HELP, ['F', 'Walk mode']];
 showKeys(FLY_HELP);
 $('keysBox').hidden = localStorage.getItem('help') === '0';  // shown until turned off
 $('helpBtn').classList.toggle('on', !$('keysBox').hidden);
@@ -484,6 +484,14 @@ const GAME_GTAO = {
 // prefiltered depth (GAME_GTAO_MIP_FRAG, below; here only with GAME_GTAO.mips). Its result is stored × 2/3 (at most
 // 1) with the depth edges beside it, for the game's denoise (GAME_GTAO_DENOISE_FRAG: its last pass × 1.5) and frame
 // averaging (GAME_GTAO_TEMPORAL_FRAG); the lights take at most 1 of it.
+// XeGTAO (https://github.com/GameTechDev/XeGTAO), which this and the passes below follow, is Copyright (C) 2016-2021 Intel
+// Corporation and MIT licensed:
+//   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+//   documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+//   the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+//   to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above
+//   copyright notice and this permission notice shall be included in all copies or substantial portions of the
+//   Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 const GAME_GTAO_FRAG = /* glsl */`
 uniform highp sampler2D tNormal;
 uniform highp sampler2D tDepth;
@@ -3222,8 +3230,8 @@ void main() {
   if (blendMode == 1) gl_FragColor.rgb = mix(vec3(1.0), gl_FragColor.rgb, gl_FragColor.a);
   else if (blendMode >= 2 && blendMode <= 4) {
     // Add, subtract, screen: the colour goes in premultiplied, and the alpha left over is how much light the pixel
-    // changes. That alpha clears the occlusion mask: a glow sprite's alpha is 1 over its whole square (only its colour
-    // fades to black), so by alpha alone it switched off the room's shading over a full box.
+    // changes. That alpha clears the marks in the picture's alpha (the glare's share, the skin blur's): a glow sprite's
+    // alpha is 1 over its whole square (only its colour fades to black), so by alpha alone it cleared a full box.
     gl_FragColor.rgb *= gl_FragColor.a;
     gl_FragColor.a = clamp(max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)), 0.0, 1.0);
   }
@@ -3270,8 +3278,8 @@ function vfxMeshes(root) {
       // Holodisplay's screens, whose text reads right only from that side), 2 the others, 0 and 3 both. Effect models'
       // winding agrees with their normals. Turned-to-camera ones show either side.
       side: fx.face ? THREE.DoubleSide : fx.cull === 1 ? THREE.FrontSide : fx.cull === 2 ? THREE.BackSide : THREE.DoubleSide,
-      // The target's alpha says how much ambient occlusion a pixel gets (see the character mask): an effect takes
-      // its share away, so a flame isn't darkened by the corner it burns in (and additive alpha can't pass 1).
+      // The picture's alpha holds marks for later passes (the glare's share, the skin blur's): an effect takes its share
+      // of them away, so what it covers doesn't glare or blur through it (and additive alpha can't pass 1).
       ...vfxBlend(fx.mode), blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor});
     (fx.masks ?? []).forEach((k, i) => {
       const n = `m${i + 1}`;
@@ -3544,7 +3552,7 @@ async function openSaveShown(save, name) {
   if (pv.on) closePreview();
   // Behind the loading screen (the start's, or its own), and everything prepared before it goes (prepareView). An
   // open that another one replaced leaves the screen to that one.
-  const screen = boot.startup ? 0 : boot.open('Opening the house', [['list', 'Item list'], ['house', 'House', 4], ['chara', 'Your character'], ['shaders', 'Lighting', 3], ['tex', 'Textures', 2]]);
+  const screen = boot.startup ? 0 : boot.open('Opening the house', [['list', 'Item list'], ['house', 'House', 4], ['chara', 'Characters'], ['shaders', 'Lighting', 3], ['tex', 'Textures', 2]]);
   const mine = () => screen ? screen === boot.seq : boot.startup, step = (...a) => { if (mine()) boot.step(...a); };
   if (catalog) step('list', 'done');
   const job = busyStart('Loading the house…');
@@ -4023,11 +4031,11 @@ const WALK_HELP_END = [['Middle-click NumLock', 'Autorun on or off', 'autorun'],
   ['Wheel', 'Camera closer or further (third person)'], ...EDIT_HELP, ['F', 'Back to flying']];
 const WALK_HELP_STANDARD = [
   ['W S', 'Run forward; back up'], ['A D', 'Turn (strafe while holding the right button)'], ['Q E', 'Strafe'],
-  ['Shift', 'Walk'], ['Space', 'Jump'], ['Right-drag', 'Look around; moving, she turns with it'], ['Left-drag', 'Look around without turning her'],
+  ['Shift', 'Walk'], ['Space', 'Jump'], ['Right-drag', 'Look around; she turns with it'], ['Left-drag', 'Look around without turning her'],
   ['Left + right', 'Run the way the camera faces'], ...WALK_HELP_END];
 const WALK_HELP_LEGACY = [
   ['W A S D', 'Run'], ['Shift', 'Walk'], ['Space', 'Jump'],
-  ['Right-drag Left-drag', 'Look around'], ['Left + right', 'Walk forward; turning steers'], ...WALK_HELP_END];
+  ['Right-drag Left-drag', 'Look around'], ['Left + right', 'Run forward; turning steers'], ...WALK_HELP_END];
 const walkHelp = () => moveType === 'standard' ? WALK_HELP_STANDARD : WALK_HELP_LEGACY;
 function showKeys(rows) {
   const t = $('keys'); t.textContent = '';

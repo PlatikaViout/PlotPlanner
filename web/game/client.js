@@ -52,7 +52,7 @@ export class GameClient {
   shell(spec) { return this.call('shell', spec); }
   /** ArrayBuffer: the room's reflection cubemap, a u32 face size then six RGBA faces (+x, -x, +y, -y, +z, -z). */
   envMap(path) { return this.call('envMap', path); }
-  /** The game renderer's lookup tables: {attenuation: Uint8Array(256)} (worker.js tables). */
+  /** The game renderer's lookup tables: {attenuation: Uint8Array(256), sssKernel: Uint8Array} (worker.js tables). */
   tables() { return this.call('tables'); }
   /** A light's mask texture, its red channel at most 128 a side: {w, h, data: Uint8Array} or null (worker.js lightMask). */
   lightMask(path) { return this.call('lightMask', path); }

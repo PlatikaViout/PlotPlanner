@@ -90,6 +90,8 @@ canvas{display:block}
 #bootSteps li.run .ic::before{content:'';display:inline-block;width:.8rem;height:.8rem;border:.14em solid var(--accent);border-right-color:transparent;border-radius:50%;animation:spinner-border .75s linear infinite}
 #bootSteps li .what{flex:1} #bootSteps li .n{font-variant-numeric:tabular-nums;font-size:.8rem}
 #boot .bar{height:4px;background:var(--chrome-2)} #bootBar{height:100%;width:0;background:var(--accent);transition:width .25s}
+#bootName{margin:0 0 1rem;padding:.7rem .8rem .8rem;border:1px solid var(--line);border-left:3px solid var(--accent)} #bootName[hidden]{display:none}
+#bootName label{font-size:.82rem;margin-bottom:.35rem} #bootName .btn{min-width:3.6rem;border-color:var(--line)} #bootName.wait .btn{background:var(--accent);color:var(--accent-ink)}
 #bootNote{font-size:.78rem;color:var(--bs-secondary-color);margin-top:.7rem;min-height:1.1em}
 #bootGfx{width:280px;flex:none;border-left:1px solid var(--line);padding-left:1.4rem}
 #bootGfx h6{font-size:.85rem;font-weight:600;margin:0 0 .55rem} #bootGfx h6 i{color:var(--accent);width:1.2em;margin-right:.3rem;text-align:center}
@@ -112,6 +114,11 @@ canvas{display:block}
 #togNote{position:fixed;top:calc(var(--top) + 4px);right:.5rem;max-width:300px;z-index:8;background:var(--chrome);border:1px solid var(--line);
   border-left:3px solid var(--accent);padding:.45rem .7rem;font-size:.8rem;box-shadow:0 8px 24px #0008;cursor:pointer} #togNote.bad{border-left-color:#e8806a} #togNote[hidden]{display:none}
 #togWarn{color:#e8c46a}
+/* The friend's house closed while you were in it: said until you close it. */
+#togEnd{position:fixed;top:calc(var(--top) + 18px);left:50%;transform:translateX(-50%);width:min(430px,calc(100vw - 1rem));z-index:8;background:var(--chrome);border:1px solid var(--line);
+  border-top:3px solid #e8806a;padding:.9rem 1rem 1rem;box-shadow:0 8px 24px #0008} #togEnd[hidden]{display:none}
+#togEnd h6{font-size:.95rem;font-weight:600;margin:0 0 .4rem} #togEnd h6 i{color:#e8806a;margin-right:.45rem} #togEnd p{font-size:.85rem;margin:0 0 .8rem}
+#togEnd .btn{--bs-btn-padding-y:.25rem;--bs-btn-font-size:.82rem;border-color:var(--line)}
 #setTabs{display:flex;border-bottom:1px solid var(--line);margin:-.2rem -.8rem .7rem}
 #setTabs .tab{flex:1;border:0;background:none;color:var(--bs-secondary-color);padding:.35rem 0;font-size:.82rem;border-bottom:2px solid transparent}
 #setTabs .tab.on{color:var(--bs-body-color);border-bottom-color:var(--accent)}
@@ -240,9 +247,13 @@ canvas{display:block}
 <div id="togAnswerRow" hidden><textarea id="togAnswer" class="form-control form-control-sm mt-1" rows="3" placeholder="Paste your friend's code here"></textarea><button id="togAnswerBtn" class="btn btn-tool btn-sm w-100 mt-1">Connect</button></div></div>
 <div id="togStat" class="small text-body-secondary mt-2"></div><div id="togWarn" class="small mt-1" hidden></div></div>
 <div id="togNote" hidden role="status" aria-live="polite" title="Click for the Together panel"></div>
+<div id="togEnd" hidden role="alert"><h6><i class="fa-solid fa-door-closed"></i><span id="togEndTitle"></span></h6><p id="togEndText"></p>
+<div class="d-flex flex-wrap gap-2"><button id="togEndSave" class="btn btn-tool btn-sm"><i class="fa-regular fa-floppy-disk me-1"></i>Save the copy</button><button id="togEndBack" class="btn btn-tool btn-sm" title="Your unsaved work, as you left it to join a friend"><i class="fa-solid fa-house me-1"></i>Back to <span id="togEndBackName"></span></button><button id="togEndOk" class="btn btn-tool btn-sm ms-auto">Stay here</button></div></div>
 <div id="drop">Drop a MakePlace save to open it</div>
 <div id="busy" hidden role="status" aria-live="polite"><span class="spinner-border"></span><span id="busyText"></span></div>
 <div id="boot"><div class="box"><div class="main"><div class="brand">PlotPlanner</div><div id="bootTitle">Getting everything ready</div>
+<div id="bootName" hidden><label for="bootNameIn">You're joining a friend's house. Which name should they see?</label>
+<div class="d-flex gap-1"><input id="bootNameIn" class="form-control form-control-sm" maxlength="24" placeholder="Shown over your character" autocomplete="off"><button id="bootNameOk" class="btn btn-tool btn-sm">OK</button></div></div>
 <ul id="bootSteps"></ul><div class="bar"><div id="bootBar"></div></div><div id="bootNote"></div></div>
 <div id="bootGfx" hidden><div class="later">You can change these any time in Settings.</div></div></div></div>
 <script>// A start that fails before it begins (no WebGL, the libraries out of reach): said on the loading screen, not left blank.
@@ -380,6 +391,7 @@ const boot = {
       $('bootSteps').append(li); this.rows.set(key, {li, weight, f: 0});
     }
     this.note(''); this.bar(); this.gfx(gfx);
+    this.ready = 0; $('bootName').classList.remove('wait'); this.nameBtn();
     clearTimeout(this.hiding); $('boot').hidden = false; $('boot').classList.remove('out'); this.on = true; showBusy();
     this.inert(true);
     return ++this.seq;
@@ -415,9 +427,42 @@ const boot = {
       setTab(localStorage.getItem('setTab') ?? 'general');
     }
   },
+  /** Started with an invite: the name your friends see, asked here while it loads (filled in if you gave one before).
+   *  One still to give, or being changed, keeps the screen up once everything's ready: your friends would see you
+   *  come in without it. */
+  unnamed: false, ready: 0,
+  askName() {
+    const input = $('bootNameIn');
+    input.value = together.name; this.unnamed = !input.value; together.naming(this.unnamed);
+    const answer = () => {
+      this.unnamed = false; together.setName(input.value); input.value = together.name; input.blur(); this.nameBtn();
+      this.letIn();
+    };
+    input.oninput = () => { this.unnamed = true; this.nameBtn(); };
+    input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); answer(); } };
+    $('bootNameOk').onclick = answer;
+    $('bootName').hidden = false; this.nameBtn();
+    if (this.unnamed) input.focus();
+  },
+  nameBtn() { $('bootNameOk').innerHTML = this.ready ? 'Go in' : this.unnamed ? 'OK' : '<i class="fa-solid fa-check"></i>'; },
+  /** The name is given, or there's no friend's house to go into any more: a screen kept up for it goes. */
+  letIn() {
+    if (!together.joining) { this.unnamed = false; $('bootName').hidden = true; }  // (no more asking)
+    const n = this.ready; this.ready = 0; if (n) { this.unnamed = false; this.close(n); }
+  },
+  gone: null,  // called once the screen has gone (the start waits for it)
   /** Lets the page in, if `n` is the latest open's number (another house opened meanwhile keeps it). */
   close(n) {
     if (!this.on || !n || n !== this.seq) return;
+    if (this.unnamed && !$('bootName').hidden && together.joining) {
+      this.ready = n; $('bootName').classList.add('wait'); this.nameBtn();
+      // (Not there yet after 20 s: your own house is open behind this, see joinAtStart.)
+      $('bootTitle').textContent = together.arrived ? 'Everything is ready' : 'Still connecting to your friend';
+      this.note(together.arrived ? 'Enter your name to go in, or leave it empty to go in as Guest.' : 'Enter your name; their house opens as soon as it gets here.');
+      return $('bootNameIn').focus();
+    }
+    $('bootName').hidden = true; this.unnamed = false; together?.naming(false);  // (asked no more, answered or not: the others see you from now on)
+    this.gone?.(); this.gone = null;
     this.on = false; this.gfx(false); showBusy(); lastInput = performance.now();  // drawn at once, not at the idle rate
     this.inert(false);
     $('boot').classList.add('out'); this.hiding = setTimeout(() => { $('boot').hidden = true; }, 350);
@@ -426,6 +471,7 @@ const boot = {
 const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);  // sharper than 2× costs a lot and shows little
 document.body.appendChild(renderer.domElement);
+renderer.domElement.style.background = '#000';  // (drawn without the composer, effects leave it a little see-through)
 // The name three.js writes into each shader (SHADER_NAME: the first material that built it, a model's material file)
 // left blank: the browser's shader cache knows a shader by its code, so with the name in it the same shader in another
 // house, or after another item came first, was compiled again (about 1 s each on Windows, some 16 on a first visit).
@@ -1047,6 +1093,9 @@ class CutAO extends GTAOPass {
     if (material !== this.normalMaterial) return super.renderOverride(renderer, material, target, clearColor, clearAlpha);
     const swapped = [], sh = renderer.shadowMap.enabled;
     this.scene.traverseVisible(o => {
+      // A name (Together's sprites) is no surface: its colours read as normals, the AO came out dark in its shape, and
+      // once settled that stayed on the wall after the friend had moved on.
+      if (o.isSprite) { o.visible = false; swapped.push([o, null]); return; }
       if (!o.isMesh) return;
       if ([o.material].flat().every(m => m.transparent || !m.depthWrite || o.userData.vfx)) { o.visible = false; swapped.push([o, null]); return; }
       swapped.push([o, o.material]);
@@ -1561,6 +1610,10 @@ Object.assign(outputPass.uniforms, {shaftLight: SHAFT_OUT.map, shaftOn: SHAFT_OU
   const m = outputPass.material, end = m.fragmentShader.lastIndexOf('}');
   m.fragmentShader = (m.fragmentShader.slice(0, end) + '\tif ( shaftOn > 0.5 ) gl_FragColor.rgb += texture2D( shaftLight, vUv ).rgb;\n' +
     '\tif ( markOn > 0.5 ) { vec4 mk = texture2D( markMap, vUv ); gl_FragColor.rgb = gl_FragColor.rgb * ( 1.0 - mk.a ) + mk.rgb; }\n' +
+    // Nothing see-through: the canvas lies over the page, whose grey came through where the alpha wasn't 1 (characters,
+    // which write 0 for the skin blur; it makes that 1, but is off while your own is out of view, so a friend looked
+    // pale then; and flames).
+    '\tgl_FragColor.a = 1.0;\n' +
     m.fragmentShader.slice(end)).replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, shaftLight, markMap;\nuniform float shaftOn, markOn;');  // (a raw shader: after its precision)
   if (!m.fragmentShader.includes('shaftLight, markMap;')) console.warn('three.js OutputPass changed: no light shafts, no outlines');
 }
@@ -3571,6 +3624,7 @@ async function openSaveNow(save, name, job) {
   if (!restoring) clearDraft();  // the unsaved work (if any) was given up
   const seq = ++openSeq;
   select(null); undoStack.length = 0; redoStack.length = 0; dirty.clear(); edited = false;
+  $('togEnd').hidden = true;  // (about the house before)
   if (walking) toggleWalk();
   root.clear(); removeShell(); shellSeq++; objs = []; colliders = []; floorMeshes.clear(); renderList(); gameLights.length = 0; glowMats.clear(); setAmbient(null);
   resetWindowMasks();  // the new house's windows ask for theirs again (from the worker's cache)
@@ -3626,6 +3680,7 @@ function startView() {
     const into = new THREE.Vector3(0, 0, 1).applyQuaternion(door.getWorldQuaternion(new THREE.Quaternion())).setY(0).normalize();
     const spot = at.clone().addScaledVector(into, 2.5), fl = findFloor(spot.clone().setY(at.y + 1));
     cam.position.copy(spot).setY((fl ? fl.y : at.y) + 1.6);
+    if (fl) cam.position.add(besideFriend(fl, Math.atan2(into.x, into.z)));  // (a friend standing there: not in their head)
     fly.lookAt(cam.position.clone().addScaledVector(into, 5).setY(cam.position.y - 0.9));
     return;
   }
@@ -4047,6 +4102,20 @@ function showKeys(rows) {
   }
 }
 
+/** A friend's character (Together) stands at these feet already: how far to step so that you stand beside her, right,
+ *  left, behind or before, with nothing in between and on the same floor; otherwise nothing. A house puts everyone at
+ *  the same spot inside its door, where the two stood in one another and looked like one character drawn twice. */
+function besideFriend(feet, yaw) {
+  const taken = p => together?.feet().some(([x, y, z]) => Math.hypot(x - p.x, z - p.z) < 0.6 && Math.abs(y - p.y) < 1.5);
+  if (!taken(feet)) return new THREE.Vector3();
+  for (const far of [1, 1.6]) for (const turn of [-Math.PI / 2, Math.PI / 2, Math.PI, 0]) {
+    const dir = new THREE.Vector3(Math.sin(yaw + turn), 0, Math.cos(yaw + turn)), step = dir.clone().multiplyScalar(far);
+    if ([0.3, 1, 1.5].some(h => castFirst(feet.clone().setY(feet.y + h), dir, far + RADIUS))) continue;
+    const p = feet.clone().add(step), fl = findFloor(p.clone().setY(p.y + 1));
+    if (fl && Math.abs(fl.y - feet.y) < 0.3 && !taken(p)) return step;
+  }
+  return new THREE.Vector3();
+}
 function toggleWalk() {
   walking = !walking; autorun = false;
   $('walk').classList.toggle('on', walking);
@@ -4055,6 +4124,8 @@ function toggleWalk() {
     // below the camera is stood on at once instead of fallen through.
     const under = castFirst(cam.position, DOWN, EYE);
     player.feet.copy(cam.position).setY(under ? under.point.y : cam.position.y - EYE);
+    const land = under ?? castFirst(cam.position, DOWN, 60);  // (in the air: where you'll come down)
+    const aside = besideFriend(land ? player.feet.clone().setY(land.point.y) : player.feet, fly.yaw + Math.PI); cam.position.add(aside); player.feet.add(aside);
     player.vy = 0; player.grounded = false; player.air.set(0, 0, 0); player.start = cam.position.clone(); player.startFeet = player.feet.clone(); player.viewY = player.feet.y;
     cam.position.setY(player.feet.y + EYE);
     showKeys(walkHelp());
@@ -4357,9 +4428,18 @@ const CHARAS = {miqote: DEFAULT_CHARA, aura: AURA_CHARA};
 const OUTFITS = {pyjamas: DEFAULT_CHARA.gear, casual: [[27947], [36828, 6], [29455, 102], [32802, 101]]};
 const OWN_OUTFIT = {miqote: 'pyjamas', aura: 'casual'};
 const picked = (key, list) => list[localStorage.getItem(key)] ? localStorage.getItem(key) : null;
-// Picked in Settings; never picked, Moon at home and the Au Ra in someone else's house (Together), so the two of you
-// look different, each in her own outfit.
-const charaPick = () => picked('chara', CHARAS) ?? (together?.role === 'guest' ? 'aura' : 'miqote');
+// Picked in Settings; never picked, Moon at home, and in a friend's house (Together) the one your host isn't, so the two
+// of you look different, each in her own outfit. You stay her after leaving it (you turned into Moon when the house
+// closed); only a join that came to nothing takes it back.
+let guestChara = null, charaBefore = null;
+const charaPick = () => picked('chara', CHARAS) ?? guestChara ?? 'miqote';
+/** Joining (`on`; then again with the host's look, once it's known), or not in after all. */
+function guestLook(on, host = null) {
+  if (!on) guestChara = charaBefore;
+  else if (host) guestChara = JSON.stringify(host.customize) === JSON.stringify(AURA_CHARA.customize) ? 'miqote' : 'aura';
+  else { charaBefore = guestChara; guestChara ??= 'aura'; }
+  charaChanged();
+}
 const outfitPick = () => picked('outfit', OUTFITS) ?? OWN_OUTFIT[charaPick()];
 const charaSpec = () => ({...CHARAS[charaPick()], gear: OUTFITS[outfitPick()]});
 /** Your character changed (picked, or by joining someone): built again when shown, and the others see it too. */
@@ -4954,6 +5034,7 @@ async function saveEdits(saveAs = false) {
   if (saveAs) cur.handle = null;  // ask where and under what name, even if this design was saved before
   const done = (written, how) => {
     cur.own = true; cur.isNew = false; cur.name = written; cur.friend = false;  // (a friend's house saved is yours)
+    $('togEnd').hidden = true;
     edited = false; updateTitle(); clearDraft(); $('stat').textContent = `${how} ${written}`;
   };
   if (window.showSaveFilePicker) {
@@ -5461,6 +5542,9 @@ function rafTick(now) {  // the screen's refresh interval: the shortest time bet
   if (res.prevRaf) res.raf = Math.min(res.raf * 1.002, now - res.prevRaf);
   res.prevRaf = now;
 }
+// Away (another window over this one, another tab): the time without frames is no slow frame. Counted as one, the view
+// came back at 85 %, and stayed so for as long as you stood still.
+document.addEventListener('visibilitychange', () => { res.last = res.sum = res.n = res.from = 0; });
 function resStep(now, counts) {
   if (!counts || !res.auto) { res.last = 0; return; }
   if (res.last) { res.sum += now - res.last; res.n++; }
@@ -6406,6 +6490,7 @@ function goToFriend(p) {
   if (!walking) { cam.position.copy(spot).setY(at.y + 1.6); fly.lookAt(at.clone().setY(at.y + 1.2)); return true; }
   const fl = findFloor(spot.clone().setY(at.y + 1)) ?? findFloor(at.clone().setY(at.y + 1));
   if (!fl) return false;
+  fl.add(besideFriend(fl, Math.atan2(at.x - fl.x, at.z - fl.z)));  // (someone stands there already)
   toggleWalk();  // (flying for a moment: walking on starts from the camera, onto the floor under it)
   cam.position.copy(fl).setY(fl.y + EYE);
   const look = at.clone().setY(fl.y + EYE);
@@ -6422,7 +6507,7 @@ function inView(p) {
   _viewS.center.copy(p); _viewS.center.y += 0.9; _viewS.radius = 1.2;
   return _view.intersectsSphere(_viewS);
 }
-together = createTogether({THREE, $, scene, meta, family, charaSpec, charaChanged: () => charaChanged(), transformOf, houseSnap, houseDiff, housePatch,
+together = createTogether({THREE, $, scene, meta, family, charaSpec, guestLook, transformOf, houseSnap, houseDiff, housePatch,
   get objs() { return objs; }, get cur() { return cur; }, get sel() { return sel; }, get game() { return game; },
   get gameVersion() { return $('gameVer').textContent; }, get opening() { return opening > 0; },
   starting: () => boot.startup,  // an invite pasted meanwhile waits for the start to finish (it checks then)
@@ -6441,6 +6526,8 @@ together = createTogether({THREE, $, scene, meta, family, charaSpec, charaChange
     else if (edited) keepDraft();  // (changed since you saved it: kept as a draft now, as any unsaved work)
     updateTitle();
   },
+  joinOver: () => boot.letIn(),
+  get saved() { return !!cur.own && !edited; }, saveCopy: () => saveEdits(!cur.own),
   // Your own work first; a copy of a friend's house only when there's nothing of your own.
   awayName: () => { const d = backTo(); return d ? d.name.replace(/\.json$/i, '') + (d.friend ? " (a friend's house)" : '') : null; },
   goBack: () => backTo() && restoreDraft(backTo()),
@@ -6465,6 +6552,7 @@ try {
   boot.step('game', 'run');
   await connectGame();
   boot.step('game', 'done');
+  if (together.invited) boot.askName();
   const t0 = performance.now();
   let builtAt = texChanges;  // texture detail as the game was told (startGame); a change after it builds the house again
   // A first visit builds everything from the game's files (and the graphics driver its shaders): a minute or less, once.
@@ -6498,6 +6586,7 @@ try {
 } catch (e) {
   console.error(e); $('stat').textContent = `Something went wrong while loading: ${e.message}`;
 } finally { boot.startup = false; boot.close(startScreen); startDone(); }
+if (boot.ready) await new Promise(r => { boot.gone = r; });  // (your name for your friend, still to give)
 if (cur.isNew && !objs.length && !edited) $('stat').textContent = 'Open a MakePlace save or start a new house.';
 together.checkInvite();
 together.noteAgain();  // (one said behind the loading screen: "You're in …")

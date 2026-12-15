@@ -3633,17 +3633,18 @@ async function openSaveNow(save, name, job) {
   resetWindowMasks();  // the new house's windows ask for theirs again (from the worker's cache)
   // Locations are in metres × interiorScale (older saves use 100, i.e. centimetres; newer ones 1).
   cur = {save, name, own: false, handle: null, unit: 1 / (save.interiorScale || 1)}; updateTitle(); $('pick').textContent = 'Click an item to select it.';
-  const shellReq = requestShell(save);  // the room: it needs no item list
+  const shellReq = requestShell(save);  // the house itself (walls, floors, doors…): it needs no item list
   if (!catalog) { $('stat').textContent = 'Loading the item list…'; await loadCatalog(); }
   const items = saveItems(save.interiorFurniture);
   const urls = [...new Set(items.map(modelKey))];
-  let done = 0;
+  let done = 0, shellDone = 0;
   const status = () => {
     $('stat').textContent = done < urls.length ? `Loading models ${done}/${urls.length}…` : `${objs.length} items, ${urls.length} different models`;
     job(done < urls.length ? `Loading models ${done} of ${urls.length}…` : 'Building the house…');
-    if (seq === openSeq) boot.step('house', 'run', ...(done < urls.length ? [done, urls.length] : ['the room']));
+    if (seq === openSeq) boot.step('house', 'run', done + shellDone, urls.length + 1);  // (the house itself is one more)
   };
   status();
+  shellReq.then(() => { shellDone = 1; if (seq === openSeq) status(); }, () => {});
   await Promise.all(urls.map(u => proto(u).then(p => { done++; status(); if (p && seq === openSeq) compileModel(p); })));
   if (seq !== openSeq) return;  // another save was opened meanwhile
 
@@ -6572,7 +6573,7 @@ addEventListener('beforeunload', e => { if (together.hosting) { e.preventDefault
 // a shader or freezes a frame.
 boot.startup = true;
 let startDone; const started = new Promise(r => { startDone = r; });  // (a friend's house that comes after the start gave up on it waits for it: together.js)
-const startScreen = boot.open('Getting everything ready', [['game', 'Game folder'], ['list', 'Item list', 2], ['house', 'House', 4], ['chara', 'Characters', 2], ['shaders', 'Lighting', 4], ['tex', 'Textures', 2]], true);
+const startScreen = boot.open('Getting everything ready', [['game', 'Game folder'], ['list', 'Item list', 2], ['house', 'House', 4], ['chara', 'Characters and minions', 2], ['shaders', 'Lighting', 4], ['tex', 'Textures', 2]], true);
 try {
   boot.step('game', 'run');
   await connectGame();

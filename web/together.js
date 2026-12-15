@@ -87,7 +87,7 @@ export function createTogether(api) {
 
   // ---------- the panel ----------
   const panel = $('together');
-  const show = open => { panel.hidden = !open; $('togBtn').classList.toggle('on', open); if (open) { render(); $('togNote').hidden = true; } };
+  const show = open => { panel.hidden = !open; $('togBtn').classList.toggle('on', open); if (open) { api.closeSettings(); render(); $('togNote').hidden = true; } };
   $('togBtn').onclick = e => { e.currentTarget.blur(); show(panel.hidden); };
   addEventListener('pointerdown', e => { if (!panel.hidden && !panel.contains(e.target) && !$('togBtn').contains(e.target) && !$('togNote').contains(e.target)) show(false); }, true);
   addEventListener('keydown', e => { if (e.key === 'Escape' && !panel.hidden) { show(false); e.stopImmediatePropagation(); } }, true);
@@ -1162,6 +1162,8 @@ export function createTogether(api) {
     /** A guest in the host's house (or getting back in): not one still joining, or whose join failed. */
     get inHouse() { return s.role === 'guest' && (s.synced || !!s.lost || s.had); },
     noteAgain,
+    /** Opens or closes the panel (Settings lies in the same place). */
+    showPanel: show,
     /** Where the others' characters stand (their feet); flying, the floor spot they'd stand on at that eye height. */
     feet: () => [...s.people.values()].filter(p => p.pose).map(({pose: {f, c}}) => f ?? [c[0], c[1] - 1.6, c[2]]),
     /** Everyone's names in the picture now (the page keeps its outlines off them). */

@@ -77,13 +77,13 @@ cached in the browser for that game version; after a game patch the cache starts
 Walk through the house as your own character from the game, any race, with your face, hair, height and colours:
 
 1. In the game, on the character selection screen, right-click your character and choose **Save Appearance Data**.
-2. In PlotPlanner, open **Settings**, and under Character choose **Load your own character…** (or drop the file onto
-   the page). The files are in `Documents\My Games\FINAL FANTASY XIV - A Realm Reborn`, named `FFXIV_CHARA_01.dat` and
+2. In PlotPlanner, open **Settings**, **Character** and choose **Load your own character…** (or drop the file onto the
+   page). The files are in `Documents\My Games\FINAL FANTASY XIV - A Realm Reborn`, named `FFXIV_CHARA_01.dat` and
    so on (on Linux with XIVLauncher: `~/.xlcore/ffxivConfig`, a hidden folder). You can load several and switch between
    them.
 
-The file has your character's appearance but not the gear: pick an outfit in Settings. First person looks from your
-character's own eye height. Your characters stay in your browser; in Together, your friends see the character you walk
+The file has your character's appearance but not the gear: pick an outfit in the same tab. First person looks from
+your character's own eye height. Your characters stay in your browser; in Together, your friends see the character you walk
 as, but not the comment you saved with the file.
 
 ## Controls

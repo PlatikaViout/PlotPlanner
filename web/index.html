@@ -10,15 +10,19 @@ body{overflow:hidden;background:#17181b}
 canvas{display:block}
 [hidden]{display:none!important}
 /* Top toolbar, docks and status bar: solid, square, flush with the window edges. */
-#top{position:fixed;inset:0 0 auto 0;height:var(--top);display:flex;align-items:center;gap:.6rem;padding:0 .6rem;background:var(--chrome);border-bottom:1px solid var(--line);z-index:5}
+#top{position:fixed;inset:0 0 auto 0;height:var(--top);display:flex;align-items:center;gap:.45rem;padding:0 .6rem;background:var(--chrome);border-bottom:1px solid var(--line);z-index:5}
 #brand{font-weight:700;letter-spacing:.02em;color:var(--accent);white-space:nowrap}
-#title{color:var(--bs-secondary-color);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22vw}
+#title{color:var(--bs-secondary-color);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:22vw}
+#top .btn,#editRow,.tsep{flex:none} #top .btn{white-space:nowrap}  /* (only the house's name gives way) */
 .tsep{width:1px;height:24px;background:var(--line)}
-.btn-tool{--bs-btn-padding-y:.2rem;--bs-btn-padding-x:.55rem;--bs-btn-font-size:.82rem;--bs-btn-color:var(--bs-body-color);--bs-btn-bg:transparent;--bs-btn-border-color:transparent;
+.btn-tool{--bs-btn-padding-y:.2rem;--bs-btn-padding-x:.55rem;--bs-btn-font-size:.82rem;--bs-btn-color:var(--bs-body-color);--bs-btn-bg:transparent;--bs-btn-border-color:var(--line);
+  --bs-btn-disabled-color:var(--bs-body-color);--bs-btn-disabled-border-color:var(--line);
   --bs-btn-hover-color:#fff;--bs-btn-hover-bg:var(--chrome-2);--bs-btn-hover-border-color:var(--line);
   --bs-btn-active-color:var(--accent-ink);--bs-btn-active-bg:var(--accent);--bs-btn-active-border-color:var(--accent)}
-.btn-tool i{width:1.1em;text-align:center} .btn-tool .lbl{margin-left:.35rem}
-@media (max-width:1250px){#top .btn-tool .lbl{display:none}}
+#top .btn-tool,#charaList .btn-tool{--bs-btn-border-color:transparent;--bs-btn-disabled-border-color:transparent}
+.btn-tool i{min-width:1.1em;text-align:center} .btn-tool .lbl{margin-left:.35rem}
+.btn-group>.btn{flex:1 1 0} .btn-group>.btn.on{z-index:1}
+@media (max-width:1399px){#top .btn-tool .lbl{display:none}}
 .btn.on,.btn.on:hover,.btn.on:focus-visible{color:var(--bs-btn-active-color);background-color:var(--bs-btn-active-bg);border-color:var(--bs-btn-active-border-color)}
 .dock{position:fixed;top:var(--top);bottom:var(--foot);width:var(--dock);background:var(--chrome);display:flex;flex-direction:column;z-index:4}
 #side{left:0;border-right:1px solid var(--line);overflow-y:auto}
@@ -28,15 +32,29 @@ canvas{display:block}
 .hgrid{display:grid;grid-template-columns:auto 1fr;gap:.3rem .5rem;align-items:center} .hgrid label{color:var(--bs-secondary-color)}
 .form-select,.form-control{background-color:var(--chrome-2);border-color:var(--line)}
 .form-select:focus,.form-control:focus{border-color:var(--accent);box-shadow:none}
-#hLevels{display:flex;margin:.6rem 0 .5rem} #hLevels .btn{flex:1;border-color:var(--line);white-space:nowrap;--bs-btn-padding-x:.3rem}
-#expoRow label{display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%} #expoRow .form-range{flex:1} #expoRow label>span{flex:none;width:6.2rem} #lightMore{color:var(--accent);text-decoration:none} #lightMore:hover{text-decoration:underline}
-.form-range::-webkit-slider-thumb{background:var(--accent)} .form-range::-moz-range-thumb{background:var(--accent)}
+#hLevels{display:flex;margin:.6rem 0 .5rem} #hLevels .btn{white-space:nowrap;--bs-btn-padding-x:.3rem}
+#expoRow label{display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%} #expoRow .form-range{flex:1} #expoRow label>span{flex:none;width:6.2rem}
+/* Switches and sliders in the theme's colour (Bootstrap's are blue), and a mark for where the keyboard is.
+   (-webkit- and -moz- apart: one selector a browser doesn't know voids the whole rule.) */
+.form-range::-webkit-slider-thumb,.form-range::-webkit-slider-thumb:active{background:var(--accent)}
+.form-range::-moz-range-thumb,.form-range::-moz-range-thumb:active{background:var(--accent)}
+.form-range:focus::-webkit-slider-thumb{box-shadow:none}
+.form-range:focus::-moz-range-thumb{box-shadow:none}
+.form-check{min-height:0;margin:.55rem 0 0} h6+.form-check{margin-top:0}
+.form-check-input:focus{border-color:var(--bs-border-color);box-shadow:none}
+.form-check-input:checked{background-color:var(--accent);border-color:var(--accent)}
+[data-bs-theme=dark] .form-switch .form-check-input:not(:checked):not(:focus),.form-switch .form-check-input:focus{--bs-form-switch-bg:url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='%23adb5bd'/%3e%3c/svg%3e")}
+.form-switch .form-check-input:checked{--bs-form-switch-bg:url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='%2317181b'/%3e%3c/svg%3e")}
+.btn:focus-visible,.tab:focus-visible,#themes button:focus-visible,summary:focus-visible{outline:2px solid var(--bs-body-color);outline-offset:-2px;box-shadow:none}
+.form-check-input:focus-visible,.form-range:focus-visible{outline:2px solid var(--bs-body-color);outline-offset:2px}
+::-webkit-scrollbar{width:10px;height:10px} ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-thumb{background:#4d515a padding-box;border:2px solid transparent;border-radius:5px} ::-webkit-scrollbar-thumb:hover{background-color:#6b707a}
+@supports not selector(::-webkit-scrollbar){*{scrollbar-width:thin;scrollbar-color:#4d515a transparent}}
 #dyeNow{display:inline-block;width:.9rem;height:.9rem;vertical-align:-.15rem;margin-right:.35rem;box-shadow:0 0 0 1px #000}
-#dyeRow .btn-tool{border-color:var(--line)}
 #posGrid{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:.3rem .45rem;align-items:center} #posGrid label{color:var(--bs-secondary-color)}
 #stage{position:fixed;inset:var(--top) 0 var(--foot) 0;z-index:3;cursor:grab;user-select:none;-webkit-user-select:none} #stage:active{cursor:grabbing}
 #pvBar{position:absolute;top:.6rem;left:50%;transform:translateX(-50%);display:flex;gap:.3rem;align-items:center;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);padding:.3rem .4rem;cursor:default;width:38rem;max-width:calc(100% - 2 * var(--dock) - 2rem)}
-#pvBar .btn-tool{border-color:var(--line)} #pvName{flex:1 1 0;min-width:0;padding:0 .5rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #pvInfo{flex:none;width:14rem;text-align:right;font-variant-numeric:tabular-nums;color:var(--bs-secondary-color);font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:.3rem}
+#pvName{flex:1 1 0;min-width:0;padding:0 .5rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #pvInfo{flex:none;width:14rem;text-align:right;font-variant-numeric:tabular-nums;color:var(--bs-secondary-color);font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:.3rem}
 /* The bar keeps one width whatever the item, so its arrows stay put under the mouse; nothing in the preview selects as text (a drag that started selecting stopped turning the view). */
 #posGrid input{padding:.1rem .35rem;font-variant-numeric:tabular-nums}
 #dyes{display:grid;grid-template-columns:repeat(12,1fr);gap:2px;margin-top:.5rem}
@@ -51,11 +69,13 @@ canvas{display:block}
 .fold{position:absolute;top:.4rem;width:22px;height:22px;border:0;padding:0;background:none;color:var(--bs-secondary-color);z-index:1}
 .fold:hover{color:#fff} #sideHide{right:.4rem} #listHide{right:.4rem;top:.45rem}
 .dock.closed{width:30px;overflow:hidden} .dock.closed > :not(.fold){display:none!important} .dock.closed .fold{left:4px;right:auto}
+/* the left panel scrolls as a whole: its arrow stays in view */
+.dock:not(.closed)>#sideHide{position:sticky;flex:none;align-self:flex-end;margin:0 .4rem -22px 0;z-index:2;background:var(--chrome)}
 #listHead{display:flex;align-items:stretch;border-bottom:1px solid var(--line);padding-right:30px}
 #listHead .tab{flex:1;border:0;background:none;color:var(--bs-secondary-color);padding:.45rem 0;font-size:.82rem;border-bottom:2px solid transparent}
 #listHead .tab.on{color:var(--bs-body-color);border-bottom-color:var(--accent)}
 #filter{margin:.5rem .6rem .4rem;width:auto}
-#cats{display:flex;flex-wrap:wrap;gap:.25rem;padding:0 .6rem .45rem} #cats .btn{border-color:var(--line)}
+#cats{display:flex;flex-wrap:wrap;gap:.25rem;padding:0 .6rem .45rem}
 #items{overflow-y:auto;flex:1;min-height:0}
 #items div{padding:.15rem .6rem;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #items div:hover{background:var(--chrome-2)} #items div.sel{background:var(--accent);color:var(--accent-ink)}
@@ -74,8 +94,7 @@ canvas{display:block}
 #gameDlg{position:fixed;inset:0;background:#0009;display:flex;align-items:center;justify-content:center;z-index:10}
 #gameDlg .box{max-width:560px;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);padding:1.2rem 1.4rem}
 #gameDlg code{color:var(--bs-body-color);word-break:break-word}
-#gameDlg .btn-primary{--bs-btn-bg:var(--accent);--bs-btn-border-color:var(--accent);--bs-btn-color:var(--accent-ink);--bs-btn-hover-bg:var(--accent-hover);--bs-btn-hover-border-color:var(--accent-hover);--bs-btn-hover-color:var(--accent-ink)}
-#gameDlg .btn-tool{border-color:var(--line)}
+#gameDlg .btn-primary{--bs-btn-bg:var(--accent);--bs-btn-border-color:var(--accent);--bs-btn-color:var(--accent-ink);--bs-btn-hover-bg:var(--accent-hover);--bs-btn-hover-border-color:var(--accent-hover);--bs-btn-hover-color:var(--accent-ink);--bs-btn-active-bg:var(--accent-hover);--bs-btn-active-border-color:var(--accent-hover);--bs-btn-active-color:var(--accent-ink);--bs-btn-disabled-bg:var(--accent);--bs-btn-disabled-border-color:var(--accent);--bs-btn-disabled-color:var(--accent-ink)}
 /* The loading screen: everything a house needs, loaded and prepared before you're let in (boot, below). */
 #boot{position:fixed;inset:0;background:#17181b;display:flex;align-items:center;justify-content:center;z-index:9;transition:opacity .3s}
 #boot.out{opacity:0;pointer-events:none}
@@ -91,42 +110,52 @@ canvas{display:block}
 #bootSteps li .what{flex:1} #bootSteps li .n{font-variant-numeric:tabular-nums;font-size:.8rem}
 #boot .bar{height:4px;background:var(--chrome-2)} #bootBar{height:100%;width:0;background:var(--accent);transition:width .25s}
 #bootName{margin:0 0 1rem;padding:.7rem .8rem .8rem;border:1px solid var(--line);border-left:3px solid var(--accent)} #bootName[hidden]{display:none}
-#bootName label{font-size:.82rem;margin-bottom:.35rem} #bootName .btn{min-width:3.6rem;border-color:var(--line)} #bootName.wait .btn{background:var(--accent);color:var(--accent-ink)}
+#bootName label{font-size:.82rem;margin-bottom:.35rem} #bootName .btn{min-width:3.6rem} #bootName.wait .btn{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 #bootNote{font-size:.78rem;color:var(--bs-secondary-color);margin-top:.7rem;min-height:1.1em}
 #bootGfx{width:280px;flex:none;border-left:1px solid var(--line);padding-left:1.4rem}
-#bootGfx h6{font-size:.85rem;font-weight:600;margin:0 0 .55rem} #bootGfx h6 i{color:var(--accent);width:1.2em;margin-right:.3rem;text-align:center}
-#bootGfx .set-label{font-size:.78rem;color:var(--bs-secondary-color);margin:.6rem 0 .3rem} #bootGfx h6+.set-label{margin-top:0}
 #bootGfx .later{font-size:.75rem;color:var(--bs-secondary-color);margin-top:.8rem}
 @media (max-width:760px){#boot .box{flex-direction:column} #bootGfx{width:auto;border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:1rem}}
-#settings{position:fixed;top:calc(var(--top) + 4px);right:.5rem;width:300px;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);
-  padding:.7rem .8rem .8rem;z-index:8;box-shadow:0 8px 24px #0008}
-#together{position:fixed;top:calc(var(--top) + 4px);right:.5rem;width:300px;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);
-  padding:.7rem .8rem .8rem;z-index:8;box-shadow:0 8px 24px #0008}
+/* Settings and Together lie over the list, from the toolbar to the status bar; with the list folded they're as tall as what they hold. */
+#settings,#together{position:fixed;top:var(--top);right:0;width:var(--dock);max-height:calc(100vh - var(--top) - var(--foot));background:var(--chrome);border:solid var(--line);border-width:0 0 1px 1px;z-index:8}
+#list:not(.closed)~#settings,#list:not(.closed)~#together{bottom:var(--foot);border-bottom:0}
+#settings{display:flex;flex-direction:column} #together{padding:.7rem .8rem .8rem;overflow-y:auto}
 #together h6{font-size:.85rem;font-weight:600;margin:0 0 .55rem} #together h6 i{color:var(--accent);width:1.2em;margin-right:.3rem;text-align:center}
-#together .set-label{font-size:.78rem;color:var(--bs-secondary-color);margin:.6rem 0 .3rem} #together textarea{font-size:.7rem;font-family:monospace}
+#together textarea{font-size:.7rem;font-family:monospace}
 #together .btn-link{color:var(--accent);font-size:.78rem;text-decoration:none}
 .tog-person{display:flex;align-items:center;gap:.45rem;font-size:.82rem;padding:.12rem 0} .tog-person .dot{width:.6rem;height:.6rem;border-radius:50%;flex:none}
 .tog-person .note{margin-left:auto;color:var(--bs-secondary-color);font-size:.75rem}
-.tog-person .go{--bs-btn-padding-y:0;--bs-btn-padding-x:.3rem;--bs-btn-font-size:.72rem;margin-left:.35rem;border-color:var(--line)} .tog-person .nm+.note:empty+.go{margin-left:auto}
+.tog-person .go{--bs-btn-padding-y:0;--bs-btn-padding-x:.3rem;--bs-btn-font-size:.72rem;margin-left:.35rem} .tog-person .nm+.note:empty+.go{margin-left:auto}
 /* While you're in a session the Together button says so, with how many are in it (red while reconnecting). */
 #togBtn.live:not(.on){color:var(--accent)} #togBtn.live.lost:not(.on){color:#e8806a} #togBtn .cnt{font-size:.7rem;font-weight:700;margin-left:.3rem} #togBtn .cnt:empty{display:none}
 /* A short notice there while the Together panel is closed: someone joined or left, the connection dropped. */
 #togNote{position:fixed;top:calc(var(--top) + 4px);right:.5rem;max-width:300px;z-index:8;background:var(--chrome);border:1px solid var(--line);
   border-left:3px solid var(--accent);padding:.45rem .7rem;font-size:.8rem;box-shadow:0 8px 24px #0008;cursor:pointer} #togNote.bad{border-left-color:#e8806a} #togNote[hidden]{display:none}
-#togWarn{color:#e8c46a}
+#togStat.text-danger{color:#e8806a!important} #togWarn{color:#e8c46a}
 /* The friend's house closed while you were in it: said until you close it. */
 #togEnd{position:fixed;top:calc(var(--top) + 18px);left:50%;transform:translateX(-50%);width:min(430px,calc(100vw - 1rem));z-index:8;background:var(--chrome);border:1px solid var(--line);
   border-top:3px solid #e8806a;padding:.9rem 1rem 1rem;box-shadow:0 8px 24px #0008} #togEnd[hidden]{display:none}
 #togEnd h6{font-size:.95rem;font-weight:600;margin:0 0 .4rem} #togEnd h6 i{color:#e8806a;margin-right:.45rem} #togEnd p{font-size:.85rem;margin:0 0 .8rem}
-#togEnd .btn{--bs-btn-padding-y:.25rem;--bs-btn-font-size:.82rem;border-color:var(--line)}
-#setTabs{display:flex;border-bottom:1px solid var(--line);margin:-.2rem -.8rem .7rem}
-#setTabs .tab{flex:1;border:0;background:none;color:var(--bs-secondary-color);padding:.35rem 0;font-size:.82rem;border-bottom:2px solid transparent}
-#setTabs .tab.on{color:var(--bs-body-color);border-bottom-color:var(--accent)}
-#setBody{max-height:calc(100vh - var(--top) - 5rem);overflow:auto;margin-right:-.4rem;padding-right:.4rem}
-#settings label:has(.form-range){display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%;font-size:.8rem} #settings .form-range{flex:1} #settings label:has(.form-range)>span{flex:none;width:6.2rem}
-#settings h6{font-size:.85rem;font-weight:600;margin:0 0 .55rem} #settings .set-label{font-size:.78rem;color:var(--bs-secondary-color);margin:.6rem 0 .3rem} #settings h6+.set-label{margin-top:0} #settings h6 i{color:var(--accent);width:1.2em;margin-right:.3rem;text-align:center}
-#charaOwn{max-height:10.5rem;overflow:auto;margin-top:.35rem;border:1px solid var(--line)} #charaOwn>div{display:flex} #charaOwn .btn:first-child{flex:1 1 0;min-width:0;display:flex;gap:.5rem;align-items:baseline;text-align:left} #charaOwn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #charaOwn small{margin-left:auto;flex:none;font-size:.72rem;opacity:.7}
-.chara-note{font-size:.75rem;color:var(--bs-secondary-color);margin-top:.35rem} .chara-note:empty{display:none}
+#togEnd .btn{--bs-btn-padding-y:.25rem;--bs-btn-font-size:.82rem}
+#setTabs{display:flex;flex:none;border-bottom:1px solid var(--line)}
+#setTabs .tab{flex:1 1 auto;border:0;background:none;color:var(--bs-secondary-color);padding:.45rem .2rem;font-size:.82rem;border-bottom:2px solid transparent}
+#setTabs .tab:hover{color:var(--bs-body-color)} #setTabs .tab.on{color:var(--bs-body-color);border-bottom-color:var(--accent)}
+#setBody{flex:0 1 auto;min-height:0;overflow:hidden auto;scrollbar-gutter:stable;padding:.8rem} @supports selector(::-webkit-scrollbar){#setBody{padding-right:calc(.8rem - 10px)}}
+/* What the panes and Together share. (The Graphics pane is on the loading screen too: so no rules by #settings here.) */
+.set-pane h6{font-size:.85rem;font-weight:600;margin:1.15rem 0 .5rem} .set-pane>h6:first-child,.set-note[hidden]+h6{margin-top:0} .set-pane h6 i{color:var(--accent);width:1.2em;margin-right:.3rem;text-align:center}
+.set-label{font-size:.78rem;color:var(--bs-secondary-color);margin:.6rem 0 .3rem} h6+.set-label{margin-top:0}
+.set-note{font-size:.75rem;color:var(--bs-secondary-color);margin-top:.4rem} .set-note:empty{display:none} .set-note:first-child{margin-top:0}
+.set-note summary,#litOn,#lightMore{color:var(--accent);text-decoration:none} .set-note summary:hover,#litOn:hover,#lightMore:hover{text-decoration:underline}
+.set-note summary{width:fit-content} #litOn{font-size:inherit;vertical-align:baseline} .set-note ol{padding-left:1.1rem;margin:.35rem 0} .set-note b{font-weight:600;color:var(--bs-body-color)}
+.set-pane label:has(.form-range){display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%;font-size:.8rem} .set-pane .form-range{flex:1} .set-pane label:has(.form-range)>span{flex:none;width:6.2rem}
+#lightReset{margin-top:.6rem}
+/* The characters: only their list scrolls, the outfit and minion below stay in view. */
+#setBody:has([data-pane="chara"]:not([hidden])){display:flex;flex-direction:column;padding-bottom:0} .set-pane[data-pane="chara"]>:last-child{padding-bottom:.8rem}
+.set-pane[data-pane="chara"]{display:flex;flex-direction:column;min-height:0} .set-pane[data-pane="chara"]>*{flex:none}
+#charaList{flex:0 1 auto;min-height:3.64rem;max-height:30rem;overflow-y:auto;border:1px solid var(--line)} #charaOwn>div{display:flex}
+#charaList [data-chara],#charaOwn .btn:first-child{display:flex;gap:.5rem;align-items:baseline;width:100%;min-width:0;text-align:left;border-radius:0} #charaOwn .btn:first-child{flex:1 1 0}
+#charaList span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #charaList small{margin-left:auto;flex:none;font-size:.72rem;opacity:.7}
+#charaList:has(#charaOwn>div){min-height:5.4rem} #charaList:has(#charaOwn>div) [data-chara]{width:calc(100% - 2rem)} #charaOwn .btn:last-child{flex:none;width:2rem;--bs-btn-padding-x:0;--bs-btn-color:var(--bs-secondary-color)}
+#charaLoad{margin-top:.5rem} #charaLoad i{margin-right:.45rem}
 #themes{display:grid;grid-template-columns:repeat(4,1fr);gap:.35rem}
 #themes button{border:1px solid transparent;background:none;color:var(--bs-secondary-color);font-size:.72rem;padding:.35rem .1rem .25rem;border-radius:2px;line-height:1.2}
 #themes button:hover{background:var(--chrome-2);color:var(--bs-body-color)} #themes button.on{border-color:var(--line);background:var(--chrome-2);color:var(--bs-body-color)}
@@ -149,15 +178,15 @@ canvas{display:block}
   <input id="file" type="file" accept=".json" hidden><span class="tsep"></span>
   <span id="editRow" class="d-flex gap-1">
   <button id="tMove" class="btn btn-tool on" title="Move mode: drag the arrows to move the selected item (G)"><i class="fa-solid fa-up-down-left-right"></i><span class="lbl">Move</span></button>
-  <button id="tRot" class="btn btn-tool" title="Rotate mode: drag the ring to turn the selected item (R)"><i class="fa-solid fa-rotate"></i><span class="lbl">Rotate</span></button>
+  <button id="tRot" class="btn btn-tool" title="Rotate mode: drag the ring to turn the selected item (R)"><i class="fa-solid fa-rotate"></i><span class="lbl">Rotate</span></button><span class="tsep align-self-center mx-1"></span>
   <button id="snap" class="btn btn-tool" title="Snap on or off: move in 10 cm steps and turn in 15° steps on the house grid (X)"><i class="fa-solid fa-border-all"></i><span class="lbl">Snap</span></button>
   <button id="float" class="btn btn-tool" title="Settle on or off: items let go close to the floor or a wall settle onto it, as in MakePlace (H)"><i class="fa-solid fa-arrows-down-to-line"></i><span class="lbl">Settle</span></button></span>
   <span class="tsep"></span>
   <button id="walk" class="btn btn-tool" title="Walk mode: walk around the house with gravity (F)"><i class="fa-solid fa-person-walking"></i><span class="lbl">Walk</span></button>
   <button id="lit" class="btn btn-tool" title="In-game lighting on or off (L)"><i class="fa-regular fa-lightbulb"></i><span class="lbl">Lighting</span></button>
   <button id="pvBtn" class="btn btn-tool" title="Preview: look at items one at a time, on their own (P)"><i class="fa-regular fa-eye"></i><span class="lbl">Preview</span></button>
-  <button id="togBtn" class="btn btn-tool" title="Together: edit this house with friends, each in their own browser"><i class="fa-solid fa-user-group"></i><span class="lbl">Together</span><span class="cnt"></span></button>
-  <button id="helpBtn" class="btn btn-tool ms-auto" title="Show the controls"><i class="fa-regular fa-circle-question"></i><span class="lbl">Controls</span></button>
+  <button id="togBtn" class="btn btn-tool ms-auto" title="Together: edit this house with friends, each in their own browser"><i class="fa-solid fa-user-group"></i><span class="lbl">Together</span><span class="cnt"></span></button>
+  <button id="helpBtn" class="btn btn-tool" title="Show the controls"><i class="fa-regular fa-circle-question"></i><span class="lbl">Controls</span></button>
   <button id="setBtn" class="btn btn-tool" title="Settings"><i class="fa-solid fa-gear"></i><span class="lbl">Settings</span></button>
 </header>
 <aside id="side" class="dock"><button id="sideHide" class="fold" title="Hide the panel"><i class="fa-solid fa-chevron-left"></i></button>
@@ -196,63 +225,66 @@ canvas{display:block}
   <button id="pvPlace" class="btn btn-tool btn-sm" title="Place this item in the house (Enter)"><i class="fa-solid fa-plus"></i> Place</button>
   <button id="pvClose" class="btn btn-tool btn-sm" title="Back to the house (Esc)"><i class="fa-solid fa-xmark"></i></button></div></div>
 <footer id="foot"><span id="stat">Loading…</span><span id="pick">Click an item to select it.</span><span id="fps" title="Frames per second. &quot;Idle&quot;: nothing is happening, so the view is only drawn a few times a second">– fps</span><span>Game version <span id="gameVer">–</span> · <button id="gameBtn" title="Use a different game folder">change folder</button></span></footer>
-<div id="settings" hidden><div id="setTabs"><button class="tab on" data-tab="general">General</button><button class="tab" data-tab="gfx">Graphics</button><button class="tab" data-tab="light">Lighting</button></div><div id="setBody"><div class="set-pane" data-pane="general"><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes"></div>
-<h6 class="mt-3"><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
+<div id="settings" hidden><div id="setTabs" role="tablist" aria-label="Settings"><button class="tab" role="tab" data-tab="general">General</button><button class="tab" role="tab" data-tab="chara">Character</button><button class="tab" role="tab" data-tab="gfx">Graphics</button><button class="tab" role="tab" data-tab="light">Lighting</button></div><div id="setBody">
+<div class="set-pane" role="tabpanel" aria-label="General" data-pane="general"><h6><i class="fa-solid fa-palette"></i>Theme</h6><div id="themes" role="group" aria-label="Theme"></div>
+<h6><i class="fa-solid fa-person-walking"></i>Walk mode</h6>
 <div class="set-label">View</div>
-<div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
-<div class="set-label">Character</div>
-<div class="btn-group w-100"><button data-chara="miqote" class="btn btn-tool btn-sm" title="Moon, a Miqo'te. Unless you pick a character, you start as Moon; in a friend's house (Together) you're the character your friend isn't, so you and your friend look different.">Miqo'te</button><button data-chara="aura" class="btn btn-tool btn-sm" title="An Au Ra. Unless you pick a character, you're the Au Ra in the house of a friend who plays the Miqo'te (Together), so you and your friend look different.">Au Ra</button></div>
-<button id="charaLoad" class="btn btn-tool btn-sm w-100 mt-1" title="Use your own character from the game, or several. In the game, on the character selection screen, right-click your character and choose Save Appearance Data. Then pick the file here: it's in Documents\My Games\FINAL FANTASY XIV - A Realm Reborn, named FFXIV_CHARA_01.dat and so on. The file has face, hair and body, not the gear. Your characters stay in this browser; in Together, friends see the character you walk as."><i class="fa-solid fa-user-plus me-1"></i>Load your own character…</button><input id="charaFile" type="file" accept=".dat" multiple hidden>
-<div id="charaOwn" hidden></div><div id="charaNote" class="chara-note"></div>
-<div id="charaHint" class="chara-note">In the game, on the character selection screen: right-click your character, Save Appearance Data. The file is then in Documents, My Games, FINAL FANTASY XIV - A Realm Reborn (on Linux with XIVLauncher: ~/.xlcore/ffxivConfig, a hidden folder).</div>
-<div class="set-label">Outfit</div>
-<div class="btn-group w-100"><button data-outfit="pyjamas" class="btn btn-tool btn-sm" title="Chocobo pyjama shirt and, for women, a hair ribbon. Unless you pick an outfit, Moon wears the pyjamas.">Pyjamas</button><button data-outfit="casual" class="btn btn-tool btn-sm" title="A white jacket over a black top, shorts and sneakers. Unless you pick an outfit, the Au Ra and your own characters wear the casual clothes.">Casual</button></div>
-<div class="set-label">Minion (what friends see while you fly)</div>
-<div class="btn-group w-100" title="What your friends see while you fly (Together); while you walk, they see your character. Unless you pick a minion, the Gaelikitten goes with Moon and your own characters, the Starbird with the Au Ra; in a friend's house, your own character has the minion your friend hasn't."><button data-minion="gaelikitten" class="btn btn-tool btn-sm">Gaelikitten</button><button data-minion="starbird" class="btn btn-tool btn-sm">Starbird</button></div>
+<div class="btn-group w-100" role="group" aria-label="View"><button id="view1" class="btn btn-tool btn-sm" title="Look through your character's eyes (V switches)">First person</button><button id="view3" class="btn btn-tool btn-sm" title="See your character from behind (V switches)">Third person</button></div>
 <div class="set-label">Movement type</div>
-<div class="btn-group w-100"><button id="moveStd" class="btn btn-tool btn-sm" title="The game's default: W and S run forward and back up, A and D turn (or strafe while you hold the right mouse button), Q and E strafe. Holding the right button turns your character to where the camera looks; dragging with the left button looks around without turning your character.">Standard</button><button id="moveLegacy" class="btn btn-tool btn-sm" title="Your character runs the way you press, relative to the camera, and turns to face that way: S runs toward the camera, A and D run across the screen.">Legacy</button></div>
-<div class="form-check form-switch mt-2 small"><input id="keepIn" class="form-check-input" type="checkbox"><label class="form-check-label" for="keepIn" title="Walking, jumping or falling out of the house puts you back inside. Turn this setting off to walk on items built outside the walls (nightclubs and other out-of-bounds builds).">Keep me inside the house</label></div>
-<div class="form-check form-switch mt-1 small"><input id="autorunKeys" class="form-check-input" type="checkbox"><label class="form-check-label" for="autorunKeys" title="As in the game: the middle mouse button or Num Lock keeps you running forward until you press it again (or W or S). Turn autorun off if you click the middle button by accident.">Autorun (middle mouse button, Num Lock)</label></div>
-</div><div class="set-pane" data-pane="gfx" hidden><h6><i class="fa-solid fa-gauge-high"></i>Frame rate limit</h6>
-<div id="fpsCaps" class="btn-group w-100" title="Fewer frames per second keep the computer cooler and quieter"></div>
-<div class="form-check form-switch mt-2 small"><input id="autoRes" class="form-check-input" type="checkbox"><label class="form-check-label" for="autoRes" title="When the graphics card can't keep up with the frame rate limit, the 3D view is drawn at a lower resolution (down to half), and back up when there's room. Menus and text stay sharp.">Dynamic resolution</label></div>
-<h6 class="mt-3"><i class="fa-regular fa-image"></i>Textures</h6>
-<div class="set-label">Texture size</div>
-<div id="texSizes" class="btn-group w-100"></div>
-<div class="form-check form-switch mt-2 small"><input id="ssao" class="form-check-input" type="checkbox"><label class="form-check-label" for="ssao" title="Soft shade where things meet: in corners, where furniture stands on the floor, under a character's chin and between arm and body, as in game. Costs some speed on a slower graphics card.">Ambient occlusion (SSAO)</label></div>
-<div class="form-check form-switch mt-2 small"><input id="texSharp" class="form-check-input" type="checkbox"><label class="form-check-label" for="texSharp" title="Floors and walls stretching away from you stay crisp into the distance instead of blurring. Costs a little speed on a slower graphics card.">Anisotropic filtering</label></div>
-<div id="texStat" class="small text-body-secondary"></div>
-<h6 class="mt-3"><i class="fa-solid fa-circle-half-stroke"></i>Shadows</h6>
+<div class="btn-group w-100" role="group" aria-label="Movement type"><button id="moveStd" class="btn btn-tool btn-sm" title="The game's default. W and S run forward and back up. Hold the right mouse button to turn your character with the camera; A and D then strafe.">Standard</button><button id="moveLegacy" class="btn btn-tool btn-sm" title="Seen from the camera: W runs away from the camera, S toward the camera, A and D across the screen.">Legacy</button></div>
+<div id="moveNote" class="set-note"></div>
+<div class="form-check form-switch small"><input id="keepIn" class="form-check-input" type="checkbox"><label class="form-check-label" for="keepIn" title="Walk, jump or fall out of the house and you're put back inside. Turn this setting off to walk on items built outside the walls (nightclubs and other out-of-bounds builds).">Keep me inside the house</label></div>
+<div class="form-check form-switch small"><input id="autorunKeys" class="form-check-input" type="checkbox"><label class="form-check-label" for="autorunKeys" title="Press to keep running forward; press again, or W or S, to stop. Turn autorun off if you click the middle button by accident.">Autorun (middle mouse button, Num Lock)</label></div></div>
+<div class="set-pane" role="tabpanel" aria-label="Character" data-pane="chara" hidden><div id="charaList" role="group" aria-label="Character"><button data-chara="miqote" class="btn btn-tool btn-sm" title="Moon. In your own house you start as Moon until you pick a character."><span>Miqo'te</span><small>built in</small></button><button data-chara="aura" class="btn btn-tool btn-sm" title="Until you pick a character, you're the Au Ra in a friend's house, or Moon if your friend plays the Au Ra."><span>Au Ra</span><small>built in</small></button><div id="charaOwn"></div></div>
+<button id="charaLoad" class="btn btn-tool btn-sm w-100" title="Pick one or more character files saved by the game. Your characters stay in this browser; in Together, friends see the character you walk as."><i class="fa-solid fa-user-plus"></i>Load your own character…</button><input id="charaFile" type="file" accept=".dat" multiple hidden>
+<div id="charaNote" class="set-note"></div>
+<details id="charaHint" class="set-note"><summary>How to get the character file</summary><ol><li>In the game, on the character selection screen, right-click your character and choose <b>Save Appearance Data</b>.</li><li>Load the file here: FFXIV_CHARA_01.dat or similar, in <b>Documents\My Games\FINAL FANTASY XIV - A Realm Reborn</b> (on Linux with XIVLauncher: ~/.xlcore/ffxivConfig, a hidden folder).</li></ol>The file has the face, hair and body, not the gear.</details>
+<h6><i class="fa-solid fa-shirt"></i>Outfit</h6>
+<div class="btn-group w-100" role="group" aria-label="Outfit"><button data-outfit="pyjamas" class="btn btn-tool btn-sm" title="Chocobo pyjama shirt and, for women, a hair ribbon. Moon wears the pyjamas until you pick an outfit.">Pyjamas</button><button data-outfit="casual" class="btn btn-tool btn-sm" title="White jacket over a black top, shorts and sneakers. Everyone but Moon wears the casual clothes until you pick an outfit.">Casual</button></div>
+<h6><i class="fa-solid fa-paw"></i>Minion</h6>
+<div class="btn-group w-100" role="group" aria-label="Minion" title="Until you pick a minion, your minion can change with your character and in a friend's house."><button data-minion="gaelikitten" class="btn btn-tool btn-sm">Gaelikitten</button><button data-minion="starbird" class="btn btn-tool btn-sm">Starbird</button></div>
+<div class="set-note">In Together, friends see your minion while you fly.</div></div>
+<div class="set-pane" role="tabpanel" aria-label="Graphics" data-pane="gfx" hidden><h6><i class="fa-solid fa-gauge-high"></i>Frame rate limit</h6>
+<div id="fpsCaps" class="btn-group w-100" role="group" aria-label="Frame rate limit" title="Fewer frames per second keep the computer cooler and quieter"></div>
+<div class="form-check form-switch small"><input id="autoRes" class="form-check-input" type="checkbox"><label class="form-check-label" for="autoRes" title="When the graphics card can't keep up with the frame rate limit, the 3D view is drawn at a lower resolution (down to half), and back up when there's room. Menus and text stay sharp.">Dynamic resolution</label></div>
+<h6><i class="fa-regular fa-image"></i>Textures</h6>
+<div id="texSizes" class="btn-group w-100" role="group" aria-label="Texture size"></div>
+<div class="form-check form-switch small"><input id="texSharp" class="form-check-input" type="checkbox"><label class="form-check-label" for="texSharp" title="Floors and walls stretching away from you stay crisp into the distance instead of blurring. Costs a little speed on a slower graphics card.">Anisotropic filtering</label></div>
+<div id="texStat" class="set-note"></div>
+<h6><i class="fa-solid fa-circle-half-stroke"></i>Shadows and effects</h6>
 <div class="form-check form-switch small"><input id="shadowsOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="shadowsOn" title="With Lighting on, the lamps and (by day) windows that light your view most cast shadows, as in the game. Turn the shadows off on a slower computer.">Lamps and windows cast shadows</label></div>
-<h6 class="mt-3"><i class="fa-solid fa-fire"></i>Effects</h6>
-<div class="form-check form-switch small"><input id="fxOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxOn" title="Flames on candles and fireplaces, running water on waterfalls and fountains, glows: the game's effects, animated. Off: the view can rest when nothing happens.">Flames, water and glows</label></div></div><div class="set-pane" data-pane="light" hidden><h6><i class="fa-regular fa-lightbulb"></i>Light levels</h6>
-<label title="The house's ceiling lights, like the in-game light level. Brightness sets the Room level; double-click to go back to the level Brightness gives."><span>Room <b id="roomLvlV"></b></span><input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
-<label title="Lamps and glowing parts of furniture. Double-click to reset."><span>Furniture <b id="furnLvlV"></b></span><input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
-<label title="Ambient light: the room's even fill, which stands in for light bouncing around. It follows the Room level as in the game (a tenth stays with the room lights off); this slider scales the ambient light. Raising the slider brightens shadows and dark corners while lit surfaces barely change. Double-click to reset."><span>Ambient <b id="ambLvlV"></b></span><input id="ambLvl" class="form-range" type="range" min="0" max="4" step="0.05" value="1"></label>
-<label title="Colour of the light: right is warmer (more golden), left cooler (bluer). 0 is the game's own colours. Double-click to reset."><span>Warmth <b id="warmLvlV"></b></span><input id="warmLvl" class="form-range" type="range" min="-1" max="1" step="0.05" value="0"></label>
-<h6 class="mt-3"><i class="fa-solid fa-sliders"></i>Tone</h6>
-<label title="Exposure: overall brightness, in stops (each doubles or halves the light)"><span>Exposure <b id="toneExpoV"></b></span><input id="toneExpo" class="form-range" type="range" min="-2" max="2" step="0.05" value="0"></label>
-<label title="Contrast: spread between darks and brights, about middle grey"><span>Contrast <b id="toneConV"></b></span><input id="toneCon" class="form-range" type="range" min="-0.5" max="0.5" step="0.01" value="0"></label>
-<label title="Saturation: strength of colour; left toward grey"><span>Saturation <b id="toneSatV"></b></span><input id="toneSat" class="form-range" type="range" min="-1" max="1" step="0.02" value="0"></label>
-<label title="Gamma: lifts or deepens the darks and mid-tones, leaving black and white in place; right is darker"><span>Gamma <b id="toneGamV"></b></span><input id="toneGam" class="form-range" type="range" min="-0.4" max="0.4" step="0.01" value="0"></label>
-<label title="Highlight roll-off: how much bright light is compressed before it reaches white. Left (none) keeps the most dynamic range, as the game's screenshots have; right compresses the brights for a flatter picture"><span>Highlights <b id="toneHlV"></b></span><input id="toneHl" class="form-range" type="range" min="0" max="1" step="0.02" value="0"></label>
-<button id="lightReset" class="btn btn-tool btn-sm w-100 mt-2" title="Every lighting value back to what Brightness and the defaults give">Reset to defaults</button></div></div></div>
+<div class="form-check form-switch small"><input id="ssao" class="form-check-input" type="checkbox"><label class="form-check-label" for="ssao" title="Soft shade where things meet: in corners, where furniture stands on the floor, under a character's chin and between arm and body, as in game. Costs some speed on a slower graphics card.">Ambient occlusion (SSAO)</label></div>
+<div class="form-check form-switch small"><input id="fxOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxOn" title="Flames on candles and fireplaces, running water on waterfalls and fountains, glows: the game's effects, animated. Off: the view can rest when nothing happens.">Flames, water and glows</label></div></div>
+<div class="set-pane" role="tabpanel" aria-label="Lighting" data-pane="light" hidden><div id="litNote" class="set-note" hidden>Lighting is off, so these sliders change nothing. <button id="litOn" class="btn btn-link btn-sm p-0">Turn Lighting on</button></div>
+<h6><i class="fa-regular fa-lightbulb"></i>Light levels</h6>
+<label title="The house's ceiling lights, like the in-game light level. Brightness in the left panel sets the Room level too."><span>Room <b id="roomLvlV"></b></span><input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
+<label title="Lamps and glowing parts of furniture"><span>Furniture <b id="furnLvlV"></b></span><input id="furnLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
+<label title="The soft light that reaches everywhere. Right: brighter shadows and dark corners, while lit surfaces barely change. Ambient follows the Room level, as in the game."><span>Ambient <b id="ambLvlV"></b></span><input id="ambLvl" class="form-range" type="range" min="0" max="4" step="0.05" value="1"></label>
+<label title="Colour of the light: right is warmer (more golden), left cooler (bluer). 0 is the game's own colours."><span>Warmth <b id="warmLvlV"></b></span><input id="warmLvl" class="form-range" type="range" min="-1" max="1" step="0.05" value="0"></label>
+<h6><i class="fa-solid fa-sliders"></i>Tone</h6>
+<label title="Brightness of the whole picture"><span>Exposure <b id="toneExpoV"></b></span><input id="toneExpo" class="form-range" type="range" min="-2" max="2" step="0.05" value="0"></label>
+<label title="Difference between dark and bright"><span>Contrast <b id="toneConV"></b></span><input id="toneCon" class="form-range" type="range" min="-0.5" max="0.5" step="0.01" value="0"></label>
+<label title="Strength of the colours. Left: greyer."><span>Saturation <b id="toneSatV"></b></span><input id="toneSat" class="form-range" type="range" min="-1" max="1" step="0.02" value="0"></label>
+<label title="Darks and mid-tones; black and white stay as they are. Right: darker, left: lighter."><span>Gamma <b id="toneGamV"></b></span><input id="toneGam" class="form-range" type="range" min="-0.4" max="0.4" step="0.01" value="0"></label>
+<label title="Right: softer bright spots and a flatter picture. 0: bright as in the game."><span>Highlights <b id="toneHlV"></b></span><input id="toneHl" class="form-range" type="range" min="0" max="1" step="0.02" value="0"></label>
+<div class="set-note">Double-click a slider to reset that slider.</div>
+<button id="lightReset" class="btn btn-tool btn-sm w-100" title="Room goes back to what Brightness in the left panel gives, every other slider to its default">Reset all lighting</button></div></div></div>
 <div id="together" hidden><h6><i class="fa-solid fa-user-group"></i>Together</h6>
-<div class="set-label">Your name</div><input id="togName" class="form-control form-control-sm" maxlength="24" placeholder="Shown over your character">
-<div id="togIdle"><p class="small text-body-secondary mt-2 mb-2">Edit this house with friends, each in their own browser. They need PlotPlanner and their own game folder too. The house goes straight from your browser to theirs, or encrypted through a relay where a network doesn't allow a direct connection.</p>
-<button id="togHost" class="btn btn-tool btn-sm w-100" title="Share the house you have open: you get an invite link to send"><i class="fa-solid fa-share-nodes me-1"></i>Share this house</button>
-<div class="set-label">Join a friend</div>
+<label class="set-label d-block" for="togName">Your name</label><input id="togName" class="form-control form-control-sm" maxlength="24" placeholder="Shown over your character">
+<div id="togIdle"><p class="small text-body-secondary mt-2 mb-2">Edit this house with friends, each in their own browser. Your friends need the game installed too.</p>
+<button id="togHost" class="btn btn-tool btn-sm w-100" title="Share the house you have open: you get an invite link to send. The house goes straight from your browser to your friends' browsers, or encrypted through a relay where a network doesn't allow a direct connection."><i class="fa-solid fa-share-nodes me-1"></i>Share this house</button>
+<label class="set-label d-block" for="togJoinCode">Join a friend</label>
 <div class="d-flex gap-1"><input id="togJoinCode" class="form-control form-control-sm" placeholder="Invite link or code"><button id="togJoinBtn" class="btn btn-tool btn-sm">Join</button></div>
 <div id="togBack" hidden><div class="set-label">Before you joined</div><button id="togBackBtn" class="btn btn-tool btn-sm w-100" title="Your unsaved work, as you left it to join a friend"><i class="fa-solid fa-house me-1"></i>Back to <span id="togBackName"></span></button></div></div>
-<div id="togOn" hidden><div id="togInviteRow"><div class="set-label">Invite link</div>
+<div id="togOn" hidden><div id="togInviteRow"><label class="set-label d-block" for="togLink">Invite link</label>
 <div class="d-flex gap-1"><input id="togLink" class="form-control form-control-sm" readonly><button id="togCopy" class="btn btn-tool btn-sm" title="Copy the link">Copy</button></div></div>
-<div id="togHereRow"><div class="set-label">Here now</div><div id="togPeople"></div></div>
 <button id="togManualBtn" class="btn btn-link btn-sm p-0 mt-1" title="Without the connection server: you and your friend copy a code to each other">Invite with a code instead</button>
+<div id="togManualBox" hidden><p id="togManualText" class="small mt-2 mb-1"></p><textarea id="togCode" class="form-control form-control-sm" rows="3" readonly aria-label="Your code"></textarea>
+<div id="togAnswerRow" hidden><textarea id="togAnswer" class="form-control form-control-sm mt-1" rows="3" placeholder="Paste your friend's code here" aria-label="Your friend's code"></textarea><button id="togAnswerBtn" class="btn btn-tool btn-sm w-100 mt-1">Connect</button></div></div>
+<div id="togHereRow"><div class="set-label">Here now</div><div id="togPeople"></div></div>
 <button id="togRetry" class="btn btn-tool btn-sm w-100 mt-2" hidden>Try again</button>
 <button id="togLeave" class="btn btn-tool btn-sm w-100 mt-2">Leave</button></div>
-<div id="togManualBox" hidden><p id="togManualText" class="small mt-2 mb-1"></p><textarea id="togCode" class="form-control form-control-sm" rows="3" readonly></textarea>
-<div id="togAnswerRow" hidden><textarea id="togAnswer" class="form-control form-control-sm mt-1" rows="3" placeholder="Paste your friend's code here"></textarea><button id="togAnswerBtn" class="btn btn-tool btn-sm w-100 mt-1">Connect</button></div></div>
-<div id="togStat" class="small text-body-secondary mt-2"></div><div id="togWarn" class="small mt-1" hidden></div></div>
+<div id="togStat" class="small text-body-secondary mt-2" role="status"></div><div id="togWarn" class="small mt-1" hidden></div></div>
 <div id="togNote" hidden role="status" aria-live="polite" title="Click for the Together panel"></div>
 <div id="togEnd" hidden role="alert"><h6><i class="fa-solid fa-door-closed"></i><span id="togEndTitle"></span></h6><p id="togEndText"></p>
 <div class="d-flex flex-wrap gap-2"><button id="togEndSave" class="btn btn-tool btn-sm"><i class="fa-regular fa-floppy-disk me-1"></i>Save the copy</button><button id="togEndBack" class="btn btn-tool btn-sm" title="Your unsaved work, as you left it to join a friend"><i class="fa-solid fa-house me-1"></i>Back to <span id="togEndBackName"></span></button><button id="togEndOk" class="btn btn-tool btn-sm ms-auto">Stay here</button></div></div>
@@ -365,7 +397,14 @@ const FLY_HELP = [
 showKeys(FLY_HELP);
 $('keysBox').hidden = localStorage.getItem('help') === '0';  // shown until turned off
 $('helpBtn').classList.toggle('on', !$('keysBox').hidden);
-$('helpBtn').onclick = e => { e.currentTarget.blur(); const k = $('keysBox'); k.hidden = !k.hidden; localStorage.setItem('help', k.hidden ? '0' : '1'); e.currentTarget.classList.toggle('on', !k.hidden); };
+$('helpBtn').onclick = e => {
+  e.currentTarget.blur();
+  const k = $('keysBox'), side = $('side'), at = k.getBoundingClientRect(), box = side.getBoundingClientRect();
+  // The controls are the last section of the left panel: folded or scrolled away, they're brought into view, not hidden.
+  const seen = !k.hidden && !side.classList.contains('closed') && at.top < box.bottom - 60 && at.bottom > box.top + 60;
+  k.hidden = seen; localStorage.setItem('help', seen ? '0' : '1'); e.currentTarget.classList.toggle('on', !seen);
+  if (!seen) { showSide(true); k.scrollIntoView({block: 'start'}); }
+};
 
 // Loading indicator: a pill under the toolbar while anything is loading or being prepared. busy(text) shows it and
 // gives back a function that takes that job off again; the newest job's text is shown.
@@ -2739,7 +2778,7 @@ function applyLighting() {
   renderer.toneMappingExposure = lit ? (gm ? - GAME_EXPOSURE : EXPOSURE) : 1;  // negative: the game's tone curve
   LAMPS.warmth = lit ? +$('warmLvl').value : 0;
   LAMPS.charaFill.setScalar(lit && gm ? CHARA_FILL : 0); LAMPS.charaSpec = lit && gm ? CHARA_SPEC : 0;
-  $('lit').classList.toggle('on', lit); $('expoRow').hidden = !lit;
+  $('lit').classList.toggle('on', lit); $('expoRow').hidden = !lit; $('litNote').hidden = lit;
 }
 function setupGameLight(l, room) {
   const g = l.userData.game || {}; // raw game values from the glb (KHR_lights_punctual extras)
@@ -2811,6 +2850,7 @@ $('bright').oninput = () => {
   for (const id of Object.keys(LIGHT_DARK)) { $(id).value = brightAt(id); $(id).oninput(); }
 };
 $('lightReset').onclick = () => { for (const id of [...Object.keys(LIGHT_DARK), ...Object.keys(LIGHT_DEFAULTS)]) $(id).ondblclick(); };
+$('litOn').onclick = () => toggleLit();
 $('lightMore').onclick = e => { e.currentTarget.blur(); showSettings(true); setTab('light'); };
 function toggleLit() { lit = !lit; localStorage.setItem('lit', lit ? '1' : '0'); applyLighting(); tintStrength(); }
 
@@ -3726,7 +3766,7 @@ async function newDesign(atStart = false) {
   cur.isNew = true; cur.named = !!n;
   if (atStart) return;
   edited = true; updateTitle();  // unsaved until it has a name
-  showSide(true);  // pick size, style, floors first
+  showSide(true); $('side').scrollTop = 0;  // pick size, style, floors first
 }
 $('newBtn').onclick = e => { e.currentTarget.blur(); newDesign(); };
 
@@ -4063,7 +4103,7 @@ let moveType = localStorage.getItem('moveType') === 'legacy' ? 'legacy' : 'stand
 const TURN_RATE = 2 * Math.PI / 3;  // rad/s (120°/s), A and D in Standard: by eye
 const _mf = new THREE.Vector3(), _mr = new THREE.Vector3();
 addEventListener('keydown', e => {
-  if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+  if (e.target.closest?.('input, select, textarea')) return;  // typing (into Together's code box too)
   if (boot.on) return;  // the loading screen covers the page: its shortcuts too (walking, undoing, deleting...)
   if (pv.on) return previewKey(e);
   if (e.code === 'KeyP' && !e.repeat && !e.ctrlKey && !e.metaKey) return togglePreview();
@@ -4307,7 +4347,7 @@ const chara = {root: null, mixer: null, actions: {}, cur: null, loading: null, k
                size: {eye: 1.39, top: 1.52}};  // how tall it stands (charaSizes), until it's read: as Moon
 function setView(v) {
   view = v; localStorage.setItem('walkView', v);
-  $('view1').classList.toggle('on', v === 'first'); $('view3').classList.toggle('on', v === 'third');
+  lightUp($('view1'), v === 'first'); lightUp($('view3'), v === 'third');
   needCharacter();
   if (walking && v === 'first') cam.position.set(player.feet.x, player.viewY + viewUp(), player.feet.z);
   showCharacter();
@@ -4529,12 +4569,12 @@ function charaChanged() {
 function needCharacter() { if (walking && (view === 'third' || !charaSizes.has(JSON.stringify(charaSpec())))) loadCharacter(); }
 const pickChara = key => { localStorage.setItem('chara', key); charaNote(''); charaChanged(); showCharaPick(); };
 /** What loading characters came to, under their list and in the status bar; '' takes it back (the bar as it was before). */
-let statWas = '';
-function charaNote(text) {
-  const stat = $('stat'), note = $('charaNote');
-  if (note.textContent && stat.textContent === note.textContent) stat.textContent = statWas;
-  if (text) { statWas = stat.textContent; stat.textContent = text; }
-  note.textContent = text;
+let statWas = '', statNote = '';
+function charaNote(text, inBar = text) {
+  const stat = $('stat');
+  if (statNote && stat.textContent === statNote) stat.textContent = statWas;
+  if (inBar) { statWas = stat.textContent; stat.textContent = inBar; }
+  statNote = inBar; $('charaNote').textContent = text;
 }
 /** Appearance files saved by the game, as your own characters: one of them is worn at once, several are listed to pick from. */
 async function loadCharas(files) {
@@ -4553,21 +4593,25 @@ async function loadCharas(files) {
   const third = view === 'third', how = walking ? third ? '' : ' Third person (V) shows your character.'
     : third ? ' Walk (F) to see your character.' : ' Walk (F) in third person (V) to see your character.';
   if (got.length === 1) say.push(`Your character is now ${got[0].name}.${how}`);
-  else if (got.length) say.push(`${got.length} characters loaded: pick one in the list${$('charaOwn').checkVisibility() ? '' : ' (Settings, General, Character)'}.`);
+  else if (got.length) say.push(`${got.length} characters loaded: pick one in the list.`);
   if (bad.length) say.push(`PlotPlanner can't read ${bad.length === 1 ? bad[0] : `${bad.length} of the files`} as a character. The game's character files are named FFXIV_CHARA_01.dat and so on.`);
-  charaNote(say.join(' '));
-  if (got.length === 1) $('charaOwn').querySelector('.on')?.scrollIntoView({block: 'nearest'});
+  const text = say.join(' ');
+  charaNote(text, $('charaOwn').checkVisibility() ? text : text.replace('in the list.', 'in Settings, Character.'));
+  if (got.length === 1) showPicked();
 }
 function saveCharas() {
   try { localStorage.setItem('ownCharas', JSON.stringify(ownCharas)); return true; } catch (e) { console.warn(e); return false; }
 }
+/** The character picked, scrolled into view in the list. */
+function showPicked() { $('charaList').querySelector('.on')?.scrollIntoView({block: 'nearest'}); }
+let hadOwn = null;
 function showCharaPick() {
-  for (const b of document.querySelectorAll('[data-chara]')) b.classList.toggle('on', b.dataset.chara === charaPick());
-  $('charaHint').hidden = !!ownCharas.length; $('charaOwn').hidden = !ownCharas.length;
+  for (const b of document.querySelectorAll('[data-chara]')) lightUp(b, b.dataset.chara === charaPick());
+  if (hadOwn !== !!ownCharas.length) { hadOwn = !!ownCharas.length; $('charaHint').open = !hadOwn; }  // how to get the file: open until you have a character of your own
   $('charaOwn').replaceChildren(...ownCharas.map(c => {
     const key = ownKey(c), row = document.createElement('div'), pick = document.createElement('button'), off = document.createElement('button');
     const clan = document.createElement('small'); clan.textContent = `${CLANS[c.customize[4]]} ${c.customize[1] ? '♀' : '♂'}`;
-    pick.className = 'btn btn-tool btn-sm'; pick.classList.toggle('on', key === charaPick());
+    pick.className = 'btn btn-tool btn-sm'; pick.title = c.name; lightUp(pick, key === charaPick());
     pick.append(Object.assign(document.createElement('span'), {textContent: c.name}), clan);
     pick.onclick = () => pickChara(key);
     off.className = 'btn btn-tool btn-sm'; off.title = `Take ${c.name} off this list. The game's file stays.`; off.ariaLabel = off.title;
@@ -4579,8 +4623,8 @@ function showCharaPick() {
     };
     row.append(pick, off); return row;
   }));
-  for (const b of document.querySelectorAll('[data-outfit]')) b.classList.toggle('on', b.dataset.outfit === outfitPick());
-  for (const b of document.querySelectorAll('[data-minion]')) b.classList.toggle('on', b.dataset.minion === minionPick());
+  for (const b of document.querySelectorAll('[data-outfit]')) lightUp(b, b.dataset.outfit === outfitPick());
+  for (const b of document.querySelectorAll('[data-minion]')) lightUp(b, b.dataset.minion === minionPick());
 }
 /** The move animation for a step `moved` at `speed`: in Standard, backing up and strafing have their own. */
 function moveAnim(moved, speed) {
@@ -4707,7 +4751,8 @@ $('view1').onclick = e => { e.currentTarget.blur(); setView('first'); };
 $('view3').onclick = e => { e.currentTarget.blur(); setView('third'); };
 function setMoveType(t) {
   moveType = t; localStorage.setItem('moveType', t);
-  $('moveStd').classList.toggle('on', t === 'standard'); $('moveLegacy').classList.toggle('on', t === 'legacy');
+  lightUp($('moveStd'), t === 'standard'); lightUp($('moveLegacy'), t === 'legacy');
+  $('moveNote').textContent = t === 'legacy' ? 'Your character runs the way you press.' : 'A and D turn your character, Q and E strafe.';
   if (walking) { player.heading = chara.yaw ?? fly.yaw + Math.PI; if (!pv.on) showKeys(walkHelp()); }
 }
 setMoveType(moveType);
@@ -5006,6 +5051,7 @@ let edited = false;
 function markEdited() { edited = true; updateTitle(); keepDraft(); }
 function updateTitle() {
   $('title').textContent = (edited ? '• ' : '') + (cur.name || '');
+  $('title').title = cur.name || '';
   document.title = (cur.name ? (edited ? '• ' : '') + cur.name + ' – ' : '') + 'PlotPlanner';
 }
 // Leaving or reloading with unsaved changes asks first (browsers show their own wording).
@@ -5070,7 +5116,7 @@ function detach(o) {
   m.list.splice(index, 1);
   if (m.parent) meta.get(m.parent).attached.splice(meta.get(m.parent).attached.indexOf(o), 1);
   for (const x of fam) { root.remove(x); removeColliders(x); }
-  objs = objs.filter(x => !gone.has(x)); listLater ? listSoon() : renderList();
+  objs = objs.filter(x => !gone.has(x)); listLater ? listSoon() : placedChanged();
   const lights = []; for (const x of fam) x.traverse(l => l.isLight && lights.push(l));
   for (const l of lights) gameLights.splice(gameLights.indexOf(l), 1);
   return index;
@@ -5082,7 +5128,7 @@ function attach(o, index) {
   m.list.splice(index < 0 ? m.list.length : Math.min(index, m.list.length), 0, m.entry);
   if (m.parent) meta.get(m.parent).attached.push(o);
   for (const x of fam) { root.add(x); objs.push(x); addColliders(x); x.traverse(l => l.isLight && gameLights.push(l)); }
-  applyLighting(); listLater ? listSoon() : renderList();
+  applyLighting(); listLater ? listSoon() : placedChanged();
 }
 function deleteSelected() {
   if (!sel) return;
@@ -5229,6 +5275,8 @@ function renderList() {
   $('count').textContent = q ? `(${rowOf.size} of ${n})` : `(${n})`;
   markRows();
 }
+/** Items added, taken away or dyed: the Placed list again. (Over the catalog only the count: the catalog jumped to its top.) */
+function placedChanged() { if (listMode === 'placed') renderList(); else $('count').textContent = `(${objs.length})`; }
 /** What friends have selected: a stripe in their colour down the left of its row. */
 let markedRows = [];
 function markRows() {
@@ -5269,7 +5317,7 @@ function renderCatalog() {
   for (const b of $('cats').children) b.classList.toggle('on', +b.dataset.cat === catFilter);
   const list = catalogList.filter(f => (!catFilter || f.category === catFilter) && (!q || f.name.toLowerCase().includes(q)));
   box.textContent = ''; box.scrollTop = 0; iconSeen.disconnect();
-  listShown = list;
+  listShown = list; $('count').textContent = `(${objs.length})`;
   let shown = 0;
   const more = () => {
     for (const f of list.slice(shown, shown + CATALOG_PAGE)) {
@@ -5489,7 +5537,7 @@ function dyeItem(o, hex) {
     o.userData.color = v || undefined;
     showDyeOn(o, v ? v.slice(0, 6) : null);
     if (sel === o) { showDye(); $('pick').textContent = describe(o); }
-    renderList(); markListSelection();
+    placedChanged(); markListSelection();
   };
   apply(after);
   record({undo: () => apply(before), redo: () => apply(after), items: [o]});
@@ -5523,12 +5571,14 @@ function showDye() {
   for (const sw of $('dyes').children) sw.classList.toggle('on', sw.dataset.color === c);
 }
 // ---------- Settings: the accent colour ----------
+/** One of several choices: lit when picked, and said so to screen readers. */
+function lightUp(b, on) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
 const THEMES = [['Gold', '#d0a04c', '#1b1610'], ['Jade', '#3fb8a3', '#062b25'], ['Aether', '#5fb4e8', '#08202e'], ['Lavender', '#a594f0', '#1a1533'],
                 ['Terracotta', '#e07a5f', '#2a120b'], ['Sage', '#93c26f', '#17240d'], ['Rose', '#e0789b', '#2e0f1a'], ['Ember', '#f08a3c', '#2b1404']];
 function setAccent([name, color, ink]) {
   document.documentElement.style.setProperty('--accent', color); document.documentElement.style.setProperty('--accent-ink', ink);
   localStorage.setItem('accent', JSON.stringify([color, ink]));
-  for (const b of $('themes').children) b.classList.toggle('on', b.dataset.color === color);
+  for (const b of $('themes').children) lightUp(b, b.dataset.color === color);
 }
 for (const t of THEMES) {
   const b = document.createElement('button'), dot = document.createElement('span');
@@ -5537,16 +5587,38 @@ for (const t of THEMES) {
   $('themes').append(b);
 }
 { const now = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toLowerCase();
-  for (const b of $('themes').children) b.classList.toggle('on', b.dataset.color === now); }
+  for (const b of $('themes').children) lightUp(b, b.dataset.color === now); }
 function setTab(tab) {
-  document.querySelectorAll('#setTabs .tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  for (const b of setTabs) { const on = b.dataset.tab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }
   document.querySelectorAll('#settings .set-pane').forEach(p => { p.hidden = p.dataset.pane !== tab; });
   localStorage.setItem('setTab', tab);
+  if (tab === 'chara') showPicked();
 }
-document.querySelectorAll('#setTabs .tab').forEach(b => { b.onclick = () => setTab(b.dataset.tab); });
+const setTabs = [...document.querySelectorAll('#setTabs .tab')];
+// Clicked with the mouse (detail is 0 from the keyboard), a tab and the help's line give the keys back to the house.
+for (const b of setTabs) b.onclick = e => { if (e.detail) b.blur(); setTab(b.dataset.tab); };
+$('charaHint').querySelector('summary').onclick = e => { if (e.detail) e.currentTarget.blur(); };
+$('setTabs').onkeydown = e => {  // the arrow keys go through the tabs
+  const step = {ArrowLeft: -1, ArrowRight: 1}[e.code], i = setTabs.indexOf(e.target);
+  if (!step || i < 0) return;
+  const b = setTabs[(i + step + setTabs.length) % setTabs.length];
+  setTab(b.dataset.tab); b.focus(); e.preventDefault(); e.stopPropagation();
+};
 setTab(localStorage.getItem('setTab') ?? 'general');
-function showSettings(open) { $('settings').hidden = !open; $('setBtn').classList.toggle('on', open); }
-$('setBtn').onclick = e => { e.currentTarget.blur(); showSettings($('settings').hidden); };
+function showSettings(open) {
+  $('settings').hidden = !open; $('setBtn').classList.toggle('on', open); $('setBtn').setAttribute('aria-expanded', open);
+  if (open) { showPicked(); together?.showPanel(false); }  // (the Together panel lies in the same place)
+}
+$('setBtn').onclick = e => {
+  const open = $('settings').hidden;
+  e.currentTarget.blur(); showSettings(open);
+  if (open && !e.detail) setTabs.find(b => b.classList.contains('on')).focus();  // opened with the keyboard
+};
+// A switch or slider used with the mouse, or a list where another entry is picked, gives the keys back to the house (they
+// kept them: no walking, no shortcuts).
+document.addEventListener('change', e => { if (e.target.matches('.form-check-input, .form-range, .form-select') && !e.target.matches(':focus-visible')) e.target.blur(); });
+// (a slider pressed without moving it, or double-clicked to reset it, sends no change)
+document.addEventListener('click', e => { if (e.target.matches('.form-range') && !e.target.matches(':focus-visible')) e.target.blur(); });
 addEventListener('pointerdown', e => { if (!$('settings').hidden && !$('settings').contains(e.target) && !$('setBtn').contains(e.target)) showSettings(false); }, true);
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('settings').hidden) { showSettings(false); e.stopImmediatePropagation(); } }, true);
 
@@ -5698,7 +5770,7 @@ for (const c of [0, 30, 60, 120, 144]) {
   b.onclick = () => { fps.cap = c; localStorage.setItem('fpsCap', c); markCap(); };
   $('fpsCaps').append(b);
 }
-const markCap = () => { for (const b of $('fpsCaps').children) b.classList.toggle('on', +b.dataset.cap === fps.cap); };
+const markCap = () => { for (const b of $('fpsCaps').children) lightUp(b, +b.dataset.cap === fps.cap); };
 markCap();
 for (const [size, label, tip] of TEX_SIZES) {
   const b = Object.assign(document.createElement('button'), {className: 'btn btn-tool btn-sm', textContent: label, title: tip});
@@ -5706,7 +5778,7 @@ for (const [size, label, tip] of TEX_SIZES) {
   b.onclick = () => setTexSize(size);
   $('texSizes').append(b);
 }
-const markTex = () => { for (const b of $('texSizes').children) b.classList.toggle('on', +b.dataset.size === texSize); };
+const markTex = () => { for (const b of $('texSizes').children) lightUp(b, +b.dataset.size === texSize); };
 markTex();
 /** New texture detail: the house and every item are built again (from the cache if they were built so before). */
 let texJob = Promise.resolve(), texChanges = 0;  // the last change's job (every worker told, the models built so far forgotten); how many so far
@@ -6549,12 +6621,11 @@ function showSelected() {
   if (!sel || pv.on) return;
   $('pick').textContent = describe(sel); showSettle(); showDye(); showMaterial(); showPosition(); showEffectRow();
 }
-// The item list, drawn again for a friend's changes once they've come (they come many at a time), and not over the
-// catalog (it jumped to the top).
+// The item list, drawn again for a friend's changes once they've come (they come many at a time).
 let listLater = false, listTimer = 0;
 function listSoon() {
-  if (listMode !== 'placed' || listTimer) return;
-  listTimer = setTimeout(() => { listTimer = 0; if (listMode === 'placed') renderList(); }, 150);
+  if (listTimer) return;
+  listTimer = setTimeout(() => { listTimer = 0; placedChanged(); }, 150);
 }
 /** The minion a friend flies as: theirs, or (an older version of the page doesn't say) the one that goes with their
  *  character. {spec: for buildCharacter, room, reach, top: see MINIONS}. */
@@ -6640,7 +6711,7 @@ function inView(p, up = 0.9) {
   _viewS.center.copy(p); _viewS.center.y += up; _viewS.radius = up ? 1.5 : 1.2;
   return _view.intersectsSphere(_viewS);
 }
-together = createTogether({THREE, $, scene, meta, family, charaSpec, minionPick, friendMinion, guestLook, transformOf, houseSnap, houseDiff, housePatch,
+together = createTogether({closeSettings: () => showSettings(false), THREE, $, scene, meta, family, charaSpec, minionPick, friendMinion, guestLook, transformOf, houseSnap, houseDiff, housePatch,
   get objs() { return objs; }, get cur() { return cur; }, get sel() { return sel; }, get game() { return game; },
   get gameVersion() { return $('gameVer').textContent; }, get opening() { return opening > 0; },
   starting: () => boot.startup,  // an invite pasted meanwhile waits for the start to finish (it checks then)

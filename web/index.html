@@ -3029,7 +3029,10 @@ function vfxMeshes(root) {
         masks: {value: (own.emissiveMap ? 1 : 0) + (own.emissiveMap && own.metalnessMap ? 1 : 0)},
         mask1: {value: own.emissiveMap ?? own.map}, mask2: {value: own.metalnessMap ?? own.map},
         face: {value: fx.face ?? 0}, cBorder: {value: new THREE.Vector2(...(fx.colorBorder ?? [0, 0]))},
-        c2a: {value: [!!fx.colorC2a, !!fx.masks?.[0]?.c2a, !!fx.masks?.[1]?.c2a]}, spin: {value: new THREE.Matrix3()}, pScale: {value: new THREE.Vector3(...(m.userData.vfxScale ?? [1, 1, 1]))}, useFres: {value: !!fx.fresnel},
+        // (Numbers, not true and false: an array of booleans, sent through the same helpers of three.js that compare
+        // and copy every matrix, made the browser store all of the page's matrices as general arrays, their maths three
+        // times slower: a house with effects, drawn in the first frames, ran at two thirds of its frame rate for good.)
+        c2a: {value: new THREE.Vector3(+!!fx.colorC2a, +!!fx.masks?.[0]?.c2a, +!!fx.masks?.[1]?.c2a)}, spin: {value: new THREE.Matrix3()}, pScale: {value: new THREE.Vector3(...(m.userData.vfxScale ?? [1, 1, 1]))}, useFres: {value: !!fx.fresnel},
         fresB: {value: new THREE.Vector4(1, 1, 1, 1)}, fresE: {value: new THREE.Vector4(1, 1, 1, 1)}, fresP: {value: 1},
         soft: {value: !!fx.soft}, blendMode: {value: blendKind(fx.mode)}, ...SOFT,
         softRange: {value: fx.softRange > 0 ? fx.softRange : 0.1}, tint: {value: new THREE.Vector3(...(fx.tint ?? [1, 1, 1]))}},  // the effect's own fade range (SPFR) and colour

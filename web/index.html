@@ -125,6 +125,8 @@ canvas{display:block}
 #setBody{max-height:calc(100vh - var(--top) - 5rem);overflow:auto;margin-right:-.4rem;padding-right:.4rem}
 #settings label:has(.form-range){display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%;font-size:.8rem} #settings .form-range{flex:1} #settings label:has(.form-range)>span{flex:none;width:6.2rem}
 #settings h6{font-size:.85rem;font-weight:600;margin:0 0 .55rem} #settings .set-label{font-size:.78rem;color:var(--bs-secondary-color);margin:.6rem 0 .3rem} #settings h6+.set-label{margin-top:0} #settings h6 i{color:var(--accent);width:1.2em;margin-right:.3rem;text-align:center}
+#charaOwn{max-height:10.5rem;overflow:auto;margin-top:.35rem;border:1px solid var(--line)} #charaOwn>div{display:flex} #charaOwn .btn:first-child{flex:1 1 0;min-width:0;display:flex;gap:.5rem;align-items:baseline;text-align:left} #charaOwn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #charaOwn small{margin-left:auto;flex:none;font-size:.72rem;opacity:.7}
+.chara-note{font-size:.75rem;color:var(--bs-secondary-color);margin-top:.35rem} .chara-note:empty{display:none}
 #themes{display:grid;grid-template-columns:repeat(4,1fr);gap:.35rem}
 #themes button{border:1px solid transparent;background:none;color:var(--bs-secondary-color);font-size:.72rem;padding:.35rem .1rem .25rem;border-radius:2px;line-height:1.2}
 #themes button:hover{background:var(--chrome-2);color:var(--bs-body-color)} #themes button.on{border-color:var(--line);background:var(--chrome-2);color:var(--bs-body-color)}
@@ -200,10 +202,13 @@ canvas{display:block}
 <div class="btn-group w-100"><button id="view1" class="btn btn-tool btn-sm">First person</button><button id="view3" class="btn btn-tool btn-sm">Third person</button></div>
 <div class="set-label">Character</div>
 <div class="btn-group w-100"><button data-chara="miqote" class="btn btn-tool btn-sm" title="Moon, a Miqo'te. Unless you pick a character, you start as Moon; in a friend's house (Together) you're the character your friend isn't, so you and your friend look different.">Miqo'te</button><button data-chara="aura" class="btn btn-tool btn-sm" title="An Au Ra. Unless you pick a character, you're the Au Ra in the house of a friend who plays the Miqo'te (Together), so you and your friend look different.">Au Ra</button></div>
+<button id="charaLoad" class="btn btn-tool btn-sm w-100 mt-1" title="Use your own character from the game, or several. In the game, on the character selection screen, right-click your character and choose Save Appearance Data. Then pick the file here: it's in Documents\My Games\FINAL FANTASY XIV - A Realm Reborn, named FFXIV_CHARA_01.dat and so on. The file has face, hair and body, not the gear. Your characters stay in this browser; in Together, friends see the character you walk as."><i class="fa-solid fa-user-plus me-1"></i>Load your own character…</button><input id="charaFile" type="file" accept=".dat" multiple hidden>
+<div id="charaOwn" hidden></div><div id="charaNote" class="chara-note"></div>
+<div id="charaHint" class="chara-note">In the game, on the character selection screen: right-click your character, Save Appearance Data. The file is then in Documents, My Games, FINAL FANTASY XIV - A Realm Reborn (on Linux with XIVLauncher: ~/.xlcore/ffxivConfig, a hidden folder).</div>
 <div class="set-label">Outfit</div>
-<div class="btn-group w-100"><button data-outfit="pyjamas" class="btn btn-tool btn-sm" title="Chocobo pyjama shirt and a hair ribbon. Unless you pick an outfit, the Miqo'te wears the pyjamas.">Pyjamas</button><button data-outfit="casual" class="btn btn-tool btn-sm" title="A white jacket over a black top, shorts and sneakers. Unless you pick an outfit, the Au Ra wears the casual clothes.">Casual</button></div>
+<div class="btn-group w-100"><button data-outfit="pyjamas" class="btn btn-tool btn-sm" title="Chocobo pyjama shirt and, for women, a hair ribbon. Unless you pick an outfit, Moon wears the pyjamas.">Pyjamas</button><button data-outfit="casual" class="btn btn-tool btn-sm" title="A white jacket over a black top, shorts and sneakers. Unless you pick an outfit, the Au Ra and your own characters wear the casual clothes.">Casual</button></div>
 <div class="set-label">Minion (what friends see while you fly)</div>
-<div class="btn-group w-100" title="What your friends see while you fly (Together); while you walk, they see your character. Unless you pick a minion, the Gaelikitten goes with the Miqo'te and the Starbird with the Au Ra."><button data-minion="gaelikitten" class="btn btn-tool btn-sm">Gaelikitten</button><button data-minion="starbird" class="btn btn-tool btn-sm">Starbird</button></div>
+<div class="btn-group w-100" title="What your friends see while you fly (Together); while you walk, they see your character. Unless you pick a minion, the Gaelikitten goes with Moon and your own characters, the Starbird with the Au Ra; in a friend's house, your own character has the minion your friend hasn't."><button data-minion="gaelikitten" class="btn btn-tool btn-sm">Gaelikitten</button><button data-minion="starbird" class="btn btn-tool btn-sm">Starbird</button></div>
 <div class="set-label">Movement type</div>
 <div class="btn-group w-100"><button id="moveStd" class="btn btn-tool btn-sm" title="The game's default: W and S run forward and back up, A and D turn (or strafe while you hold the right mouse button), Q and E strafe. Holding the right button turns your character to where the camera looks; dragging with the left button looks around without turning your character.">Standard</button><button id="moveLegacy" class="btn btn-tool btn-sm" title="Your character runs the way you press, relative to the camera, and turns to face that way: S runs toward the camera, A and D run across the screen.">Legacy</button></div>
 <div class="form-check form-switch mt-2 small"><input id="keepIn" class="form-check-input" type="checkbox"><label class="form-check-label" for="keepIn" title="Walking, jumping or falling out of the house puts you back inside. Turn this setting off to walk on items built outside the walls (nightclubs and other out-of-bounds builds).">Keep me inside the house</label></div>
@@ -251,7 +256,7 @@ canvas{display:block}
 <div id="togNote" hidden role="status" aria-live="polite" title="Click for the Together panel"></div>
 <div id="togEnd" hidden role="alert"><h6><i class="fa-solid fa-door-closed"></i><span id="togEndTitle"></span></h6><p id="togEndText"></p>
 <div class="d-flex flex-wrap gap-2"><button id="togEndSave" class="btn btn-tool btn-sm"><i class="fa-regular fa-floppy-disk me-1"></i>Save the copy</button><button id="togEndBack" class="btn btn-tool btn-sm" title="Your unsaved work, as you left it to join a friend"><i class="fa-solid fa-house me-1"></i>Back to <span id="togEndBackName"></span></button><button id="togEndOk" class="btn btn-tool btn-sm ms-auto">Stay here</button></div></div>
-<div id="drop">Drop a MakePlace save to open it</div>
+<div id="drop">Drop a MakePlace save, or a character saved by the game</div>
 <div id="busy" hidden role="status" aria-live="polite"><span class="spinner-border"></span><span id="busyText"></span></div>
 <div id="boot"><div class="box"><div class="main"><div class="brand">PlotPlanner</div><div id="bootTitle">Getting everything ready</div>
 <div id="bootName" hidden><label for="bootNameIn">You're joining a friend's house. Which name should they see?</label>
@@ -285,6 +290,7 @@ import {clone as cloneSkinned} from 'three/addons/utils/SkeletonUtils.js';
 import {GameClient, canKeepFolder, savedFolder, saveFolder, store} from './game/client.js';
 import {gameDirFromHandle, sourceFromFileList} from './game/folder.js';
 import {curveAt} from './game/avfx.js';
+import {readCharaDat, isCustomize, CLANS} from './game/appearance.js';
 import {createTogether} from './together.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -1326,18 +1332,20 @@ function lightAt(l, at) {
   }
   return a * (l.userData.level ?? l.userData.baseIntensity ?? l.intensity) * Math.max(l.color.r, l.color.g, l.color.b);
 }
-const CHARA_TOP = 2.2;  // the top of the tallest character and headgear, above its feet
+const CHARA_TOP = 2.6;  // the top of the tallest character, ears and headgear, above its feet
 function charaShadowStep() {
   cam.updateMatrixWorld();  // this frame's view: three.js refreshes it only inside render, after this runs
   for (let k = 0; k < CHARA_SLOTS; k++) CHARA_SH['on' + k] = 0;
   if (!lit || !chara.root?.visible || charaShadow.off) return;
-  const at = chara.root.getWorldPosition(charaShadow.at); at.y += 0.9;  // the body's middle
+  // The body's middle, and how far round it a light's picture of it reaches (its height: chara.size).
+  const {eye, top} = chara.size, mid = eye * 0.65, half = Math.max(1.25, Math.max(mid, top - mid) + 0.15);
+  const at = chara.root.getWorldPosition(charaShadow.at); at.y += mid;
   const feetY = chara.root.getWorldPosition(charaShadow.lp).y;
   const picks = [];
   // Which lights reach it: a ray from its head to the light, against the house's floors, ceilings and walls (not the
   // fixture around the light, which casts no shadow). Kept per light until it moves 0.3 m: on the stairs a floor's
   // light is still seen from below its ceiling, the next one's from above its floor, with no gap between.
-  const head = charaShadow.head.copy(chara.root.position); head.y += 1.5;
+  const head = charaShadow.head.copy(chara.root.position); head.y += Math.min(eye + 0.1, EYE - 0.05);  // (no higher than the body that walks: under any ceiling)
   if (charaShadow.seen !== collidersChanged) {
     charaShadow.seen = collidersChanged; charaShadow.reach.clear();
     charaShadow.walls = new Set(colliders.filter(c => c.m.castShadow && isIn(c.m, shell)).map(c => c.m));
@@ -1387,8 +1395,8 @@ function charaShadowStep() {
       const sc = charaShadow.slots[k].cam, tx = (k % 2) * 2048, ty = (k >> 1) * 2048;
       const lp = l.getWorldPosition(charaShadow.lp), d = lp.distanceTo(at);
       sc.position.copy(lp); sc.lookAt(at);
-      sc.near = Math.max(0.05, d - 1.4); sc.far = d + 12;  // far: its shadow on the floor and walls behind it
-      sc.fov = THREE.MathUtils.radToDeg(2 * Math.atan(1.25 / Math.max(d, 0.6))); sc.updateProjectionMatrix(); sc.updateMatrixWorld();
+      sc.near = Math.max(0.05, d - half - 0.15); sc.far = d + 12;  // far: its shadow on the floor and walls behind it
+      sc.fov = THREE.MathUtils.radToDeg(2 * Math.atan(half / Math.max(d, 0.6))); sc.updateProjectionMatrix(); sc.updateMatrixWorld();
       atlas.viewport.set(tx, ty, 2048, 2048); atlas.scissor.set(tx, ty, 2048, 2048); atlas.scissorTest = true;
       renderer.setRenderTarget(atlas); renderer.render(chara.root, sc);
       CHARA_SH['m' + k].multiplyMatrices(sc.projectionMatrix, sc.matrixWorldInverse).multiply(cam.matrixWorld);  // from view space
@@ -3887,7 +3895,10 @@ $('open').onclick = e => { e.currentTarget.blur(); $('file').click(); };
 $('file').onchange = () => { const f = $('file').files[0]; $('file').value = ''; if (f) openLocal(f); };
 addEventListener('dragover', e => { e.preventDefault(); $('drop').style.display = 'flex'; });
 addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').style.display = 'none'; });
-addEventListener('drop', e => { e.preventDefault(); $('drop').style.display = 'none'; const f = e.dataTransfer.files[0]; if (f) openLocal(f); });
+addEventListener('drop', e => { e.preventDefault(); $('drop').style.display = 'none';   const files = [...e.dataTransfer.files], charas = files.filter(f => /\.dat$/i.test(f.name)), house = files.find(f => !charas.includes(f));
+  if (charas.length && game && !boot.on) loadCharas(charas);
+  if (house) openLocal(house);
+});
 
 // ---------- Collision world: every shell + furniture mesh, BVH-accelerated, double-sided ----------
 function buildColliders() {
@@ -4025,6 +4036,7 @@ function findFloor(from) {
 
 // ---------- First-person walk mode ----------
 // A jump about 1.5 m high and 0.67 s long; the game's jump animation (jumpAir, 0.97 s) is sped up to fit it.
+// EYE: the height of the body that walks, the same for every race, as in the game (how high the view is: viewUp).
 const EYE = 1.55, RADIUS = 0.3, STEP = 0.55, GRAVITY = 27, JUMP = 9;
 // The feet stand on a disc, not a point: the floor is looked for under the middle and a ring around it, and the
 // highest floor found is stood on, so small gaps (between floor tiles, furniture, stair parts) aren't fallen into.
@@ -4040,7 +4052,7 @@ function findGround(feet, len) {
   return best;
 }
 const RUN = 4.5, WALK = 1.8;  // m/s: what the game's run and walk animations are made for
-const player = {feet: new THREE.Vector3(), vy: 0, grounded: false, jumped: false, air: new THREE.Vector3(), facing: null};
+const player = {feet: new THREE.Vector3(), vy: 0, grounded: false, jumped: false, air: new THREE.Vector3(), facing: null, duck: 0};
 const keys = {};
 let walking = false;
 // Movement type, as the game's (Character Configuration, Control Settings). Standard, its default: she moves by her
@@ -4126,7 +4138,7 @@ function toggleWalk() {
   if (walking) {
     // Walk on from right where the camera is; gravity takes over from here. A floor less than eye height
     // below the camera is stood on at once instead of fallen through.
-    const under = castFirst(cam.position, DOWN, EYE);
+    const under = castFirst(cam.position, DOWN, Math.max(EYE, chara.size.eye + 0.05));
     player.feet.copy(cam.position).setY(under ? under.point.y : cam.position.y - EYE);
     const land = under ?? castFirst(cam.position, DOWN, 60);  // (in the air: where you'll come down)
     const aside = besideFriend(land ? player.feet.clone().setY(land.point.y) : player.feet, fly.yaw + Math.PI); cam.position.add(aside); player.feet.add(aside);
@@ -4135,7 +4147,7 @@ function toggleWalk() {
     showKeys(walkHelp());
     fly.sync(); chara.yaw = player.heading = fly.yaw + Math.PI; chara.faceYaw = undefined; player.turning = 0;  // facing where the camera looks
     chara.last.copy(player.feet); chara.airTime = 0;
-    if (view === 'third') loadCharacter();
+    needCharacter();
   } else {
     fly.sync();  // keep the view: fly on from exactly where you were standing
     showKeys(FLY_HELP);
@@ -4268,7 +4280,21 @@ function walkStep(dt) {
   const lag = player.feet.y - player.viewY;
   player.viewY = Math.abs(lag) < 1e-4 ? player.feet.y : player.viewY + lag * (1 - Math.exp(-dt * (player.jumped ? 30 : 10)));
   player.viewY = THREE.MathUtils.clamp(player.viewY, player.feet.y - 0.5, player.feet.y + 0.5);
-  cam.position.set(player.feet.x, player.viewY + EYE, player.feet.z);
+  duckStep(dt);
+  cam.position.set(player.feet.x, player.viewY + viewUp(), player.feet.z);
+}
+/** How high over the feet the view is: your character's eyes (chara.size), or in third person what the camera looks at,
+ *  a little over them; lower under a ceiling it would look through (player.duck). */
+const viewUp = () => chara.size.eye * (view === 'third' ? 1.045 : 1) - player.duck;
+const _up = new THREE.Vector3();
+/** A tall character walks wherever a body of EYE fits, as in the game: how far the view comes down under a ceiling lower
+ *  than it is. Eased as far as the ceiling allows, so a beam overhead doesn't make the camera jump. */
+function duckStep(dt) {
+  const up = viewUp() + player.duck, from = EYE - 0.15;
+  const hit = up > from && castFirst(_up.set(player.feet.x, player.viewY + from, player.feet.z), UP, up - from + 0.15);
+  const to = hit ? Math.max(0, up - from - hit.dist + 0.15) : 0, d = to - player.duck;
+  player.duck = Math.abs(d) < 1e-4 ? to : player.duck + d * (1 - Math.exp(-dt * 12));
+  player.duck = Math.max(player.duck, to - 0.08);  // (a jump or a run under it is faster: never into the ceiling)
 }
 
 // ---------- Third person: the player's character, built from the game (game/chara.js) ----------
@@ -4277,12 +4303,13 @@ function walkStep(dt) {
 // closer rather than going through walls.
 let view = localStorage.getItem('walkView') ?? 'third';
 const chara = {root: null, mixer: null, actions: {}, cur: null, loading: null, key: null,
-               yaw: 0, dist: 3, airTime: 0, landing: 0, last: new THREE.Vector3()};
+               yaw: 0, dist: 3, airTime: 0, landing: 0, last: new THREE.Vector3(),
+               size: {eye: 1.39, top: 1.52}};  // how tall it stands (charaSizes), until it's read: as Moon
 function setView(v) {
   view = v; localStorage.setItem('walkView', v);
   $('view1').classList.toggle('on', v === 'first'); $('view3').classList.toggle('on', v === 'third');
-  if (walking && v === 'third') loadCharacter();
-  if (walking && v === 'first') cam.position.set(player.feet.x, player.viewY + EYE, player.feet.z);
+  needCharacter();
+  if (walking && v === 'first') cam.position.set(player.feet.x, player.viewY + viewUp(), player.feet.z);
   showCharacter();
 }
 function showCharacter() { if (chara.root) chara.root.visible = walking && view === 'third'; }
@@ -4335,6 +4362,9 @@ function prepCharacter(root) {
 // and its shaders built while drawing. All of them are read behind the loading screen and their shaders built for every
 // lighting (prepareView); those nobody wears are then let go (releaseLooks), their shaders kept, and read again from
 // the browser's cache when a friend wears one: only its textures are sent then, before it is shown (compileAdded).
+const charaSizes = new Map();  // the spec's JSON -> how high its eyes and the top of its head are, standing (chara.js extras)
+/** Your character's height, once it's known. */
+function sizeUp() { chara.size = charaSizes.get(JSON.stringify(charaSpec())) ?? chara.size; }
 const charaLooks = new Map();  // the spec's JSON -> a promise of the prepared glTF ({scene, animations, textures, used})
 function charaLook(spec) {
   const key = JSON.stringify(spec);
@@ -4344,6 +4374,8 @@ function charaLook(spec) {
       const gltf = await parseGlb(await game.character(spec));
       if (!gltf) throw new Error('no character');
       await faceDecals(gltf);
+      const size = gltf.scene.children.find(o => o.userData.eye)?.userData;
+      if (size) { charaSizes.set(key, gltf.size = {eye: size.eye, top: size.top}); sizeUp(); }
       gltf.parser = null;  // (it holds the .glb's data and copies of its images: only faceDecals needed it)
       prepCharacter(gltf.scene);
       // Its textures go to the graphics card only once it is worn (useLook): a look nobody wears never takes any room.
@@ -4377,6 +4409,7 @@ async function preloadLooks() {
   const specs = [];
   for (const c in CHARAS) for (const o in OUTFITS) specs.push({...CHARAS[c], gear: OUTFITS[o]});
   for (const minion in MINIONS) specs.push({minion});
+  if (charaPick().startsWith(OWN)) specs.push(charaSpec());  // (your own character, not the others you loaded)
   let done = 0;
   boot.step('chara', 'run', 0, specs.length);
   const looks = await Promise.all(specs.map(sp => charaLook(sp).catch(e => { console.warn('character', e); return null; })
@@ -4386,30 +4419,36 @@ async function preloadLooks() {
 }
 /** The looks nobody wears, let go once their shaders are built (not disposed: their shaders stay). */
 function releaseLooks(list) {
-  for (const [key, p] of charaLooks) p.then(g => {
-    if (!list.includes(g) || g.used || charaLooks.get(key) !== p) return;
-    charaLooks.delete(key);
-    for (const t of g.textures) { texQueue.delete(t); t.dispose(); if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap) t.image.close(); }
-    g.scene.traverse(o => { if (o.isMesh) o.geometry.dispose(); if (o.isSkinnedMesh) o.skeleton.dispose(); });  // (drawn once in prepareView)
-  }, () => {});
+  for (const [key, p] of charaLooks) p.then(g => { if (list.includes(g) && !g.used && charaLooks.get(key) === p) freeLook(key, g); }, () => {});
+}
+/** A look let go: its textures and meshes freed. Read again from the browser's cache when someone wears it again. */
+function freeLook(key, g) {
+  charaLooks.delete(key);
+  for (const t of g.textures) { texQueue.delete(t); t.dispose(); if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap) t.image.close(); }
+  g.scene.traverse(o => { if (o.isMesh) o.geometry.dispose(); if (o.isSkinnedMesh) o.skeleton.dispose(); });  // (prepareView drew it once)
+}
+/** You changed from your own character `key` to another: its look let go, unless a friend wears it. (The built-in looks
+ *  stay, at most four; of your own there may be dozens, tens of megabytes each.) */
+function dropLook(key) {
+  const p = charaLooks.get(key);
+  if (!p || Object.values(CHARAS).some(c => JSON.stringify(c.customize) === JSON.stringify(JSON.parse(key).customize))) return;
+  // (After a moment: a friend's character being made from it has it as soon as it's read, see buildCharacter.)
+  p.then(g => setTimeout(() => { if (key !== chara.key && !(g.wearers > 0) && charaLooks.get(key) === p) freeLook(key, g); }), () => {});
 }
 function loadCharacter() {
   if (chara.loading || !game) return chara.loading;
   const t0 = performance.now(), spec = charaSpec(), key = JSON.stringify(spec);
   chara.key = key;
-  const before = $('stat').textContent;  // the house's summary comes back when the character is ready
-  $('stat').textContent = 'Loading your character…';
   const job = busyStart('Loading your character…');
   const me = chara.loading = (async () => {
     const gltf = await charaLook(spec);
-    if (chara.loading !== me || key !== JSON.stringify(charaSpec())) { if (chara.loading === me) chara.loading = null; return; }  // changed while loading (built again when shown), or another load took over
+    if (chara.loading !== me || key !== JSON.stringify(charaSpec())) { if (chara.loading === me) chara.loading = null; dropLook(key); return; }  // changed while loading (built again when shown), or another load took over
     const c = useLook(gltf);
     chara.root = c.root; chara.mixer = c.mixer; chara.actions = c.actions; chara.cur = null;
     scene.add(chara.root); showCharacter();  // shown once its shaders and textures are ready (compileAdded)
     compileCharaShadow().catch(() => {});
     console.info(`Character ready in ${((performance.now() - t0) / 1000).toFixed(1)} s.`);
-    if ($('stat').textContent === 'Loading your character…') $('stat').textContent = before;
-  })().catch(e => { if (chara.loading === me) chara.loading = null; $('stat').textContent = `Couldn't load the character: ${e.message}`; console.error(e); });
+  })().catch(e => { console.error(e); if (chara.loading === me) { chara.loading = null; $('stat').textContent = `Couldn't load the character: ${e.message}`; } });
   me.finally(() => job());
   return me;
 }
@@ -4437,34 +4476,109 @@ const OWN_OUTFIT = {miqote: 'pyjamas', aura: 'casual'};
 // go (the Starbird flies a loop): not played under a lower ceiling. top: how far up the name floats.
 const MINIONS = {gaelikitten: {room: 0.6, reach: 0.65, top: 0.33}, starbird: {room: 2.1, reach: 1.45, top: 0.45}};
 const OWN_MINION = {miqote: 'gaelikitten', aura: 'starbird'};
+// Your own characters: appearances saved in the game (Save Appearance Data, files named FFXIV_CHARA_NN.dat), read by
+// game/appearance.js and kept in this browser, in the order loaded: {name, customize}. Picked as `own:` and the
+// customize bytes in hex, so the same character loaded twice is one. The name, the player's note in the file, stays here:
+// friends get the bytes and the outfit.
+const OWN = 'own:', ownKey = c => OWN + c.customize.map(b => b.toString(16).padStart(2, '0')).join('');
+function savedCharas() {
+  try { return JSON.parse(localStorage.getItem('ownCharas') ?? '[]').filter(c => c && typeof c.name === 'string' && isCustomize(c.customize)); }
+  catch { return []; }
+}
+let ownCharas = savedCharas();
+addEventListener('storage', e => { if (e.key === 'ownCharas') { ownCharas = savedCharas(); showCharaPick(); } });  // (in another tab)
 const picked = (key, list) => list[localStorage.getItem(key)] ? localStorage.getItem(key) : null;
 // Picked in Settings; never picked, Moon at home, and in a friend's house (Together) the one your host isn't, so the two
 // of you look different, each in her own outfit. You stay her after leaving it (you turned into Moon when the house
 // closed); only a join that came to nothing takes it back.
 let guestChara = null, charaBefore = null;
-const charaPick = () => picked('chara', CHARAS) ?? guestChara ?? 'miqote';
+/** The character picked as `key`. (An own one is in its key: another tab may have loaded it, or taken it off the list.) */
+function charaOf(key) {
+  if (!key?.startsWith(OWN)) return CHARAS[key];
+  const customize = (key.slice(OWN.length).match(/../g) ?? []).map(h => parseInt(h, 16));
+  return isCustomize(customize) ? {customize} : undefined;
+}
+const charaPick = () => charaOf(localStorage.getItem('chara')) ? localStorage.getItem('chara') : guestChara ?? 'miqote';
 /** Joining (`on`; then again with the host's look, once it's known), or not in after all. */
 function guestLook(on, host = null) {
+  const minion = minionPick();
   if (!on) guestChara = charaBefore;
   else if (host) guestChara = JSON.stringify(host.customize) === JSON.stringify(AURA_CHARA.customize) ? 'miqote' : 'aura';
   else { charaBefore = guestChara; guestChara ??= 'aura'; }
   charaChanged();
+  if (minionPick() !== minion) { showCharaPick(); together?.charaChanged(); }  // (your own character stays, its minion may not)
 }
-const outfitPick = () => picked('outfit', OUTFITS) ?? OWN_OUTFIT[charaPick()];
-const charaSpec = () => ({...CHARAS[charaPick()], gear: OUTFITS[outfitPick()]});
-const minionPick = () => picked('minion', MINIONS) ?? OWN_MINION[charaPick()];
+const outfitPick = () => picked('outfit', OUTFITS) ?? OWN_OUTFIT[charaPick()] ?? 'casual';
+const charaSpec = () => ({customize: charaOf(charaPick()).customize, gear: OUTFITS[outfitPick()]});
+const minionPick = () => picked('minion', MINIONS) ?? OWN_MINION[charaPick()] ?? OWN_MINION[guestChara] ?? 'gaelikitten';
 /** Your character changed (picked, or by joining someone): built again when shown, and the others see it too. */
 function charaChanged() {
-  const key = JSON.stringify(charaSpec());
-  if (chara.key === key) return;
-  if (chara.root) { scene.remove(chara.root); chara.root = null; chara.mixer = null; chara.actions = {}; chara.cur = null; }
-  chara.loading = null; chara.key = key;
-  if (walking && view === 'third') loadCharacter();
+  const key = JSON.stringify(charaSpec()), before = chara.key;
+  if (before === key) return;
+  if (chara.root) {
+    chara.root.traverse(o => { if (o.isSkinnedMesh) o.skeleton.dispose(); });
+    scene.remove(chara.root); chara.root = null; chara.mixer = null; chara.actions = {}; chara.cur = null;
+  }
+  chara.loading = null; chara.key = key; sizeUp();
+  if (before) dropLook(before);
+  needCharacter();
   together?.charaChanged();
   showCharaPick();
 }
+/** Walking, your character is loaded: shown in third person; in first, only for its height, if that isn't known yet. */
+function needCharacter() { if (walking && (view === 'third' || !charaSizes.has(JSON.stringify(charaSpec())))) loadCharacter(); }
+const pickChara = key => { localStorage.setItem('chara', key); charaNote(''); charaChanged(); showCharaPick(); };
+/** What loading characters came to, under their list and in the status bar; '' takes it back (the bar as it was before). */
+let statWas = '';
+function charaNote(text) {
+  const stat = $('stat'), note = $('charaNote');
+  if (note.textContent && stat.textContent === note.textContent) stat.textContent = statWas;
+  if (text) { statWas = stat.textContent; stat.textContent = text; }
+  note.textContent = text;
+}
+/** Appearance files saved by the game, as your own characters: one of them is worn at once, several are listed to pick from. */
+async function loadCharas(files) {
+  let got = [];
+  const bad = [], say = [];
+  for (const f of files) {
+    try {
+      const {customize, description} = readCharaDat(new Uint8Array(await f.slice(0, 4096).arrayBuffer()));
+      got.push({name: description.trim() || f.name.replace(/\.dat$/i, '').replace(/^FFXIV_CHARA_0*(\d+)/i, 'No. $1'), customize});
+    } catch (e) { console.warn(f.name, e); bad.push(f.name); }
+  }
+  got = [...new Map(got.map(c => [ownKey(c), c])).values()];  // the same appearance twice is one character
+  for (const c of got) { const same = ownCharas.find(o => ownKey(o) === ownKey(c)); if (same) same.name = c.name; else ownCharas.push(c); }
+  if (!saveCharas()) { ownCharas = savedCharas(); got = []; say.push("This browser's storage for PlotPlanner is full: no character was loaded."); }
+  if (got.length === 1) pickChara(ownKey(got[0])); else showCharaPick();
+  const third = view === 'third', how = walking ? third ? '' : ' Third person (V) shows your character.'
+    : third ? ' Walk (F) to see your character.' : ' Walk (F) in third person (V) to see your character.';
+  if (got.length === 1) say.push(`Your character is now ${got[0].name}.${how}`);
+  else if (got.length) say.push(`${got.length} characters loaded: pick one in the list${$('charaOwn').checkVisibility() ? '' : ' (Settings, General, Character)'}.`);
+  if (bad.length) say.push(`PlotPlanner can't read ${bad.length === 1 ? bad[0] : `${bad.length} of the files`} as a character. The game's character files are named FFXIV_CHARA_01.dat and so on.`);
+  charaNote(say.join(' '));
+  if (got.length === 1) $('charaOwn').querySelector('.on')?.scrollIntoView({block: 'nearest'});
+}
+function saveCharas() {
+  try { localStorage.setItem('ownCharas', JSON.stringify(ownCharas)); return true; } catch (e) { console.warn(e); return false; }
+}
 function showCharaPick() {
   for (const b of document.querySelectorAll('[data-chara]')) b.classList.toggle('on', b.dataset.chara === charaPick());
+  $('charaHint').hidden = !!ownCharas.length; $('charaOwn').hidden = !ownCharas.length;
+  $('charaOwn').replaceChildren(...ownCharas.map(c => {
+    const key = ownKey(c), row = document.createElement('div'), pick = document.createElement('button'), off = document.createElement('button');
+    const clan = document.createElement('small'); clan.textContent = `${CLANS[c.customize[4]]} ${c.customize[1] ? '♀' : '♂'}`;
+    pick.className = 'btn btn-tool btn-sm'; pick.classList.toggle('on', key === charaPick());
+    pick.append(Object.assign(document.createElement('span'), {textContent: c.name}), clan);
+    pick.onclick = () => pickChara(key);
+    off.className = 'btn btn-tool btn-sm'; off.title = `Take ${c.name} off this list. The game's file stays.`; off.ariaLabel = off.title;
+    off.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+    off.onclick = () => {
+      ownCharas = savedCharas().filter(o => ownKey(o) !== key); saveCharas();
+      if (localStorage.getItem('chara') === key) localStorage.removeItem('chara');
+      charaNote(''); charaChanged(); showCharaPick();
+    };
+    row.append(pick, off); return row;
+  }));
   for (const b of document.querySelectorAll('[data-outfit]')) b.classList.toggle('on', b.dataset.outfit === outfitPick());
   for (const b of document.querySelectorAll('[data-minion]')) b.classList.toggle('on', b.dataset.minion === minionPick());
 }
@@ -4523,7 +4637,7 @@ function thirdPerson(dt) {
   chara.root.position.copy(player.feet); chara.root.rotation.y = chara.yaw;
   lookAtSelected(dt);
   // Camera behind the head, pulled in where a wall is in the way.
-  _head.copy(player.feet); _head.y = player.viewY + 1.45;  // smoothed on stairs, like the first-person view
+  _head.copy(player.feet); _head.y = player.viewY + viewUp();  // smoothed on stairs, like the first-person view
   cam.getWorldDirection(_back).negate();
   let d = chara.dist;
   const hit = castFirst(_head, _back, d + 0.2, 0.05);
@@ -4597,11 +4711,13 @@ function setMoveType(t) {
   if (walking) { player.heading = chara.yaw ?? fly.yaw + Math.PI; if (!pv.on) showKeys(walkHelp()); }
 }
 setMoveType(moveType);
-for (const b of document.querySelectorAll('[data-chara], [data-outfit]'))
-  b.onclick = () => { b.blur(); localStorage.setItem(b.dataset.chara ? 'chara' : 'outfit', b.dataset.chara || b.dataset.outfit); charaChanged(); };
+for (const b of document.querySelectorAll('[data-chara]')) b.onclick = () => { b.blur(); pickChara(b.dataset.chara); };
+for (const b of document.querySelectorAll('[data-outfit]')) b.onclick = () => { b.blur(); localStorage.setItem('outfit', b.dataset.outfit); charaChanged(); };
 for (const b of document.querySelectorAll('[data-minion]'))
   b.onclick = () => { b.blur(); localStorage.setItem('minion', b.dataset.minion); showCharaPick(); together?.charaChanged(); };
 showCharaPick();
+$('charaLoad').onclick = e => { e.currentTarget.blur(); $('charaFile').click(); };
+$('charaFile').onchange = () => { const f = [...$('charaFile').files]; $('charaFile').value = ''; if (f.length) loadCharas(f); };
 $('moveStd').onclick = e => { e.currentTarget.blur(); setMoveType('standard'); };
 $('moveLegacy').onclick = e => { e.currentTarget.blur(); setMoveType('legacy'); };
 setView(view);
@@ -6461,19 +6577,14 @@ async function buildCharacter(spec) {
     next.reset().play(); if (prev) next.crossFadeFrom(prev, 0.2, false);
     now = name;
   };
-  return {root, mixer, play, actions, look: gltf, key: JSON.stringify(spec || charaSpec())};
+  return {root, mixer, play, actions, top: gltf.size?.top ?? 1.52, look: gltf, key: JSON.stringify(spec || charaSpec())};
 }
 /** A friend's character gone: its bones' texture freed, and its look's textures once nobody wears it (not yours). */
 function releaseCharacter(a) {
   a.root.traverse(o => { if (o.isSkinnedMesh) o.skeleton.dispose(); });
   const g = a.look;
   if (!g || --g.wearers > 0 || a.key === chara.key) return;
-  for (const [key, p] of charaLooks) p.then(x => {
-    if (x !== g || g.wearers > 0 || charaLooks.get(key) !== p || key === chara.key) return;
-    charaLooks.delete(key);  // (read again from the browser's cache when someone wears it again)
-    for (const t of g.textures) { texQueue.delete(t); t.dispose(); if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap) t.image.close(); }
-    g.scene.traverse(o => { if (o.isMesh) o.geometry.dispose(); if (o.isSkinnedMesh) o.skeleton.dispose(); });  // (as releaseLooks)
-  }, () => {});
+  for (const [key, p] of charaLooks) p.then(x => { if (x === g && !(g.wearers > 0) && charaLooks.get(key) === p && key !== chara.key) freeLook(key, g); }, () => {});
 }
 /** Where you are, for your friends: walking, your feet, turn and animation (in first person, worked out as your
  *  character would play it); flying, your view. */
@@ -6526,7 +6637,7 @@ const _view = new THREE.Frustum(), _viewM = new THREE.Matrix4(), _viewS = new TH
 function inView(p, up = 0.9) {
   cam.updateMatrixWorld();  // (moved this frame: three.js brings its matrices up to date only when it draws)
   _viewM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _view.setFromProjectionMatrix(_viewM);
-  _viewS.center.copy(p); _viewS.center.y += up; _viewS.radius = 1.2;
+  _viewS.center.copy(p); _viewS.center.y += up; _viewS.radius = up ? 1.5 : 1.2;
   return _view.intersectsSphere(_viewS);
 }
 together = createTogether({THREE, $, scene, meta, family, charaSpec, minionPick, friendMinion, guestLook, transformOf, houseSnap, houseDiff, housePatch,

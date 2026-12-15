@@ -51,9 +51,9 @@ cached in the browser for that game version; after a game patch the cache starts
 - **Placing like in game.** Move and rotate with arrows, snap to the house's grid, and settle items onto the floor
   or flat against a wall as MakePlace does. Items on a table move with it. Exact positions can be typed in.
   Undo, redo, duplicate.
-- **Walk through the house.** Walk mode, first or third person as a Miqo'te or an Au Ra built from the game, with the
-  game's Standard or Legacy movement, autorun, collision, gravity and doors that open as you come near. Your character
-  looks at the item you select.
+- **Walk through the house.** Walk mode, first or third person as a Miqo'te or an Au Ra built from the game, or as
+  [your own character](#your-own-character), with the game's Standard or Legacy movement, autorun, collision, gravity
+  and doors that open as you come near. Your character looks at the item you select.
 - **Together.** Edit one house with friends, each in their own browser with their own game folder: send an invite link
   and they're in. You see each other walk around, with name tags, or fly around as a minion (a Gaelikitten or a
   Starbird), and what the others have selected is outlined in their colour. A short drop of the connection mends
@@ -71,6 +71,20 @@ cached in the browser for that game version; after a game patch the cache starts
 | The editor, with the game's lighting | Preview, with Ruby Red tried on |
 | ![Together, as the host sees it: Moon beside the floor cushion she is moving, her friend Sun opposite with her name over her head, the cushion Sun has selected outlined in Sun's blue, and the Together panel listing who is here](docs/together-host.png) | ![Together, as the friend sees it in her own browser: Sun beside the cushion she is moving, and Moon opposite with hers outlined in Moon's gold](docs/together-friend.png) |
 | Together: Moon and her friend Sun each move a cushion | The same moment in Sun's browser |
+
+## Your own character
+
+Walk through the house as your own character from the game, any race, with your face, hair, height and colours:
+
+1. In the game, on the character selection screen, right-click your character and choose **Save Appearance Data**.
+2. In PlotPlanner, open **Settings**, and under Character choose **Load your own character…** (or drop the file onto
+   the page). The files are in `Documents\My Games\FINAL FANTASY XIV - A Realm Reborn`, named `FFXIV_CHARA_01.dat` and
+   so on (on Linux with XIVLauncher: `~/.xlcore/ffxivConfig`, a hidden folder). You can load several and switch between
+   them.
+
+The file has your character's appearance but not the gear: pick an outfit in Settings. First person looks from your
+character's own eye height. Your characters stay in your browser; in Together, your friends see the character you walk
+as, but not the comment you saved with the file.
 
 ## Controls
 

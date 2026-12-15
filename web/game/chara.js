@@ -1,8 +1,8 @@
 // A player character as one .glb: the race's skeleton (body, face and hair parts), skinned body, face, hair and tail
 // meshes, and the basic movement animations (idle, walk, run, sprint, jump), all read from the game.
 //
-// Body and underwear: the game has them for some races only (c0101 male, c0201 female, …); the others wear those,
-// reshaped by the race deformer (chara/xls/boneDeformer/human.pbd).
+// Body, underwear and gear: the game has them for some races only (c0101 male, c0201 female, …); the others wear those of
+// the race they descend from in the race deformer's tree (chara/xls/boneDeformer/human.pbd), reshaped by it.
 //
 // And the two minions a flying friend shows as (buildMinion): a model, skeleton and animations of their own.
 
@@ -71,6 +71,7 @@ async function skeleton(repo, race, face, hair) {
     const sid = est && estLookup(est, id, race);
     if (!sid) continue;
     const path = `chara/human/c${r}/skeleton/${kind}/${letter}${pad4(sid)}/skl_c${r}${letter}${pad4(sid)}.sklb`;
+    if (!await repo.exists(path)) continue;  // (the table names one the game hasn't, for many hairstyles without bones of their own)
     const part = readSkeleton(await repo.read(path));
     if (kind === 'face') Object.assign(extra, {faceSkeleton: sid, faceNames: part.names});
     part.names.forEach((n, i) => {
@@ -100,17 +101,33 @@ function addBones(b, sk) {
   return sk.parents.map((_, i) => i).filter(i => sk.parents[i] < 0);
 }
 
-/** The race deformer (chara/xls/boneDeformer/human.pbd) from race `from`'s models to race `to`: per joint of `sk`,
- *  a 3×4 row-major matrix to apply to rest-pose vertices weighted to it, or null if the file has no path between them.
- *  The file is a tree of races, each with matrices relative to its parent (Miqo'te female under Hyur female); a bone
- *  a level leaves out uses its nearest listed ancestor's. */
-async function raceDeformer(repo, from, to, sk) {
+/** The race deformer's file (chara/xls/boneDeformer/human.pbd): a tree of races, each with matrices relative to its
+ *  parent. {d, v, byRace(race) and parentOf(entry): its entries {race, link, offset}}, or null. */
+async function raceTree(repo) {
   let d;
   try { d = await repo.read('chara/xls/boneDeformer/human.pbd'); } catch { return null; }
   const v = new DataView(d.buffer, d.byteOffset, d.byteLength), n = v.getInt32(0, true), links = 4 + n * 12;
   const head = i => ({race: v.getUint16(4 + i * 12, true), link: v.getUint16(6 + i * 12, true), offset: v.getInt32(8 + i * 12, true)});
   const byRace = r => Array.from({length: n}, (_, i) => head(i)).find(h => h.race === r);
   const parentOf = h => { const pl = v.getUint16(links + h.link * 8, true); return pl === 0xFFFF ? null : head(v.getUint16(links + pl * 8 + 6, true)); };
+  return {d, v, byRace, parentOf};
+}
+
+/** `race` and the races it descends from, nearest first: whose models and skins it wears when it has none of its own.
+ *  A Lalafell woman 1201, 1101, 101; a Hrothgar man 1501, 901, 101; a Miqo'te woman 801, 201, 101. */
+async function raceLine(repo, race) {
+  const tree = await raceTree(repo), line = [];
+  for (let h = tree?.byRace(race); h; h = tree.parentOf(h)) line.push(h.race);
+  return [race, ...line, ...(Math.floor(race / 100) % 2 ? [] : [201]), 101].filter((r, i, a) => a.indexOf(r) === i);
+}
+
+/** The race deformer from race `from`'s models to race `to`: per joint of `sk`, a 3×4 row-major matrix to apply to
+ *  rest-pose vertices weighted to it, or null if the tree has no path between them. A bone a level leaves out uses its
+ *  nearest listed ancestor's. */
+async function raceDeformer(repo, from, to, sk) {
+  const tree = await raceTree(repo);
+  if (!tree) return null;
+  const {d, v, byRace, parentOf} = tree;
   const path = [];  // deformers from `to` up to (not including) `from`
   for (let h = byRace(to); h && h.race !== from; h = parentOf(h)) path.push(h);
   if (!path.length || !byRace(from) || parentOf(path.at(-1))?.race !== from) return null;
@@ -154,12 +171,14 @@ const SKIN_SHINE_MAX = 1.5;  // the skin's shine map holds shine / this, so (0.7
 // tile_norm_array.tex, 64 layers of 64²), how much of the tile the skin takes, and the lips' roughness factor. Every
 // skin material read (faces and bodies) has layer 63, 1 and 0.7 (the shader's defaults: 0, 1, 0.7).
 const C_TILE_INDEX = 0x4255F2F4, C_TILE_ALPHA = 0x12C6AC9F, C_LIP_ROUGHNESS = 0x3632401A;
+// skin.shpk's version key, and the version on a Hrothgar's body: fur, coloured as the hair (its face has the face's version).
+const K_SKIN_KIND = 0x380CAED0, V_SKIN_FUR = 0x57FF3B64;
 // skin.shpk's G-buffer pass blends the mask's green (roughness) with the tile's green as a soft light: 0.5 keeps it,
 // above it rises toward √roughness, below toward roughness². Layer 63's green is 0.99, so skin is rougher than its mask.
 const softLight = (g, t) => t <= 0.5 ? 2 * g * t + (1 - 2 * t) * g * g : 2 * g * (1 - t) + (2 * t - 1) * Math.sqrt(g);
 
 class CharaBuilder extends GlbBuilder {
-  constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; this.shapes = []; this.boneScale = new Map(); }
+  constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; this.shapes = []; this.boneScale = new Map(); this.headTop = -Infinity; }
 
   /** The skin tile's layer as its average (red, green, blue, alpha, 0-1): the game tiles it 20 times over a face and
    *  100 over a body (on the second UV set), and layer 63, the one skin uses, is flat to within 1-2%, so its average
@@ -191,7 +210,7 @@ class CharaBuilder extends GlbBuilder {
    *  - gear: id red the colour-table row pair, green the blend; mask red shine, green roughness (gloss in the legacy
    *    shader), blue shading. Rows (32 values): 0–2 colour, 4–6 shine colour, 8–10 glow, 16 roughness, 18 metal,
    *    24 the effect; legacy rows: 3 gloss, 7 shine strength (older 16-value tables the other way round). */
-  async material(path, dyes = []) {
+  async material(path, dyes = [], left = false) {
     const mat = {name: path.slice(path.lastIndexOf('/') + 1), pbrMetallicRoughness: {baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 0.6}};
     let m;
     let raw, table;
@@ -252,6 +271,16 @@ class CharaBuilder extends GlbBuilder {
       const sq = c => c.slice(0, 3).map(x => x * x), cut = m.alpha > 0;
       const f = [...sq(this.colors.skin), 1], gain = sq(m.color);
       const lips = path.includes('/obj/face/') ? this.colors.lips : null;
+      // A Hrothgar's fur, by the version's own rule: the normal map's alpha takes the hair's colour² on (toward the
+      // highlights' by the mask's alpha, the pattern) instead of the lips, under the skin tone.
+      const fur = m.keys.some(([k, v]) => k === K_SKIN_KIND && v === V_SKIN_FUR) && mask ? [sq(this.colors.hair), sq(this.colors.highlights ?? this.colors.hair)] : null;
+      const furKey = fur ? `|fur|${fur}` : '';
+      /** The colour (channel `c`, before the gain and the tile) for the textures' values 0–1: base, normal blue and alpha, mask alpha. */
+      const tone = (bc, nb, na, ma, c) => {
+        if (!fur) return bc * bc * (1 + nb * (f[c] - 1));
+        const x = 1 + na * (fur[0][c] + (fur[1][c] - fur[0][c]) * ma - 1);
+        return bc * bc * (x + nb * (f[c] - x));
+      };
       // The skin tile (see tileOrb), as the G-buffer pass mixes it in: by the normal map's blue (the skin) × the
       // material's tile share (× the vertex alpha, 1 here), its blue on the colour, alpha on the shine, green on the
       // roughness (softLight); its red goes to the skin blur's share, its normal map (flat on layer 63) to the relief.
@@ -259,13 +288,13 @@ class CharaBuilder extends GlbBuilder {
       const lipRough = m.constants.get(C_LIP_ROUGHNESS)?.[0] ?? 0.7, tileW = nb => Math.min(1, Math.max(0, nb * tileShare));
       const tk = `${tile.map(x => x.toFixed(3))}|${tileShare}`;
       if (base && norm) {
-        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|${gain}|${cut}|${tk}`, async () => {
-          const img = await tex(base), d = img.data, nm = await fit(norm, img.width, img.height);
+        mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${norm}|skin|${f}|${lips}|${gain}|${cut}|${tk}${furKey ? `|${mask}${furKey}` : ''}`, async () => {
+          const img = await tex(base), d = img.data, nm = await fit(norm, img.width, img.height), mk = fur ? await fit(mask, img.width, img.height) : null;
           const lc = lips ? sq(lips) : null;
           for (let i = 0; i < d.length; i += 4) {
             const nb = nm[i + 2] / 255, t = lips ? nm[i + 3] / 255 * lips[3] : 0, tb = 1 + tileW(nb) * (tile[2] - 1);
             for (let c = 0; c < 3; c++) {
-              const b = d[i + c] / 255, skin = b * b * (1 + nb * (f[c] - 1));
+              const skin = tone(d[i + c] / 255, nb, nm[i + 3] / 255, mk ? mk[i + 3] / 255 : 0, c);
               d[i + c] = toSrgb(gain[c] * tb * (skin + (t ? (lc[c] - skin) * t : 0)));
             }
             // Alpha: 0 cut out; else 0.75 to 1, how much is skin, for the skin blur (scales and horns stay sharp).
@@ -284,14 +313,14 @@ class CharaBuilder extends GlbBuilder {
       // mask's red × the tile's alpha × the vertex colour's blue (1 over the face's skin) × (0.7 + 0.8 × the colour's
       // brightness), on the whole highlight. The face's relief at full, as the game has it (the vertex colour's red, ~0
       // on the face, would flatten it toward the muscle setting).
-      if (mask) await maps(`${mask}|${base}|${norm}|skin|${f}|${lips}|${gain}|${tk}|${lipRough}`, async () => {
+      if (mask) await maps(`${mask}|${base}|${norm}|skin|${f}|${lips}|${gain}|${tk}|${lipRough}${furKey}`, async () => {
         const img = await tex(mask, CHARA_TEX_SIZE / 2), d = img.data, n = d.length;
         const bs = base ? await fit(base, img.width, img.height) : null, nm = norm ? await fit(norm, img.width, img.height) : null;
         const lc = lips ? sq(lips) : null, orm = new Uint8Array(n), spec = new Uint8Array(n), al = [0, 0, 0];
         for (let i = 0; i < n; i += 4) {
           const nb = nm ? nm[i + 2] / 255 : 1, t = lips && nm ? nm[i + 3] / 255 * lips[3] : 0, w = tileW(nb), tb = 1 + w * (tile[2] - 1);
           for (let c = 0; c < 3; c++) {
-            const b = bs ? bs[i + c] / 255 : 1, skin = b * b * (1 + nb * (f[c] - 1));
+            const skin = tone(bs ? bs[i + c] / 255 : 1, nb, nm ? nm[i + 3] / 255 : 0, d[i + 3] / 255, c);
             al[c] = gain[c] * tb * (skin + (t ? (lc[c] - skin) * t : 0));
           }
           const rough = softLight(d[i + 1] / 255 * (1 + t * (lipRough - 1)), 0.5 + w * (tile[1] - 0.5));
@@ -303,6 +332,9 @@ class CharaBuilder extends GlbBuilder {
         }
         return {orm: {...img, data: orm}, spec: {...img, data: spec}};
       }, SKIN_SHINE_MAX, true);
+      // Muscle tone: how strong the body's relief is (skin.shpk: the normal's x and y × lerp(1, the setting, the vertex
+      // colour's red), which is about 1 on bodies but for the seams, 0 on faces).
+      if (this.muscle && mat.normalTexture && path.includes('/obj/body/')) mat.normalTexture.scale = this.muscle;
       mat.extras.soft = true;  // lit through (the mask's blue): the viewer softens the light on it
       // Face paint, as skin.shpk draws it: lerp(colour, paint colour², the decal's red × the colour's alpha) on the
       // face's second UV set, before × g_DiffuseColor² (so the paint colour carries the gain here, as the map does).
@@ -380,7 +412,7 @@ class CharaBuilder extends GlbBuilder {
       // being the material's colour² × lerp(1, skin colour², t), t from the material's pair by the skin's brightness;
       // its second pass multiplies by g_DiffuseColor² (1.4², the factor). Roughness the mask's green (about 0.27 on
       // the eyes read). Shine: by eye.
-      const eye = this.colors.eyes, skin = this.colors.skin.slice(0, 3).map(x => x * x);
+      const eye = left ? this.colors.eyeLeft : this.colors.eyes, skin = this.colors.skin.slice(0, 3).map(x => x * x);
       const white = (m.constants.get(C_SCLERA) ?? [1, 1, 1]).map(x => x * x), [t0, t1] = m.constants.get(C_SCLERA_TINT) ?? [0, 0];
       const ts = t0 + (t1 - t0) * luma(skin), sclera = white.map((w, c) => w * (1 + ts * (skin[c] - 1)));
       if (base) mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(`${base}|${mask}|iris|${eye}|${sclera}`, async () => {
@@ -476,20 +508,34 @@ class CharaBuilder extends GlbBuilder {
     this.ext.add(name);
   }
 
+  /** The character's body skin, for a material named `/mt_cRRRRbNNNN{end}`: gear names the skin of the race its model is
+   *  for (mostly Hyur), and the game uses the character's own (Au Ra scales, a Viera's), else the nearest race's that has
+   *  one. `this.line`: the race and those it descends from; `this.body`: its own skin's number (the Xaela's is 101);
+   *  `this.fur`: its version (a Hrothgar's fur pattern). */
+  async bodySkin(end) {
+    for (const r of this.line.map(pad4)) for (const b of r === this.race ? [...new Set([this.body, 1])] : [1]) for (const v of r === this.race ? [...new Set([this.fur, 1])] : [1]) {
+      const path = `chara/human/c${r}/obj/body/b${pad4(b)}/material/v${pad4(v)}/mt_c${r}b${pad4(b)}${end}`;
+      if (await this.repo.exists(path)) return path;
+    }
+    return null;
+  }
+
   /** A skinned mesh node for a .mdl; `skin` is the glTF skin index, `joint(name)` its joint index for a bone name.
    *  Gear: `variant` (material folder), `imcMask` (its optional parts) and `dyes` ([first, second] stain ids). */
   async skinnedMesh(path, skin, joint, deform = null, {variant = 1, imcMask = 0x3FF, dyes = [], hide = []} = {}) {
     const data = await this.repo.read(path), info = parseMdl(data), lod = info.lods[0];
-    const matIndex = [];
+    const matIndex = [], leftEye = new Map();  // leftEye: an iris material's index -> the left eye's, in its own colour
     for (const name of info.materials) {
-      let mp = materialPath(name, variant);
-      // Skin on gear is named for the model's race (mostly Hyur); the game uses the character's own race's (Au Ra
-      // scales, a Miqo'te's own skin) when it has one.
-      const own = this.race && mp?.replace(/c\d{4}(\/obj\/body\/b\d{4}\/material\/v\d{4}\/mt_)c\d{4}/, `c${this.race}$1c${this.race}`);
-      if (own && own !== mp && await this.repo.exists(own)) mp = own;
+      const skinName = /^\/mt_c\d{4}b\d{4}(_.+)$/.exec(name), clanName = this.clan === 2 ? name.replace(/^(\/mt_c\d{4}[ft])00/, '$101') : name;
+      const mp = skinName && this.line ? await this.bodySkin(skinName[1]) ?? materialPath(name, variant)
+        : clanName !== name && await this.repo.exists(materialPath(clanName)) ? materialPath(clanName) : materialPath(name, variant, this.fur);
       if (!mp) this.warnings.push(`material ${name}: unknown path`);
       this.mats.push(await this.material(mp ?? name, name.includes('b0001') ? [] : dyes));
       matIndex.push(this.mats.length - 1);
+      if (this.colors.eyeLeft && this.mats.at(-1).extras?.shader === 'iris.shpk') {
+        leftEye.set(this.mats.length - 1, this.mats.length);
+        this.mats.push(await this.material(mp, [], true));
+      }
     }
     const prims = [];
     for (const i of lodMeshes(info)) {
@@ -530,6 +576,7 @@ class CharaBuilder extends GlbBuilder {
           J[v * 4 + k] = j; W[v * 4 + k] = q; left -= q;
         });
       }
+      if (/_(fac|hir|zer|met)\.mdl$/.test(path)) for (let v = 1; v < pos.length; v += 3) this.headTop = Math.max(this.headTop, pos[v]);
       const attributes = {POSITION: this._add(pos, 5126, 'VEC3', 34962, true), JOINTS_0: this._add(J, 5123, 'VEC4', 34962),
                           WEIGHTS_0: this._add(W, 5121, 'VEC4', 34962)};
       this.accs[attributes.WEIGHTS_0].normalized = true;
@@ -542,7 +589,11 @@ class CharaBuilder extends GlbBuilder {
         for (let v = 0; v < m.vc; v++) rgb.set(arrays.col.subarray(v * 4, v * 4 + 3), v * 3);
         attributes.COLOR_0 = this._add(rgb, 5126, 'VEC3', 34962);
       }
-      prims.push({attributes, indices: this._add(idx, 5123, 'SCALAR', 34963), material: matIndex[m.mat]});
+      const material = matIndex[m.mat], left = leftEye.get(material);
+      // Two eye colours: the vertex colour says which eye it is, red the left, green the right (as iris.shpk mixes them).
+      const parts = left === undefined || !arrays.col ? [[idx, material]]
+        : [true, false].map(l => [idx.filter((_, i) => arrays.col[idx[i - i % 3] * 4] > 0.5 === l), l ? left : material]).filter(([x]) => x.length);
+      for (const [x, mat] of parts) prims.push({attributes, indices: this._add(x, 5123, 'SCALAR', 34963), material: mat});
     }
     if (!prims.length) return null;
     this.meshes.push({name: path.slice(path.lastIndexOf('/') + 1), primitives: prims});
@@ -616,13 +667,14 @@ function tangents(nrm, bin, n) {
 }
 
 /** Where a character material lives, from its name: `/mt_c0201h0195_hir_a.mtrl` is in
- *  chara/human/c0201/obj/hair/h0195/material/v0001/ (a hairstyle may use another race's materials), face materials
- *  have no version folder, gear's are under chara/equipment, and a minion's beside its model, under chara/monster. */
-function materialPath(name, variant = 1) {
-  let m = /^\/mt_c(\d{4})([bfht])(\d{4})_/.exec(name);
+ *  chara/human/c0201/obj/hair/h0195/material/v0001/ (a hairstyle may use another race's materials), face and ear (zear)
+ *  materials have no version folder, a Hrothgar's tail has one per fur pattern (`fur`), gear's are under chara/equipment,
+ *  and a minion's beside its model, under chara/monster. */
+function materialPath(name, variant = 1, fur = 1) {
+  let m = /^\/mt_c(\d{4})([bfhtz])(\d{4})_/.exec(name);
   if (m) {
-    const kind = {b: 'body', f: 'face', h: 'hair', t: 'tail'}[m[2]];
-    return `chara/human/c${m[1]}/obj/${kind}/${m[2]}${m[3]}/material${m[2] === 'f' ? '' : '/v0001'}${name}`;
+    const kind = {b: 'body', f: 'face', h: 'hair', t: 'tail', z: 'zear'}[m[2]];
+    return `chara/human/c${m[1]}/obj/${kind}/${m[2]}${m[3]}/material${m[2] === 'f' || m[2] === 'z' ? '' : `/v${pad4(m[2] === 't' ? fur : 1)}`}${name}`;
   }
   m = /^\/mt_m(\d{4})b(\d{4})_/.exec(name);
   if (m) return `chara/monster/m${m[1]}/obj/body/b${m[2]}/material/v${pad4(variant)}${name}`;
@@ -630,37 +682,50 @@ function materialPath(name, variant = 1) {
   return m ? `chara/equipment/e${m[1]}/material/v${pad4(variant)}${name}` : null;
 }
 
-/** The .glb of a character: {race (e.g. 801), face, hair, tail, colors, features (facial feature letters, 'a'–'g')},
+/** The first of `list` that `test` (async) accepts, or null. */
+async function firstOf(list, test) {
+  for (const x of list) if (await test(x)) return x;
+  return null;
+}
+
+/** The .glb of a character: {race (e.g. 801), face (or faces: numbers to try), hair, tail, ears (a Viera's), clan (2:
+ *  the race's second, whose faces and tails may have materials of their own, numbered 100 up), body (its skin's number), fur (a
+ *  Hrothgar's pattern), colors, features (facial feature letters, 'a'–'g'), gear},
  *  or {customize: the game's 26 appearance bytes (appearance.js)}, which the other fields then override. */
 export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
-  let size = null;  // the height and bust size the game gives these customize bytes
+  let size = null;  // the height and the bust's, tail's … size the game gives these customize bytes
   if (spec.customize) {
     const {customize, ...over} = spec, from = specFromCustomize(customize);
     size = await bodySize(repo, customize);
     spec = {...from, ...over, colors: {...await paletteColors(repo, from.palette), ...over.colors}};
   }
-  const race = spec.race ?? 801, r = pad4(race), face = spec.face ?? 1, hair = spec.hair ?? 1, tail = spec.tail ?? 1;
-  const female = Math.floor(race / 100) % 2 === 0;
-  // Races with their own body models wear them; the others wear the Hyur ones, reshaped.
-  const gear = await repo.exists(`chara/equipment/e0000/model/c${r}e0000_top.mdl`) ? race : female ? 201 : 101, g = pad4(gear);
+  const race = spec.race ?? 801, r = pad4(race), tail = spec.tail ?? 1, line = await raceLine(repo, race);
+  const human = (kind, letter, id) => `chara/human/c${r}/obj/${kind}/${letter}${pad4(id)}`;
+  const faceModel = id => `${human('face', 'f', id)}/model/c${r}f${pad4(id)}_fac.mdl`, hairModel = id => `${human('hair', 'h', id)}/model/c${r}h${pad4(id)}_hir.mdl`;
+  const faces = spec.face ? [spec.face] : spec.faces ?? [1];
+  const face = await firstOf(faces, id => repo.exists(faceModel(id))) ?? faces[0], hair = spec.hair ?? 1;
+  // The models of each slot: the race's own if the game has one, else the nearest's it descends from, reshaped. `gear`:
+  // whose body it has.
+  const wearer = (e, slot) => firstOf(line, c => repo.exists(`chara/equipment/${e}/model/c${pad4(c)}${e}_${slot}.mdl`));
+  const gear = await wearer('e0000', 'top') ?? 101;
   const colors = {skin: [1, 1, 1], hair: [0.32, 0.2, 0.14], eyes: [0.45, 0.7, 0.35], cloth: [0.85, 0.85, 0.85], ...spec.colors};
   const b = new CharaBuilder(repo, {encodeImage, images}, colors, spec.features ?? ['a']);  // a: the brows
-  b.race = r;
+  Object.assign(b, {race: r, line, clan: spec.clan, body: spec.body ?? 1, fur: spec.fur ?? 1, muscle: size?.muscle});
   b.shapes = spec.shapes ?? [];
   b.facePaint = spec.facePaint ?? null;
   const sk = await skeleton(repo, race, face, hair);
 
   const roots = addBones(b, sk);
-  // Bust size scales the breast bones, over whatever the animations do (their scale tracks are multiplied by it too).
-  if (size?.bust) for (const n of ['j_mune_l', 'j_mune_r']) {
-    const i = sk.names.indexOf(n);
-    if (i >= 0) { b.nodes[i].scale = b.nodes[i].scale.map((s, k) => s * size.bust[k]); b.boneScale.set(i, size.bust); }
-  }
+  // Bust, tail and ear size scale those bones (the first of a tail's or an ear's, and so the rest of it), over whatever
+  // the animations do (their scale tracks are multiplied by it too).
+  const part = /^j_mune_[lr]$/, tailRoot = /^n_sippo_a$/, earRoot = /^j_(mimi|zer[a-d]_a)_[lr]$/;
+  for (const [bones, by] of [[part, size?.bust], [tailRoot, size?.tail && Array(3).fill(size.tail)], [earRoot, size?.ears && Array(3).fill(size.ears)]]) if (by)
+    sk.names.forEach((n, i) => { if (bones.test(n)) { b.nodes[i].scale = b.nodes[i].scale.map((s, k) => s * by[k]); b.boneScale.set(i, by); } });
   const jointOf = name => { const j = sk.names.indexOf(name); return j < 0 ? sk.names.indexOf('j_kao') : j; };
 
-  // The body and gear are the Hyur models: the race deformer reshapes them to the race, after which everything binds to
-  // the race's own rest pose. Without a deformer, a second skin binds them to the Hyur rest pose instead (close, but
-  // seams open at the neck).
+  // The body and gear of another race: the race deformer reshapes them to this one, after which everything binds to the
+  // race's own rest pose. Without a deformer, a second skin binds them to the other race's rest pose instead (close,
+  // but seams open at the neck).
   const deform = gear === race ? null : await raceDeformer(repo, gear, race, sk);
   const gsk = gear === race || deform ? sk : await skeleton(repo, gear, 0, 0);
   const ibm = worlds => {
@@ -674,18 +739,14 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
 
   const meshNodes = [];
   const add = n => { if (n !== null) meshNodes.push(n); };
-  const human = (kind, letter, id) => `chara/human/c${r}/obj/${kind}/${letter}${pad4(id)}`;
-  // Gear (spec.gear: [item id, first dye, second dye, {hide: material name endings}] per piece) replaces the smallclothes of its slot. A piece's
-  // model is the race's own if the game has one, else the Hyur one (female, then male), reshaped by the deformer.
+  // Gear (spec.gear: [item id, first dye, second dye, {hide: material name endings}] per piece) replaces the smallclothes of its slot.
   const worn = await gearPieces(repo, spec.gear ?? [], b.warnings);
   const deformers = new Map([[gear, deform]]);
   for (const slot of ['met', 'top', 'dwn', 'glv', 'sho']) {
     const piece = worn.get(slot);
     if (!piece && slot === 'met') continue;
     const e = piece ? `e${pad4(piece.set)}` : 'e0000';
-    let from = null;
-    for (const c of [race, gear, female ? 201 : 101, 101])
-      if (await repo.exists(`chara/equipment/${e}/model/c${pad4(c)}${e}_${slot}.mdl`)) { from = c; break; }
+    const from = await wearer(e, slot);
     if (from === null) { b.warnings.push(`no model for ${e} ${slot}`); continue; }
     if (!deformers.has(from)) deformers.set(from, from === race ? null : await raceDeformer(repo, from, race, sk));
     const df = deformers.get(from), imc = piece ? await imcEntry(repo, e, slot, piece.variant) : null;
@@ -693,8 +754,10 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
       df || from === race ? 0 : 1, jointOf, df,
       {variant: imc?.material ?? 1, imcMask: imc?.attributes ?? 0x3FF, dyes: piece?.dyes ?? [], hide: piece?.hide ?? []}));
   }
-  add(await b.skinnedMesh(`${human('face', 'f', face)}/model/c${r}f${pad4(face)}_fac.mdl`, 0, jointOf));
-  add(await b.skinnedMesh(`${human('hair', 'h', hair)}/model/c${r}h${pad4(hair)}_hir.mdl`, 0, jointOf));
+  add(await b.skinnedMesh(faceModel(face), 0, jointOf));
+  add(await b.skinnedMesh(hairModel(hair), 0, jointOf));
+  const ears = spec.ears && `${human('zear', 'z', spec.ears)}/model/c${r}z${pad4(spec.ears)}_zer.mdl`;  // a Viera's
+  if (ears && await repo.exists(ears)) add(await b.skinnedMesh(ears, 0, jointOf));
   if (await repo.exists(`${human('tail', 't', tail)}/model/c${r}t${pad4(tail)}_til.mdl`))
     add(await b.skinnedMesh(`${human('tail', 't', tail)}/model/c${r}t${pad4(tail)}_til.mdl`, 0, jointOf));
 
@@ -703,7 +766,8 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   const paps = new Map();
   // A race without its own (strafes and turns) borrows them the way the game does: from the skeletons its .sklb names
   // as its fallbacks, nearest first (an Au Ra woman: the Miqo'te woman's, then the Hyur man's), retargeted to its own.
-  const fallbacks = [r, ...(await sklbParents(repo, r)).reverse().map(pad4), '0101'].filter((c, i, a) => a.indexOf(c) === i);
+  // Lalafell women have none at all, and move as the men do (their .sklb names them too, but the Miqo'te woman's nearer).
+  const fallbacks = [r, ...(race === 1201 ? ['1101'] : []), ...(await sklbParents(repo, r)).reverse().map(pad4), '0101'].filter((c, i, a) => a.indexOf(c) === i);
   const bases = new Map();
   for (const [clip, file, name] of ANIMS) {
     for (const c of fallbacks) {
@@ -713,9 +777,11 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
       if (!info) continue;
       if (c !== r && !bases.has(c)) {
         const src = await skeleton(repo, +c, 0, 0), hips = k => k.world[k.names.indexOf('j_kosi')]?.[13];
-        bases.set(c, {src: src.pose, dst: sk.pose, scale: hips(sk) && hips(src) ? hips(sk) / hips(src) : 1});
+        // (Bones by name: the animation's are numbered as in its own race's skeleton, and not every race has tail bones.)
+        bases.set(c, {src: src.pose, dst: sk.pose, scale: hips(sk) && hips(src) ? hips(sk) / hips(src) : 1, node: src.names.map(n => sk.names.indexOf(n))});
       }
-      addClip(b, clip, splineAnimation(pap.container.bindings[info.index]), bone => bone, null, c !== r ? bases.get(c) : null);
+      const base = c !== r ? bases.get(c) : null;
+      addClip(b, clip, splineAnimation(pap.container.bindings[info.index]), base ? bone => base.node[bone] ?? -1 : bone => bone, null, base);
       break;
     }
   }
@@ -728,8 +794,14 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   if (blink) addClip(b, 'blink', splineAnimation(facePap.container.bindings[blink.index]),
     bone => { const n = sk.names.indexOf(sk.faceNames[bone]); return n >= sk.bodyBones ? n : -1; }, sk.pose);
 
+  // How high the eyes and the top of the head (hair, ears and hat) are above the feet, standing (the idle's first frame):
+  // where first person looks from, and the name floats.
+  const tall = size?.height ?? 1, stand = restWorld(sk.parents, sk.pose.map((p, i) => b.standing?.get(i) ?? p));
+  const at = name => { const i = sk.names.indexOf(name); return i < 0 ? null : stand[i][13]; }, head = sk.names.indexOf('j_kao');
+  const top = b.headTop + (head < 0 ? 0 : stand[head][13] - sk.world[head][13]);
+  const extras = {eye: (at('j_f_eye_l') ?? at('j_kao') ?? 1.5) * tall, top: (Number.isFinite(top) ? top : 1.6) * tall};
   // Height: the whole character scaled about its feet, as the game scales the draw object.
-  b.nodes.push({name: `c${r}`, children: [...roots, ...meshNodes], ...(size ? {scale: [size.height, size.height, size.height]} : {})});
+  b.nodes.push({name: `c${r}`, extras, children: [...roots, ...meshNodes], ...(size ? {scale: [tall, tall, tall]} : {})});
   return {glb: b.write(b.nodes.length - 1), warnings: b.warnings, bones: sk.names.length};
 }
 
@@ -772,9 +844,11 @@ function addClip(b, clip, an, node, rest = null, retarget = null) {
     const input = b._add(times, 5126, 'SCALAR');
     b.accs[input].min = [0]; b.accs[input].max = [an.duration];
     const channels = [], samplers = [];
+    if (clip === 'idle') b.standing = new Map();  // its first frame's pose, by node
     an.bones.forEach((bone, k) => {
       const target = node(bone);
       if (target < 0) return;
+      if (clip === 'idle') { const p = k2 => retarget ? retargetPose(retarget, bone, target, samples[0][k], k2) : samples[0][k][k2]; b.standing.set(target, {t: p('t'), r: p('r'), s: p('s')}); }
       for (const [path, key, size] of [['translation', 't', 3], ['rotation', 'r', 4], ['scale', 's', 3]]) {
         const out = new Float32Array(frames * size);
         samples.forEach((pose, f) => out.set(rest ? addPose(rest[target], pose[k], key)

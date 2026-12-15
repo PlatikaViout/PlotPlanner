@@ -952,6 +952,7 @@ export function createTogether(api) {
   function hide(x) { if (x) { x.visible = false; delete x.userData.waitShown; } }
 
   // ---------- their characters, and where they look from ----------
+  const NAME_OVER = 0.33;  // how far over the top of their head the name floats
   function ensureAvatar(p) {
     if (p.avatar || p.building || p.failedSpec === canon(p.hello?.spec)) return;
     p.building = buildAvatar(p).then(a => { if (!a) return; if (p.gone || p.avatar) return removeAvatar(a); p.avatar = a; showWhere(p); })
@@ -961,7 +962,7 @@ export function createTogether(api) {
     const spec = p.hello?.spec, a = await api.buildCharacter(spec);
     if (!a) { p.failedSpec = canon(spec); return null; }  // tried again only for another look
     if (p.gone || !same(p.hello?.spec, spec)) { removeAvatar(a); return null; }  // gone, or changed again meanwhile
-    a.label = nameLabel(nameOf(p), p.color); a.label.position.y = 1.85; a.root.add(a.label);
+    a.label = nameLabel(nameOf(p), p.color); a.label.position.y = a.top + NAME_OVER; a.root.add(a.label);
     a.yaw = p.pose?.y ?? 0; a.root.visible = false;
     if (p.pose?.f) a.root.position.fromArray(p.pose.f);
     a.root.rotation.y = a.yaw;
@@ -982,7 +983,7 @@ export function createTogether(api) {
     a.root.visible = !!p.pose?.f;
   }
   function relabel(p) {
-    for (const a of [p.avatar, p.next]) if (a) { removeSprite(a.label); a.label = nameLabel(nameOf(p), p.color); a.label.position.y = 1.85; a.root.add(a.label); }
+    for (const a of [p.avatar, p.next]) if (a) { removeSprite(a.label); a.label = nameLabel(nameOf(p), p.color); a.label.position.y = a.top + NAME_OVER; a.root.add(a.label); }
     if (p.mark) { removeSprite(p.mark); p.mark = null; }
     if (p.selLabel) { api.markItem(p.id, null); removeSprite(p.selLabel); p.selLabel = null; }
     showWhere(p); showSel(p);

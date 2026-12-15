@@ -105,6 +105,13 @@ canvas{display:block}
 #together .btn-link{color:var(--accent);font-size:.78rem;text-decoration:none}
 .tog-person{display:flex;align-items:center;gap:.45rem;font-size:.82rem;padding:.12rem 0} .tog-person .dot{width:.6rem;height:.6rem;border-radius:50%;flex:none}
 .tog-person .note{margin-left:auto;color:var(--bs-secondary-color);font-size:.75rem}
+.tog-person .go{--bs-btn-padding-y:0;--bs-btn-padding-x:.3rem;--bs-btn-font-size:.72rem;margin-left:.35rem;border-color:var(--line)} .tog-person .nm+.note:empty+.go{margin-left:auto}
+/* While you're in a session the Together button says so, with how many are in it (red while reconnecting). */
+#togBtn.live:not(.on){color:var(--accent)} #togBtn.live.lost:not(.on){color:#e8806a} #togBtn .cnt{font-size:.7rem;font-weight:700;margin-left:.3rem} #togBtn .cnt:empty{display:none}
+/* A short notice there while the Together panel is closed: someone joined or left, the connection dropped. */
+#togNote{position:fixed;top:calc(var(--top) + 4px);right:.5rem;max-width:300px;z-index:8;background:var(--chrome);border:1px solid var(--line);
+  border-left:3px solid var(--accent);padding:.45rem .7rem;font-size:.8rem;box-shadow:0 8px 24px #0008;cursor:pointer} #togNote.bad{border-left-color:#e8806a} #togNote[hidden]{display:none}
+#togWarn{color:#e8c46a}
 #setTabs{display:flex;border-bottom:1px solid var(--line);margin:-.2rem -.8rem .7rem}
 #setTabs .tab{flex:1;border:0;background:none;color:var(--bs-secondary-color);padding:.35rem 0;font-size:.82rem;border-bottom:2px solid transparent}
 #setTabs .tab.on{color:var(--bs-body-color);border-bottom-color:var(--accent)}
@@ -140,7 +147,7 @@ canvas{display:block}
   <button id="walk" class="btn btn-tool" title="Walk mode: walk around the house with gravity (F)"><i class="fa-solid fa-person-walking"></i><span class="lbl">Walk</span></button>
   <button id="lit" class="btn btn-tool" title="In-game lighting on or off (L)"><i class="fa-regular fa-lightbulb"></i><span class="lbl">Lighting</span></button>
   <button id="pvBtn" class="btn btn-tool" title="Preview: look at items one at a time, on their own (P)"><i class="fa-regular fa-eye"></i><span class="lbl">Preview</span></button>
-  <button id="togBtn" class="btn btn-tool" title="Together: edit this house with friends, each in their own browser"><i class="fa-solid fa-user-group"></i><span class="lbl">Together</span></button>
+  <button id="togBtn" class="btn btn-tool" title="Together: edit this house with friends, each in their own browser"><i class="fa-solid fa-user-group"></i><span class="lbl">Together</span><span class="cnt"></span></button>
   <button id="helpBtn" class="btn btn-tool ms-auto" title="Show the controls"><i class="fa-regular fa-circle-question"></i><span class="lbl">Controls</span></button>
   <button id="setBtn" class="btn btn-tool" title="Settings"><i class="fa-solid fa-gear"></i><span class="lbl">Settings</span></button>
 </header>
@@ -221,15 +228,18 @@ canvas{display:block}
 <div id="togIdle"><p class="small text-body-secondary mt-2 mb-2">Edit this house with friends, each in their own browser. They need PlotPlanner and their own game folder too. The house goes straight from your browser to theirs.</p>
 <button id="togHost" class="btn btn-tool btn-sm w-100" title="Share the house you have open: you get an invite link to send"><i class="fa-solid fa-share-nodes me-1"></i>Share this house</button>
 <div class="set-label">Join a friend</div>
-<div class="d-flex gap-1"><input id="togJoinCode" class="form-control form-control-sm" placeholder="Invite link or code"><button id="togJoinBtn" class="btn btn-tool btn-sm">Join</button></div></div>
+<div class="d-flex gap-1"><input id="togJoinCode" class="form-control form-control-sm" placeholder="Invite link or code"><button id="togJoinBtn" class="btn btn-tool btn-sm">Join</button></div>
+<div id="togBack" hidden><div class="set-label">Before you joined</div><button id="togBackBtn" class="btn btn-tool btn-sm w-100" title="Your unsaved work, as you left it to join a friend"><i class="fa-solid fa-house me-1"></i>Back to <span id="togBackName"></span></button></div></div>
 <div id="togOn" hidden><div id="togInviteRow"><div class="set-label">Invite link</div>
 <div class="d-flex gap-1"><input id="togLink" class="form-control form-control-sm" readonly><button id="togCopy" class="btn btn-tool btn-sm" title="Copy the link">Copy</button></div></div>
-<div class="set-label">Here now</div><div id="togPeople"></div>
+<div id="togHereRow"><div class="set-label">Here now</div><div id="togPeople"></div></div>
 <button id="togManualBtn" class="btn btn-link btn-sm p-0 mt-1" title="Without the connection server: you and your friend copy a code to each other">Invite with a code instead</button>
+<button id="togRetry" class="btn btn-tool btn-sm w-100 mt-2" hidden>Try again</button>
 <button id="togLeave" class="btn btn-tool btn-sm w-100 mt-2">Leave</button></div>
 <div id="togManualBox" hidden><p id="togManualText" class="small mt-2 mb-1"></p><textarea id="togCode" class="form-control form-control-sm" rows="3" readonly></textarea>
 <div id="togAnswerRow" hidden><textarea id="togAnswer" class="form-control form-control-sm mt-1" rows="3" placeholder="Paste your friend's code here"></textarea><button id="togAnswerBtn" class="btn btn-tool btn-sm w-100 mt-1">Connect</button></div></div>
-<div id="togStat" class="small text-body-secondary mt-2"></div></div>
+<div id="togStat" class="small text-body-secondary mt-2"></div><div id="togWarn" class="small mt-1" hidden></div></div>
+<div id="togNote" hidden role="status" aria-live="polite" title="Click for the Together panel"></div>
 <div id="drop">Drop a MakePlace save to open it</div>
 <div id="busy" hidden role="status" aria-live="polite"><span class="spinner-border"></span><span id="busyText"></span></div>
 <div id="boot"><div class="box"><div class="main"><div class="brand">PlotPlanner</div><div id="bootTitle">Getting everything ready</div>
@@ -245,6 +255,7 @@ for (const type of ['error', 'unhandledrejection']) addEventListener(type, e => 
 addEventListener('error', e => { if (e.target instanceof HTMLScriptElement) bootFailed(`a part of the page couldn't be loaded (${e.target.src || 'the page script'})`); }, true);</script>
 <div id="gameDlg" hidden><div class="box">
 <h5 class="mb-3">Choose your game folder</h5>
+<p id="gameInvite" class="alert alert-info py-2 small mb-3" hidden>You're joining a friend's house. Their house is built from your own game files, so PlotPlanner needs your game folder first.</p>
 <p class="mb-2">PlotPlanner gets the furniture and house models, textures and item list from your own Final Fantasy XIV installation. Select the folder named <b>game</b> inside it, for example:</p>
 <ul class="small mb-3"><li>Windows: <code>C:\Program Files (x86)\SquareEnix\FINAL FANTASY XIV - A Realm Reborn\game</code></li>
 <li>Steam: <code>steamapps\common\FINAL FANTASY XIV Online\game</code></li>
@@ -2620,6 +2631,7 @@ async function connectGame() {
     try { return await startGame({handle: saved}, saved.name); } catch (e) { err.textContent = `Couldn't use the last folder: ${e.message}`; err.hidden = false; }
   }
   $('gameAgain').hidden = !saved;
+  $('gameInvite').hidden = !/#join=[a-z0-9]/.test(location.hash);
   $('gameKeep').hidden = !canKeepFolder;
   dlg.hidden = false;
   return new Promise(done => {
@@ -2652,6 +2664,11 @@ async function connectGame() {
 }
 $('gameBtn').onclick = async e => {
   e.currentTarget.blur();
+  // (The reload ends a Together session: asked first, then ended before it, so nothing stops the reload once the
+  // unsaved work is written. A guest keeps the friend's house as unsaved work, as when leaving.)
+  if (together.hosting && !confirm('Choosing the game folder again reloads PlotPlanner, which stops sharing your house: your friends keep a copy of it.')) return;
+  if (together.inHouse && !confirm(`Choosing the game folder again reloads PlotPlanner: you leave ${together.hostHouse} and keep it as unsaved work.`)) return;
+  if (together.active) together.leave();
   await writeDraft();  // unsaved work comes back after the reload
   edited = false; sessionStorage.setItem('askGame', '1'); location.reload();
 };
@@ -3301,8 +3318,26 @@ function isFloorPart(m) {
 let cur = {save: null, name: '', own: false, handle: null, unit: 1};  // the open save; own = a file this editor wrote
 const meta = new WeakMap();  // item object -> {entry (its JSON in the save), list (the array holding it), parent, attached}
 
-async function openSave(save, name) {
-  if (edited && !confirm('Discard unsaved changes?')) return false;
+/** Before another house replaces the open one: unsaved changes, or a house shared with friends (Together), asked
+ *  about once. */
+function okToReplace() {
+  if (together?.inHouse) return confirm(`Leave ${together.hostHouse}? You keep nothing of it unless you save it first.`);
+  if (together?.role === 'host' && together.others)
+    return confirm((edited ? 'Discard your unsaved changes? ' : '') + 'Everyone here with you will see the other house instead of this one.');
+  return !edited || confirm('Discard unsaved changes?');
+}
+let opening = 0;  // houses opening (Together waits for them: a half-built house isn't compared or changed)
+async function openSave(save, name, asked = false) {
+  // (At the start nothing is asked: a join on its way there (an invite) opens the friend's house over it when it comes.)
+  const start = boot.startup;
+  if (!joining && !asked && !start && !okToReplace()) return false;
+  // A guest who opens another house has left the friend's (the host's opening one takes everyone along: together.js);
+  // one still on the way there (or whose join failed) quietly gives up on it.
+  if (!joining && !start && together?.role === 'guest') together.leave(together.inHouse ? `You left ${together.hostHouse} to open another house.` : '', true);
+  opening++;
+  try { return await openSaveShown(save, name); } finally { opening--; }
+}
+async function openSaveShown(save, name) {
   // The item preview's stage draws instead of the house, and the house's items wait for it to close (compileAdded):
   // behind the loading screen, which covers the preview's close button, they waited for good.
   if (pv.on) closePreview();
@@ -3358,7 +3393,8 @@ async function openSaveNow(save, name, job) {
         if (parent) meta.get(parent).attached.push(o);
         root.add(o); objs.push(o);
       }
-      if (x.attachments?.length) await place(x.attachments, o);
+      // (On one without a model here, it stands on the nearest one with a model, as far as moving and deleting go.)
+      if (x.attachments?.length) await place(x.attachments, o ?? parent);
     }
   }
   await place(save.interiorFurniture || [], null);
@@ -3404,12 +3440,12 @@ function askName(what, suggested) {
 }
 /** Start an empty design. `atStart`: the page just opened, so nothing to discard, no name asked, no panel popping up. */
 async function newDesign(atStart = false) {
-  if (edited && !confirm('Discard unsaved changes?')) return;
+  if (!atStart && !joining && !okToReplace()) return;
   const n = atStart ? null : askName('Name your new house', 'New house');
   if (!atStart && !n) return;
   const file = (n || 'New house') + '.json';
   edited = false;
-  await openSave(blankSave(), file);
+  await openSave(blankSave(), file, true);
   if (cur.name !== file) return;  // something else was opened meanwhile
   cur.isNew = true; cur.named = !!n;
   if (atStart) return;
@@ -3484,9 +3520,36 @@ function houseEdit(change) {
   if (!cur.save) return;
   const before = houseSnap(); change(); const after = houseSnap();
   if (JSON.stringify(before) === JSON.stringify(after)) return;
-  const apply = snap => { houseRestore(snap); fillHousePanel(); reloadShell(); };
-  record({undo: () => apply(before), redo: () => apply(after)});
+  // Undone and redone as the parts it changed, onto the house as it is then: a friend's change meanwhile (Together) stays.
+  const back = houseDiff(after, before), forth = houseDiff(before, after);
+  const apply = d => { houseRestore(housePatch(houseSnap(), d)); fillHousePanel(); reloadShell(); };
+  record({undo: () => apply(back), redo: () => apply(forth)});
   fillHousePanel(); reloadShell();
+}
+/** What differs between two of the house's snapshots (houseSnap): its size, and each fixture (by type and level) as
+ *  it is in `b` (null: back to the game's default). */
+const fixtureKey = f => f.type + '|' + (f.type === 'District' ? '' : f.type === 'Window' || f.type === 'Door' ? 'Main' : f.level);
+function houseDiff(a, b) {
+  const d = {}, all = s => { const m = new Map(); for (const k of ['exteriorFixture', 'interiorFixture']) for (const f of s[k] || []) m.set(fixtureKey(f), f); return m; };
+  if (JSON.stringify(a.houseSize) !== JSON.stringify(b.houseSize)) d.houseSize = b.houseSize ?? null;
+  const A = all(a), B = all(b), f = {};
+  for (const k of new Set([...A.keys(), ...B.keys()])) if (JSON.stringify(A.get(k)) !== JSON.stringify(B.get(k))) f[k] = B.get(k) ?? null;
+  if (Object.keys(f).length) d.fixtures = f;
+  return d;
+}
+/** A snapshot with a diff (houseDiff) put in. */
+function housePatch(snap, d) {
+  const s = structuredClone(snap);
+  if ('houseSize' in d) { if (d.houseSize == null) delete s.houseSize; else s.houseSize = d.houseSize; }
+  for (const [k, f] of Object.entries(d.fixtures || {})) {
+    let put = false;
+    for (const l of ['interiorFixture', 'exteriorFixture']) {
+      const list = s[l]; if (!list) continue;
+      for (let i = list.length - 1; i >= 0; i--) if (fixtureKey(list[i]) === k) { if (f && !put) { list[i] = structuredClone(f); put = true; } else list.splice(i, 1); }
+    }
+    if (f && !put) (s.interiorFixture ??= []).push(structuredClone(f));
+  }
+  return s;
 }
 async function reloadShell() {
   const seq = ++shellSeq, save = cur.save;
@@ -4454,6 +4517,7 @@ tc.addEventListener('dragging-changed', e => {
     dragState = {before: snapshot(sel),
       rel: fam.slice(1).map(x => { x.updateMatrix(); return [x, inv.clone().multiply(x.matrix)]; })};
   } else if (dragState) {
+    if (!sel) { dragState = null; return; }  // (a friend deleted it meanwhile: Together)
     if (tc.mode === 'translate') { settle(sel); moveAttachments(); }  // let go: settle onto the floor or wall if near it
     showSettle();
     const after = snapshot(sel), before = dragState.before;
@@ -4506,12 +4570,16 @@ for (const id of POS_FIELDS) {
 
 /** Push an undoable action; `touched` are the items whose transforms changed. */
 function record(action, touched = []) {
+  action.items ??= touched;
   undoStack.push(action); redoStack.length = 0;
   for (const x of touched) dirty.add(x);
   markEdited();
 }
-function undo() { const a = undoStack.pop(); if (!a) return; a.undo(); redoStack.push(a); afterHistory(); }
-function redo() { const a = redoStack.pop(); if (!a) return; a.redo(); undoStack.push(a); afterHistory(); }
+// A step about items a friend has deleted since (Together) is passed over: undoing it would change nothing you can see.
+const friendGone = new WeakSet();  // items a friend deleted
+const deadStep = a => a.items?.length > 0 && a.items.every(x => friendGone.has(x));
+function undo() { let a; do a = undoStack.pop(); while (a && deadStep(a)); if (!a) return; a.undo(); redoStack.push(a); afterHistory(); }
+function redo() { let a; do a = redoStack.pop(); while (a && deadStep(a)); if (!a) return; a.redo(); undoStack.push(a); afterHistory(); }
 function afterHistory() { markEdited(); if (sel && !sel.parent) select(null); else if (sel) select(sel); }
 let edited = false;
 function markEdited() { edited = true; updateTitle(); keepDraft(); }
@@ -4526,30 +4594,51 @@ addEventListener('beforeunload', e => { if (edited) { e.preventDefault(); e.retu
 // lose it: the next start reopens it as it was (still unsaved). Saving, or opening something else, drops it.
 let draftTimer = 0, restoring = false;
 // In a friend's house (Together) your own unsaved work stays as it was: not restored over it, not overwritten by it.
-let draftOff = /#join=[a-z0-9]/.test(location.hash), joining = false;
+let draftOff = false, joining = false;
 function keepDraft() { if (draftOff) return; clearTimeout(draftTimer); draftTimer = setTimeout(writeDraft, 400); }
 function writeDraft() {
   clearTimeout(draftTimer); draftTimer = 0;
   if (draftOff || !edited || !cur.save) return;
   for (const o of dirty) if (meta.has(o)) writeTransform(o);  // the moves so far, into the save's JSON
   return store.put('draft', {save: JSON.stringify(cur.save), name: cur.name, own: cur.own, isNew: !!cur.isNew, named: !!cur.named,
-                             handle: cur.handle ?? null, time: Date.now()});
+                             handle: cur.handle ?? null, friend: !!cur.friend, time: Date.now()});
 }
 addEventListener('pagehide', () => { if (draftTimer) writeDraft(); });
 function clearDraft() { clearTimeout(draftTimer); draftTimer = 0; if (!draftOff) store.del('draft'); }
-/** Reopen the work left unsaved last time, if any. True if it did. */
-async function restoreDraft() {
-  const d = await store.get('draft');
+/** Reopen the work left unsaved last time, if any. True if it did. `d`: work set aside to join a friend (awayList)
+ *  instead, asked about if it would replace unsaved changes. */
+async function restoreDraft(d = null) {
+  const fromAway = !!d;
+  d ??= await store.get('draft');
   if (!d) return false;
   restoring = true;
-  try { await openSave(JSON.parse(d.save), d.name); }
+  try { const save = JSON.parse(d.save); if (await openSave(save, d.name, !fromAway) === false || cur.save !== save) return false; }  // (declined, or another opened meanwhile)
   catch (e) { console.warn('could not restore the unsaved work', e); return false; }
   finally { restoring = false; }
-  Object.assign(cur, {own: d.own, isNew: d.isNew, named: d.named, handle: d.handle});
+  Object.assign(cur, {own: d.own, isNew: d.isNew, named: d.named, handle: d.handle, friend: !!d.friend});
   edited = true; updateTitle();
+  if (fromAway) { awayList = awayList.filter(x => x !== d); await keepAway(); writeDraft(); }  // your unsaved work again, kept as such
   const ago = Math.round((Date.now() - d.time) / 60000);
   $('stat').textContent = `Restored your unsaved changes to ${d.name} (${ago < 1 ? 'just now' : ago < 120 ? ago + ' min ago' : new Date(d.time).toLocaleString()}).`;
   return true;
+}
+// Your unsaved work, set aside while you are in a friend's house (Together): kept apart from the draft (which then keeps
+// what you do after leaving their house), and offered back ("Back to …") once you've left. The latest few, newest
+// first; a copy of a friend's house (kept when you left it: cur.friend) takes the place of the one before, and never
+// pushes your own work out.
+let awayList = [];
+store.get('away').then(v => { awayList = v?.list ?? []; }).catch(() => {});
+const keepAway = () => awayList.length ? store.put('away', {list: awayList}) : store.del('away');
+const backTo = () => awayList.find(x => !x.friend) ?? awayList[0];
+/** Joining a friend: your unsaved work (written now if it isn't yet) set aside. */
+async function setAside() {
+  if (edited && !draftOff) await writeDraft();
+  const d = await store.get('draft');
+  if (!d) return;
+  if (d.friend) awayList = awayList.filter(x => !x.friend);
+  awayList.unshift(d);
+  while (awayList.length > 5) awayList.splice(awayList.findLastIndex(x => x.friend) >= 0 ? awayList.findLastIndex(x => x.friend) : awayList.length - 1, 1);
+  await keepAway(); await store.del('draft');
 }
 
 // Removing / re-adding an item with everything on it, in the scene and in the save JSON.
@@ -4560,7 +4649,7 @@ function detach(o) {
   m.list.splice(index, 1);
   if (m.parent) meta.get(m.parent).attached.splice(meta.get(m.parent).attached.indexOf(o), 1);
   for (const x of fam) { root.remove(x); removeColliders(x); }
-  objs = objs.filter(x => !gone.has(x)); renderList();
+  objs = objs.filter(x => !gone.has(x)); listLater ? listSoon() : renderList();
   const lights = []; for (const x of fam) x.traverse(l => l.isLight && lights.push(l));
   for (const l of lights) gameLights.splice(gameLights.indexOf(l), 1);
   return index;
@@ -4572,7 +4661,7 @@ function attach(o, index) {
   m.list.splice(index < 0 ? m.list.length : Math.min(index, m.list.length), 0, m.entry);
   if (m.parent) meta.get(m.parent).attached.push(o);
   for (const x of fam) { root.add(x); objs.push(x); addColliders(x); x.traverse(l => l.isLight && gameLights.push(l)); }
-  applyLighting(); renderList();
+  applyLighting(); listLater ? listSoon() : renderList();
 }
 function deleteSelected() {
   if (!sel) return;
@@ -4591,10 +4680,18 @@ function cloneItem(o, entry, list, parent) {
   const m = meta.get(o);
   meta.set(c, {entry, list, parent, attached: []});
   m.attached.forEach(a => {
-    const ae = entry.attachments[m.entry.attachments.indexOf(meta.get(a).entry)];
-    meta.get(c).attached.push(cloneItem(a, ae, entry.attachments, c));
+    // (Found by its place under this one's entry: it may stand on one without a model here, see openSaveNow.)
+    const path = entryPath(m.entry, meta.get(a).entry);
+    if (!path) return;
+    let ae = entry, list = null; for (const i of path) { list = ae.attachments; ae = list[i]; }
+    meta.get(c).attached.push(cloneItem(a, ae, list, c));
   });
   return c;
+}
+/** Where an entry is under another one: the indices down through their attachments (null: it isn't). */
+function entryPath(from, to) {
+  for (const [i, a] of (from.attachments || []).entries()) { if (a === to) return [i]; const p = entryPath(a, to); if (p) return [i, ...p]; }
+  return null;
 }
 function duplicateSelected() {
   if (!sel) return;
@@ -4646,7 +4743,7 @@ async function saveEdits(saveAs = false) {
   let name = cur.own || cur.isNew || /\(edited\)$/.test(stem) ? cur.name : stem + ' (edited).json';
   if (saveAs) cur.handle = null;  // ask where and under what name, even if this design was saved before
   const done = (written, how) => {
-    cur.own = true; cur.isNew = false; cur.name = written;
+    cur.own = true; cur.isNew = false; cur.name = written; cur.friend = false;  // (a friend's house saved is yours)
     edited = false; updateTitle(); clearDraft(); $('stat').textContent = `${how} ${written}`;
   };
   if (window.showSaveFilePicker) {
@@ -4959,7 +5056,7 @@ function dyeItem(o, hex) {
     renderList(); markListSelection();
   };
   apply(after);
-  record({undo: () => apply(before), redo: () => apply(after)});
+  record({undo: () => apply(before), redo: () => apply(after), items: [o]});
 }
 /** A dye as the save writes it: "RRGGBB" and the alpha byte this save already uses ("00" in newer saves, "FF" in older). */
 function dyeValue(hex) {
@@ -5046,7 +5143,7 @@ $('fxItem').onchange = e => {
     if (sel === o) showEffectRow();
   };
   apply(after);
-  record({undo: () => apply(before), redo: () => apply(after)});
+  record({undo: () => apply(before), redo: () => apply(after), items: [o]});
 };
 
 // ---------- Wallpaper / flooring on items that take one (partitions etc.): MakePlace's properties.material ----------
@@ -5085,7 +5182,7 @@ function setMaterial(o, mat) {
     markEdited();
   };
   apply(mat);
-  record({undo: () => apply(before), redo: () => apply(mat)});
+  record({undo: () => apply(before), redo: () => apply(mat), items: [o]});
 }
 /** Swap an item's model for the one its save entry now asks for, keeping the same object (selection, list row,
  *  what stands on it, undo history all refer to it), its place and its dye. */
@@ -5740,7 +5837,7 @@ function compileAdded() {
   // hung. They are shown once their textures are sent too (texturesSent).
   const hidden = [];
   // (Marked: a copy made meanwhile, Ctrl+D say, copies the mark with the hidden state, and is shown by its own batch.)
-  for (const o of list) if (o.userData.isItem || o.userData.avatar || o === shell || o === chara.root) o.traverse(m => { if ((m.isMesh || m.isPoints || m.isSprite) && (m.visible || m.userData.waitShown) && !m.userData.vfx) { m.visible = false; m.userData.waitShown = true; hidden.push(m); } });
+  for (const o of list) if (o.userData.isItem || o.userData.avatar || o === shell || o === chara.root) o.traverse(m => { if ((m.isMesh || m.isPoints || m.isSprite || m.isLine) && (m.visible || m.userData.waitShown) && !m.userData.vfx) { m.visible = false; m.userData.waitShown = true; hidden.push(m); } });
   // three.js counts the lights of both the scene and what it builds for, and these are in the scene already: their
   // lamps would count twice (6 shadow lamps instead of 3), which builds shaders that are never used. The lights are
   // gathered when the call starts, so for that moment they leave the scene (quietly: no events, their parents kept)
@@ -5755,7 +5852,8 @@ function compileAdded() {
   finally { for (const [kids, before] of was) kids.splice(0, kids.length, ...before); }
   compiling++;
   const shown = settled(job.now).catch(e => console.warn(e)).then(() => texturesSent(hidden)).finally(() => {
-    for (const m of hidden) { m.visible = true; delete m.userData.waitShown; }
+    for (const m of hidden) if (m.userData.waitShown) { m.visible = true; delete m.userData.waitShown; }  // (not one hidden meanwhile: together.js)
+    for (const o of list) o.userData.shown = true;  // (a friend's new look takes over from the old one then: together.js)
     if (hidden.length) shadows.dirty = true;  // their shadows: the shadow maps were drawn without them
     firstDrawSoon();
   });
@@ -5896,7 +5994,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
   if (texQueue.size) texStep(boot.on ? 12 : busy(now) ? 2 : 6);  // every animation frame, idle too: it's a few seconds' work once
   const idle = !busy(now);
   if (idle) {
-    if (now - lastIdleFrame < (effectsNear(now) ? 66 : IDLE_STEP)) return;
+    if (now - lastIdleFrame < (effectsNear(now) || together?.standing() ? 66 : IDLE_STEP)) return;  // (a friend standing in view breathes)
     lastIdleFrame = now;
   }
   if (fps.cap && !idle) {
@@ -5909,7 +6007,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
     $('fps').textContent = idle ? 'idle' : `${Math.round(fps.frames * 1000 / (now - fps.since))} fps` + (res.i ? ` · ${Math.round(RES_STEPS[res.i] * 100)}% resolution` : '');
     fps.frames = 0; fps.since = now;
   }
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const rawDt = clock.getDelta(), dt = Math.min(rawDt, 0.05);
   resStep(now, !boot.on && !idle && !busyJobs.length && !warm.busy && !document.hidden && !(aoPass.enabled && aoPass.settled && !pv.on));  // a settled AO's frame (last frame's) is no measure
   if (pv.on) {
     const a = innerWidth / innerHeight;
@@ -5924,7 +6022,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
     return;
   }
   if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
-  doorsStep(dt); together?.step(dt);
+  doorsStep(dt); together?.step(Math.min(rawDt, 0.1));  // (a friend standing still breathes at its own pace in the slower frames)
   if (fxOn) { vfxStep(now); waterStep(now); shaftStep(now); }
   lampShadowsStep(now); lampsStep(); shadowsStep(now);
   if (!shadersReady(now)) return;
@@ -5970,38 +6068,59 @@ function drawViewNow(idle) {
 // ---------- Together (together.js): what it needs from the editor ----------
 /** A friend's new item: built and put in, as placing one would (no undo step: it's theirs). */
 async function addSharedItem(entry, parent, index) {
-  const p = await proto(modelKey(entry));
-  if (!p || !cur.save) return null;
+  const save = cur.save, p = await proto(modelKey(entry));
+  if (!p || !cur.save || cur.save !== save) return null;  // (another house opened while its model loaded)
   const list = parent ? (meta.get(parent).entry.attachments ??= []) : (cur.save.interiorFurniture ??= []);
   const o = makeItem(p, entry);
   meta.set(o, {entry, list, parent: parent || null, attached: []});
   o.traverse(l => { if (l.isLight) gameLights.splice(gameLights.indexOf(l), 1); });  // attach() registers them
-  attach(o, index); markEdited();
+  listLater = true; try { attach(o, index); } finally { listLater = false; }
+  markEdited();
   return o;
 }
-/** A friend's change to an item: its place and turn, dye, effect switch and wallpaper. */
-async function updateSharedItem(o, e) {
+/** A friend's change to an item: its place and turn, dye, effect switch and wallpaper. Its entry and place change at
+ *  once; a new wallpaper's model may load after (the promise). */
+function updateSharedItem(o, e) {
   const entry = meta.get(o).entry, was = entry.properties || {}, now = e.properties || {};
-  entry.transform = structuredClone(e.transform);
+  for (const k of Object.keys(entry)) if (k !== 'attachments' && !(k in e)) delete entry[k];
+  for (const [k, v] of Object.entries(e)) if (k !== 'attachments') entry[k] = structuredClone(v);
   o.position.copy(toThreePos(e.transform.location).multiplyScalar(cur.unit)); o.quaternion.copy(toThreeQuat(e.transform.rotation));
   o.scale.set(e.transform.scale[0], e.transform.scale[2], e.transform.scale[1]);
+  dirty.delete(o);  // (its entry is as it is now)
   refreshColliders(o);
-  entry.properties = structuredClone(now);
-  if ((was.color ?? null) !== (now.color ?? null)) {
-    o.userData.color = now.color || undefined; showDyeOn(o, now.color ? now.color.slice(0, 6) : null); renderList(); markListSelection();
-  }
+  if ((was.color ?? null) !== (now.color ?? null)) { o.userData.color = now.color || undefined; showDyeOn(o, now.color ? now.color.slice(0, 6) : null); listSoon(); }
   if ((was.effect ?? null) !== (now.effect ?? null)) showItemEffect(o, now.effect);
-  if ((was.material?.itemId || 0) !== (now.material?.itemId || 0)) await rebuildItem(o);
-  if (sel === o) select(o);  // its panels show the new values
+  const rebuilt = (was.material?.itemId || 0) !== (now.material?.itemId || 0) ? rebuildItem(o) : null;
+  if (sel === o) showSelected();
+  markEdited();
+  return rebuilt ? rebuilt.then(() => { if (sel === o) showSelected(); }) : Promise.resolve();
+}
+function removeSharedItem(o) {
+  const fam = family(o);
+  if (sel && fam.includes(sel)) { if (dragState) dragState = null; select(null); }  // held in a drag here: let go
+  for (const x of fam) friendGone.add(x);
+  listLater = true; try { detach(o); } finally { listLater = false; }
   markEdited();
 }
-function removeSharedItem(o) { if (sel && family(o).includes(sel)) select(null); detach(o); markEdited(); }
+/** The selected item's panels shown again (a friend changed it): not select(), which also moves the list to it. */
+function showSelected() {
+  if (!sel || pv.on) return;
+  $('pick').textContent = describe(sel); showSettle(); showDye(); showMaterial(); showPosition(); showEffectRow();
+}
+// The item list, drawn again for a friend's changes once they've come (they come many at a time), and not over the
+// catalog (it jumped to the top).
+let listLater = false, listTimer = 0;
+function listSoon() {
+  if (listMode !== 'placed' || listTimer) return;
+  listTimer = setTimeout(() => { listTimer = 0; if (listMode === 'placed') renderList(); }, 150);
+}
 /** A friend's character: its own copy, with its own animations. */
 async function buildCharacter(spec) {
   if (!game) return null;
   const gltf = await charaLook(spec || charaSpec()).catch(e => { console.warn('character', e); return null; });
   if (!gltf) return null;
   const {root, mixer, actions} = useLook(gltf);
+  gltf.wearers = (gltf.wearers || 0) + 1;
   root.userData.avatar = true;  // hidden until its shaders and textures are ready (compileAdded)
   let now = null;
   const play = name => {
@@ -6010,30 +6129,119 @@ async function buildCharacter(spec) {
     next.reset().play(); if (prev) next.crossFadeFrom(prev, 0.2, false);
     now = name;
   };
-  return {root, mixer, play, actions};
+  return {root, mixer, play, actions, look: gltf, key: JSON.stringify(spec || charaSpec())};
 }
-together = createTogether({THREE, $, scene, meta, family, charaSpec, charaChanged: () => charaChanged(), transformOf, houseSnap,
+/** A friend's character gone: its bones' texture freed, and its look's textures once nobody wears it (not yours). */
+function releaseCharacter(a) {
+  a.root.traverse(o => { if (o.isSkinnedMesh) o.skeleton.dispose(); });
+  const g = a.look;
+  if (!g || --g.wearers > 0 || a.key === chara.key) return;
+  for (const [key, p] of charaLooks) p.then(x => {
+    if (x !== g || g.wearers > 0 || charaLooks.get(key) !== p || key === chara.key) return;
+    charaLooks.delete(key);  // (read again from the browser's cache when someone wears it again)
+    for (const t of g.textures) { texQueue.delete(t); t.dispose(); if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap) t.image.close(); }
+    g.scene.traverse(o => { if (o.isMesh) o.geometry.dispose(); if (o.isSkinnedMesh) o.skeleton.dispose(); });  // (as releaseLooks)
+  }, () => {});
+}
+/** Where you are, for your friends: walking, your feet, turn and animation (in first person, worked out as your
+ *  character would play it); flying, your view. */
+const poseWas = {at: 0, feet: new THREE.Vector3(), yaw: 0};
+function myPose() {
+  if (!walking) return {c: cam.position.toArray(), d: cam.getWorldDirection(new THREE.Vector3()).toArray()};
+  // (The page in the background: nothing walks or plays here, so they see you standing, not running on the spot.)
+  if (view === 'third' && chara.root && chara.cur) return {f: player.feet.toArray(), y: chara.yaw, a: document.hidden ? 'idle' : chara.cur};
+  const now = performance.now(), dt = (now - poseWas.at) / 1000, moved = new THREE.Vector3().subVectors(player.feet, poseWas.feet).setY(0);
+  const speed = poseWas.at && dt > 0 && dt < 0.5 ? moved.length() / dt : 0;
+  poseWas.at = now; poseWas.feet.copy(player.feet);
+  if (moveType === 'standard') poseWas.yaw = player.body ?? player.heading;
+  else if (speed > 0.3) poseWas.yaw = Math.atan2(moved.x, moved.z);
+  return {f: player.feet.toArray(), y: poseWas.yaw, a: document.hidden ? 'idle' : !player.grounded ? 'jumpAir' : speed > 0.3 ? moveAnim(moved, speed) : 'idle'};
+}
+/** To a friend: walking, beside their character, facing them; flying, looking at it, or from where they look from. */
+function goToFriend(p) {
+  if (pv.on) closePreview();
+  if (p.c) {
+    if (walking) toggleWalk();
+    cam.position.fromArray(p.c); fly.lookAt(cam.position.clone().add(new THREE.Vector3().fromArray(p.d)));
+    return true;
+  }
+  // In front of them, or (a wall there: they're facing it) beside or behind them: on their side of any wall.
+  const at = new THREE.Vector3().fromArray(p.f), chest = at.clone().setY(at.y + 1.2), want = walking ? 1.2 : 2.5;
+  let spot = null, best = {d: 0, dir: null};
+  for (const turn of [0, Math.PI / 2, -Math.PI / 2, Math.PI]) {
+    const dir = new THREE.Vector3(Math.sin(p.y + turn), 0, Math.cos(p.y + turn)), hit = castFirst(chest, dir, want + 0.4);
+    const d = hit ? hit.dist - 0.4 : want;
+    if (d >= 0.7) { spot = at.clone().addScaledVector(dir, d); break; }
+    if (d > best.d) best = {d, dir};
+  }
+  // (Hemmed in all round: the roomiest way, as far as it goes; or their own spot.)
+  spot ??= best.dir ? at.clone().addScaledVector(best.dir, best.d) : at.clone();
+  if (!walking) { cam.position.copy(spot).setY(at.y + 1.6); fly.lookAt(at.clone().setY(at.y + 1.2)); return true; }
+  const fl = findFloor(spot.clone().setY(at.y + 1)) ?? findFloor(at.clone().setY(at.y + 1));
+  if (!fl) return false;
+  toggleWalk();  // (flying for a moment: walking on starts from the camera, onto the floor under it)
+  cam.position.copy(fl).setY(fl.y + EYE);
+  const look = at.clone().setY(fl.y + EYE);
+  if (look.distanceTo(cam.position) < 0.1) look.add(new THREE.Vector3(Math.sin(p.y), 0, Math.cos(p.y)));  // (on their spot: their way)
+  fly.lookAt(look);
+  toggleWalk();
+  return true;
+}
+const _view = new THREE.Frustum(), _viewM = new THREE.Matrix4(), _viewS = new THREE.Sphere();
+/** A spot (a friend's feet) is in the view, or near enough to its edge that a character standing there is. */
+function inView(p) {
+  cam.updateMatrixWorld();  // (moved this frame: three.js brings its matrices up to date only when it draws)
+  _viewM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _view.setFromProjectionMatrix(_viewM);
+  _viewS.center.copy(p); _viewS.center.y += 0.9; _viewS.radius = 1.2;
+  return _view.intersectsSphere(_viewS);
+}
+const _bb = new THREE.Box3();
+together = createTogether({THREE, $, scene, meta, family, charaSpec, charaChanged: () => charaChanged(), transformOf, houseSnap, houseDiff, housePatch,
   get objs() { return objs; }, get cur() { return cur; }, get sel() { return sel; }, get game() { return game; },
-  get gameVersion() { return $('gameVer').textContent; }, get player() { return player; }, get chara() { return chara; },
-  get walking() { return walking; },
+  get gameVersion() { return $('gameVer').textContent; }, get opening() { return opening > 0; },
   starting: () => boot.startup,  // an invite pasted meanwhile waits for the start to finish (it checks then)
-  flushTransforms: () => { for (const o of dirty) if (meta.has(o)) writeTransform(o); },
-  // Your own unsaved work is kept (written now, then left alone) rather than asked about: it comes back on a reload.
-  openSave, joinSave: async (save, name) => {
-    if (edited && !draftOff) await writeDraft();
+  flushTransforms: () => { for (const o of [...dirty, ...(dragState && sel ? family(sel) : [])]) if (meta.has(o)) writeTransform(o); },
+  // Your own unsaved work is set aside (away), not asked about: offered back once you've left ("Back to …").
+  joinSave: async (save, name) => {
+    await setAside();
     joining = true; draftOff = true; edited = false;
     try { return await openSave(save, name); } finally { joining = false; }
   },
-  addItem: addSharedItem, updateItem: updateSharedItem, removeItem: removeSharedItem,
+  /** Out of a session. A guest who was in has the friend's house as their own unsaved work now. */
+  sessionEnded: wasIn => {
+    draftOff = false;
+    // (Saved to a file of your own while in it: that's yours, as saved.)
+    if (wasIn && cur.save && !cur.own) { cur.handle = null; cur.friend = true; markEdited(); }
+    else if (edited) keepDraft();  // (changed since you saved it: kept as a draft now, as any unsaved work)
+    updateTitle();
+  },
+  // Your own work first; a copy of a friend's house only when there's nothing of your own.
+  awayName: () => { const d = backTo(); return d ? d.name.replace(/\.json$/i, '') + (d.friend ? " (a friend's house)" : '') : null; },
+  goBack: () => backTo() && restoreDraft(backTo()),
+  afterStart: () => started,
+  addItem: addSharedItem, updateItem: updateSharedItem, removeItem: removeSharedItem, edited: () => markEdited(),
   setHouse: snap => { houseRestore(snap); fillHousePanel(); reloadShell(); markEdited(); },
-  isDragging: o => !!dragState && sel && family(sel).includes(o),
-  buildCharacter, wake: () => { lastInput = performance.now(); }});
+  isDragging: o => !!dragState && !!sel && family(sel).includes(o),
+  buildCharacter, releaseCharacter, pose: myPose, goTo: goToFriend, inView, shown: root => !!root.userData.shown,
+  /** What's drawn of an item: not a window's light shaft or an effect. */
+  boundsOf: (o, box) => {
+    box.makeEmpty(); o.updateMatrixWorld(true);
+    const add = m => { if (m.isMesh && !m.userData.shaft && !m.userData.vfx) { m.geometry.boundingBox ?? m.geometry.computeBoundingBox(); box.union(_bb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); } };
+    o.traverseVisible(add);
+    if (box.isEmpty()) o.traverse(m => { if (m.userData.waitShown) add(m); });  // (hidden until its shaders are ready: as it will be)
+    if (box.isEmpty()) box.setFromObject(o);
+    return box;
+  },
+  wake: () => { lastInput = performance.now(); }});
+// Hosting with friends here: closing the page ends it for them, so it asks first (as unsaved changes do).
+addEventListener('beforeunload', e => { if (together.hosting) { e.preventDefault(); e.returnValue = ''; } });
 // Start with an empty house; the user opens their own save (Open or drag & drop) or starts designing.
 // The start, behind the loading screen (its Graphics settings beside it): the game folder; then at once the item list,
 // every character's look and the house (the last one's or your unsaved work); then every lighting's shaders, built and
 // drawn once (prepareView), and the textures sent. After it nothing waits: no lighting, setting, walk or friend builds
 // a shader or freezes a frame.
 boot.startup = true;
+let startDone; const started = new Promise(r => { startDone = r; });  // (a friend's house that comes after the start gave up on it waits for it: together.js)
 const startScreen = boot.open('Getting everything ready', [['game', 'Game folder'], ['list', 'Item list', 2], ['house', 'House', 4], ['chara', 'Characters', 2], ['shaders', 'Lighting', 4], ['tex', 'Textures', 2]], true);
 try {
   boot.step('game', 'run');
@@ -6045,8 +6253,10 @@ try {
   setTimeout(() => { if (boot.startup) boot.note('The first start builds everything from your game files; after that it takes a few seconds.'); }, 5000);
   loadCatalog().catch(() => {});  // (the house waits for it, and says if it failed)
   const looks = preloadLooks();
-  if (draftOff) { joining = true; try { await newDesign(true); } finally { joining = false; } }  // invited: your unsaved work waits for later
-  else if (!await restoreDraft()) await newDesign(true);
+  // Opened with an invite (Together): the friend's house, behind this screen, your own unsaved work set aside for later.
+  // A join that doesn't get that far in time: your own house first, theirs once it comes.
+  awayList = (await store.get('away').catch(() => null))?.list ?? awayList;
+  if (!await together.joinAtStart(20000) && !await restoreDraft() && !(backTo() && await restoreDraft(backTo()))) await newDesign(true);
   const spares = await looks;
   // Texture detail picked on the loading screen (any time before it goes): the house built again at it. Counted, not
   // compared: picked there and back while the house loaded, the items placed in between were built at the other size.
@@ -6069,8 +6279,9 @@ try {
   console.info(`Ready in ${((performance.now() - t0) / 1000).toFixed(1)} s after the game folder.`);
 } catch (e) {
   console.error(e); $('stat').textContent = `Something went wrong while loading: ${e.message}`;
-} finally { boot.startup = false; boot.close(startScreen); }
+} finally { boot.startup = false; boot.close(startScreen); startDone(); }
 if (cur.isNew && !objs.length && !edited) $('stat').textContent = 'Open a MakePlace save or start a new house.';
 together.checkInvite();
+together.noteAgain();  // (one said behind the loading screen: "You're in …")
 window.__ready = true;
 </script></body></html>

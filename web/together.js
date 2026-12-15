@@ -753,6 +753,7 @@ export function createTogether(api) {
         const isNew = !s.people.get(m.id)?.hello, p = person(m.id, L), was = p.hello;
         p.link = L;  // (back in after a dropped connection: its new one; the old one closing later doesn't take them)
         p.name = String(m.name || '').slice(0, 24); p.host = !!m.host; if (m.color) p.color = m.color;
+        m.spec = api.friendLook(m.spec);
         p.hello = {id: m.id, name: p.name, spec: m.spec, minion: m.minion, ver: m.ver, host: p.host, color: p.color, naming: m.naming || undefined};
         if (p.host && isNew && s.role === 'guest' && !s.had) api.guestLook(true, m.spec);  // unless you picked one, the look your host hasn't
         const news = () => status(m.naming ? 'A friend is joining…' : `${nameOf(p)} ${s.dropped.delete(p.id) ? 'is back' : 'joined'}.`, false, true);

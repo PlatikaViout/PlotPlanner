@@ -31,19 +31,19 @@ export class Sheet {
   has(id) { return this.rows.has(id); }
 
   /** The row's columns, in sheet order: strings, numbers (64-bit as BigInt), booleans for packed bits. */
-  row(id) {
-    const d = this.rows.get(id);
+  row(id) { return this.cols.map((_, i) => this.cell(id, i)); }
+
+  /** One column of a row (for a pass over every item: a whole row is 90 columns, a few of them texts). */
+  cell(id, col) {
+    const d = this.rows.get(id), [type, off] = this.cols[col];
     if (!d) throw new Error(`no row ${id}`);
-    return this.cols.map(([type, off]) => {
-      if (type === 0) {
-        const start = d.getUint32(off) + this.rowSize, bytes = new Uint8Array(d.buffer, d.byteOffset + start, d.byteLength - start);
-        return utf8.decode(bytes.subarray(0, bytes.indexOf(0)));
-      }
-      if (type >= 0x19 && type <= 0x20) return !!(d.getUint8(off) & (1 << (type - 0x19)));
-      if (type === 1) return !!d.getUint8(off);
-      const [get] = NUM[type];
-      return d[get](off);  // big-endian
-    });
+    if (type === 0) {
+      const start = d.getUint32(off) + this.rowSize, bytes = new Uint8Array(d.buffer, d.byteOffset + start, d.byteLength - start);
+      return utf8.decode(bytes.subarray(0, bytes.indexOf(0)));
+    }
+    if (type >= 0x19 && type <= 0x20) return !!(d.getUint8(off) & (1 << (type - 0x19)));
+    if (type === 1) return !!d.getUint8(off);
+    return d[NUM[type][0]](off);  // big-endian
   }
 }
 

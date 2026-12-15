@@ -11,8 +11,8 @@ import {parseMdl, lodMeshes, meshArrays, meshSkin} from './mdl.js';
 import {parseMtrl, decodeTex, resize} from './textures.js';
 import {readSkeleton, readPap, splineAnimation} from './havok.js';
 import {specFromCustomize, paletteColors, bodySize} from './appearance.js';
-import {colorTable, stainDiffuse} from './dye.js';
-import {sheet} from './excel.js';
+import {colorTable, dyedRows} from './dye.js';
+import {SLOTS, gearPieces, wornParts} from './gear.js';
 
 const utf8 = new TextDecoder();
 
@@ -61,23 +61,27 @@ function estLookup(d, id, race) {
   return 0;
 }
 
-/** The race's skeleton with the face and hair parts merged in: {names, parents, pose, world, bodyBones (how many
- *  come first from the body), faceSkeleton (its id), faceNames (its own bone names, which face animations index)}. */
-async function skeleton(repo, race, face, hair) {
+/** The race's skeleton with the face and hair parts merged in, then the bones the hat and top worn bring along (`gear`:
+ *  ['met', 'm', set, race] and ['top', 't', set, race], the race being the one whose model it is: the table and the
+ *  skeleton are that race's too): {names, parents, pose, world, bodyBones (how many come first from the body),
+ *  faceSkeleton (its id), faceNames (its own bone names, which face animations index)}. */
+async function skeleton(repo, race, face, hair, gear = []) {
   const r = pad4(race), sk = readSkeleton(await repo.read(`chara/human/c${r}/skeleton/base/b0001/skl_c${r}b0001.sklb`));
   const names = [...sk.names], parents = [...sk.parents], pose = [...sk.pose], extra = {bodyBones: names.length};
-  for (const [kind, letter, id] of [['face', 'f', face], ['hair', 'h', hair]]) {
-    const est = await repo.read(`chara/xls/charadb/${kind}SkeletonTemplate.est`).catch(() => null);
-    const sid = est && estLookup(est, id, race);
+  for (const [kind, letter, id, from = race] of [['face', 'f', face], ['hair', 'h', hair], ...gear]) {
+    const table = kind === 'met' || kind === 'top' ? `extra_${kind}` : `${kind}SkeletonTemplate`, c = `c${pad4(from)}`;
+    const est = await repo.read(`chara/xls/charadb/${table}.est`).catch(() => null);
+    const sid = est && estLookup(est, id, from);
     if (!sid) continue;
-    const path = `chara/human/c${r}/skeleton/${kind}/${letter}${pad4(sid)}/skl_c${r}${letter}${pad4(sid)}.sklb`;
+    const path = `chara/human/${c}/skeleton/${kind}/${letter}${pad4(sid)}/skl_${c}${letter}${pad4(sid)}.sklb`;
     if (!await repo.exists(path)) continue;  // (the table names one the game hasn't, for many hairstyles without bones of their own)
     const part = readSkeleton(await repo.read(path));
     if (kind === 'face') Object.assign(extra, {faceSkeleton: sid, faceNames: part.names});
     part.names.forEach((n, i) => {
       if (names.includes(n)) return;  // the attachment bones (j_kao, …) are the body skeleton's
       const p = part.parents[i];
-      names.push(n); parents.push(p < 0 ? -1 : names.indexOf(part.names[p])); pose.push(part.pose[i]);
+      // (Only the Herklaedi's attachment bone has a name of its own, n_ex_top: the game hangs it on the chest bone, where it stands.)
+      names.push(n); parents.push(names.indexOf(p < 0 ? 'j_sebo_c' : part.names[p])); pose.push(p < 0 ? {t: [0, 0, 0], r: [0, 0, 0, 1], s: [1, 1, 1]} : part.pose[i]);
     });
   }
   return {names, parents, pose, world: restWorld(parents, pose), ...extra};
@@ -106,11 +110,33 @@ function addBones(b, sk) {
 async function raceTree(repo) {
   let d;
   try { d = await repo.read('chara/xls/boneDeformer/human.pbd'); } catch { return null; }
-  const v = new DataView(d.buffer, d.byteOffset, d.byteLength), n = v.getInt32(0, true), links = 4 + n * 12;
-  const head = i => ({race: v.getUint16(4 + i * 12, true), link: v.getUint16(6 + i * 12, true), offset: v.getInt32(8 + i * 12, true)});
-  const byRace = r => Array.from({length: n}, (_, i) => head(i)).find(h => h.race === r);
-  const parentOf = h => { const pl = v.getUint16(links + h.link * 8, true); return pl === 0xFFFF ? null : head(v.getUint16(links + pl * 8 + 6, true)); };
-  return {d, v, byRace, parentOf};
+  const v = new DataView(d.buffer, d.byteOffset, d.byteLength), u16 = o => v.getUint16(o, true), u32 = o => v.getUint32(o, true);
+  const treeAt = base => {
+    const n = u32(base), links = base + 4 + n * 12;
+    const head = i => ({race: u16(base + 4 + i * 12), link: u16(base + 6 + i * 12), offset: base + v.getInt32(base + 8 + i * 12, true)});
+    const byRace = r => Array.from({length: n}, (_, i) => head(i)).find(h => h.race === r);
+    const parentOf = h => { const pl = u16(links + h.link * 8); return pl === 0xFFFF ? null : head(u16(links + pl * 8 + 6)); };
+    return {d, v, byRace, parentOf};
+  };
+  // Hats have deformers of their own on Hrothgar and Viera: a flatbuffer after the tree ('EPBD', u32 1, u32 size, u32 0,
+  // then the buffer), its third field a list of {race, the race it descends from, the kinds of hat (.eqp bits 41-43),
+  // a tree like the file's own with the kind for a race}.
+  let end = 0; { const n = u32(0); for (let i = 0; i < n; i++) end = Math.max(end, u32(8 + i * 12)); }
+  const tag = d.findIndex((x, i) => i >= end && x === 0x45 && d[i + 1] === 0x50 && d[i + 2] === 0x42 && d[i + 3] === 0x44 && u32(i + 4) === 1);
+  const hats = (race, kind) => {
+    if (tag < 0) return null;
+    try { return hatTree(race, kind); } catch { return null; }  // (another layout after a patch: hats as they come)
+  };
+  const hatTree = (race, kind) => {
+    const ref = o => o + u32(o), field = (t, k) => { const vt = t - v.getInt32(t, true), o = 4 + k * 2 < u16(vt) ? u16(vt + 4 + k * 2) : 0; return o ? t + o : 0; };
+    const list = ref(field(ref(tag + 16), 2));
+    for (let i = 0; i < u32(list); i++) {
+      const t = ref(list + 4 + i * 4), kinds = ref(field(t, 2));
+      if (u16(field(t, 0)) === race && Array.from({length: u32(kinds)}, (_, k) => u32(kinds + 4 + k * 4)).includes(kind)) return treeAt(ref(field(t, 3)) + 4);
+    }
+    return null;
+  };
+  return {...treeAt(0), hats};
 }
 
 /** `race` and the races it descends from, nearest first: whose models and skins it wears when it has none of its own.
@@ -118,18 +144,18 @@ async function raceTree(repo) {
 async function raceLine(repo, race) {
   const tree = await raceTree(repo), line = [];
   for (let h = tree?.byRace(race); h; h = tree.parentOf(h)) line.push(h.race);
-  return [race, ...line, ...(Math.floor(race / 100) % 2 ? [] : [201]), 101].filter((r, i, a) => a.indexOf(r) === i);
+  return [race, ...line, ...(Math.floor(race / 100) % 2 || line.length ? [] : [201]), 101].filter((r, i, a) => a.indexOf(r) === i);
 }
 
 /** The race deformer from race `from`'s models to race `to`: per joint of `sk`, a 3×4 row-major matrix to apply to
  *  rest-pose vertices weighted to it, or null if the tree has no path between them. A bone a level leaves out uses its
  *  nearest listed ancestor's. */
-async function raceDeformer(repo, from, to, sk) {
-  const tree = await raceTree(repo);
+async function raceDeformer(repo, from, to, sk, kind = 0) {
+  const all = await raceTree(repo), tree = kind && all?.hats(to, kind) || all, hat = tree !== all;
   if (!tree) return null;
   const {d, v, byRace, parentOf} = tree;
   const path = [];  // deformers from `to` up to (not including) `from`
-  for (let h = byRace(to); h && h.race !== from; h = parentOf(h)) path.push(h);
+  for (let h = byRace(hat ? kind : to); h && h.race !== from; h = parentOf(h)) path.push(h);
   if (!path.length || !byRace(from) || parentOf(path.at(-1))?.race !== from) return null;
   const levels = path.reverse().map(({offset: o}) => {
     const count = v.getInt32(o, true), at = (o + 4 + count * 2 + 3) & ~3, map = new Map();
@@ -153,11 +179,12 @@ const CHARA_TEX_SIZE = 4096;  // the game's own sizes (2048 at most for characte
 
 /** Whether a submesh with these attributes shows. Facial features (atr_fv_a … atr_fv_g: scars, markings and the
  *  like, chosen in character creation) show only when `features` lists their letter. A gear piece's own optional
- *  parts (atr_top_a …, atr_xxx_j) show when its variant's .imc entry sets their bit. Everything else shows (no gear
- *  hides another's parts here). */
-const shown = (attributes, features, imcMask = 0x3FF) => attributes.every(a => {
+ *  parts (atr_mv_a … atr_mv_j on a hat, atr_tv_a … on a body's piece, gv, dv, sv) show when its variant's .imc entry sets
+ *  their bit. `off`: what other gear hides (gear.js wornParts). Everything else shows. */
+const shown = (attributes, features, imcMask = 0x3FF, off = []) => attributes.every(a => {
+  if (off.includes(a)) return false;
   if (a.startsWith('atr_fv_')) return features.includes(a.slice(7));
-  const m = /^atr_[a-z]{3}_([a-j])$/.exec(a);
+  const m = /^atr_[a-z]v_([a-j])$/.exec(a);
   return !m || !!(imcMask >> (m[1].charCodeAt(0) - 97) & 1);
 });
 const toSrgb = c => Math.round(255 * Math.min(1, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
@@ -171,11 +198,57 @@ const SKIN_SHINE_MAX = 1.5;  // the skin's shine map holds shine / this, so (0.7
 // tile_norm_array.tex, 64 layers of 64²), how much of the tile the skin takes, and the lips' roughness factor. Every
 // skin material read (faces and bodies) has layer 63, 1 and 0.7 (the shader's defaults: 0, 1, 0.7).
 const C_TILE_INDEX = 0x4255F2F4, C_TILE_ALPHA = 0x12C6AC9F, C_LIP_ROUGHNESS = 0x3632401A;
+const F_SEE_THROUGH = 0x10;  // a material's shader flag: drawn in the see-through passes too
+const C_ALPHA_APERTURE = 0xD62BF368, C_ALPHA_OFFSET = 0xD07A6A65;
+const C_VERTEX_ALPHA_OFF = 0xAD94E254;  // 1: the vertex alpha isn't the cloth's (a Grisly Bear Suit's patches have 0)
+const GLASS_BACKDROP = 0.5;  // how light what's behind tinted glass is taken to be
+const GLASS = 'characterglass.shpk', TIGHTS = 'characterstockings.shpk';
+/** The alpha at which a see-through gear material is solid: the cut-out threshold, in the two shaders that divide by it
+ *  (characterglass and charactertransparency take the alpha as it is, whatever the threshold says). */
+const solidAt = m => m.alpha > 0 && /^character(legacy)?\.shpk$/.test(m.shader) ? m.alpha : 1;
+/** Its alpha for its normal map's blue (0-255): over solidAt, plus g_AlphaOffset x (1 - |N.V|)^g_AlphaAperture, denser
+ *  edge-on (here its mean over a round shape). */
+function sheerAlpha(m) {
+  const off = m.constants.get(C_ALPHA_OFFSET)?.[0] ?? 0, p = m.constants.get(C_ALPHA_APERTURE)?.[0] ?? 2, edge = off * 2 / ((p + 1) * (p + 2)), top = solidAt(m);
+  return v => { const a = v / 255; return Math.min(1, (a + edge * Math.min(1, a * 10 / 3)) / top); };
+}
 // skin.shpk's version key, and the version on a Hrothgar's body: fur, coloured as the hair (its face has the face's version).
 const K_SKIN_KIND = 0x380CAED0, V_SKIN_FUR = 0x57FF3B64;
+const K_DECAL = 0xD2777173, V_DECAL_RGBA = 0xF35F5131;  // GetDecalColor: the gear shows its variant's emblem
 // skin.shpk's G-buffer pass blends the mask's green (roughness) with the tile's green as a soft light: 0.5 keeps it,
 // above it rises toward √roughness, below toward roughness². Layer 63's green is 0.99, so skin is rougher than its mask.
+const GEAR_SHADER = /^character(?!tattoo|occlusion)/;  // (those two are the face's overlays)
+/** The indices of a mesh's submeshes that `show`. */
+function partsShown(m, idx, show) {
+  if (m.submeshes.every(show)) return idx;
+  const runs = m.submeshes.filter(show).map(s => idx.subarray(s.start - m.start, s.start - m.start + s.count)), out = new Uint16Array(runs.reduce((n, r) => n + r.length, 0));
+  runs.reduce((at, r) => (out.set(r, at), at + r.length), 0);
+  return out;
+}
 const softLight = (g, t) => t <= 0.5 ? 2 * g * t + (1 - 2 * t) * g * g : 2 * g * (1 - t) + (2 * t - 1) * Math.sqrt(g);
+
+/** A file that couldn't be read just now (the browser's DOMException; one the game hasn't is another error): the build
+ *  fails, so the character isn't kept without it, and the next one asks for it again. */
+const unread = e => { if (e instanceof DOMException) throw e; };
+const tileFiles = new WeakMap();
+/** A layer of tile_orb_array.tex, decoded. The file is kept: gear asks for several layers a piece. */
+async function tileLayer(repo, layer) {
+  if (!tileFiles.has(repo)) {
+    const file = repo.read('chara/common/texture/tile_orb_array.tex', {allLods: true});
+    tileFiles.set(repo, file); file.catch(() => tileFiles.delete(repo));
+  }
+  return decodeTex(await tileFiles.get(repo), 64, layer).data;
+}
+/** A texture enlarged without mixing its pixels. */
+function enlarged({width, height, data}, w, h) {
+  const out = new Uint8Array(w * h * 4);
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+    const from = (Math.floor(y * height / h) * width + Math.floor(x * width / w)) * 4;
+    for (let c = 0; c < 4; c++) out[i + c] = data[from + c];
+  }
+  return {width: w, height: h, data: out};
+}
+const sheerSeen = new WeakMap();  // by repo: how each model's materials are seen through (seeThrough), once measured
 
 class CharaBuilder extends GlbBuilder {
   constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; this.shapes = []; this.boneScale = new Map(); this.boneMove = new Map(); this.sized = new Map(); this.headTop = -Infinity; }
@@ -186,10 +259,10 @@ class CharaBuilder extends GlbBuilder {
   tileOrb(layer) {
     return (this.tiles ??= new Map()).get(layer) ?? this.tiles.set(layer, (async () => {
       try {
-        const d = decodeTex(await this.repo.read('chara/common/texture/tile_orb_array.tex', {allLods: true}), 64, layer).data, s = [0, 0, 0, 0];
+        const d = await tileLayer(this.repo, layer), s = [0, 0, 0, 0];
         for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 4; c++) s[c] += d[i + c];
         return s.map(x => x / (d.length / 4) / 255);
-      } catch (e) { this.warnings.push(`skin tile ${layer}: ${e.message}`); return [1, 0.5, 1, 1]; }
+      } catch (e) { unread(e); this.warnings.push(`skin tile ${layer}: ${e.message}`); return [1, 0.5, 1, 1]; }
     })()).get(layer);
   }
 
@@ -207,19 +280,16 @@ class CharaBuilder extends GlbBuilder {
    *  - skin: normal blue the skin tone, normal alpha the lips; mask red shine, green roughness, blue soft (lit through).
    *  - hair: normal blue the highlights, normal alpha the cut-out; mask red shine, green roughness, alpha strand shade.
    *  - iris: mask blue the iris.
-   *  - gear: id red the colour-table row pair, green the blend; mask red shine, green roughness (gloss in the legacy
-   *    shader), blue shading. Rows (32 values): 0–2 colour, 4–6 shine colour, 8–10 glow, 16 roughness, 18 metal,
+   *  - gear: id red the colour-table row pair, green the blend; mask red the shine's strength, green the roughness (in the
+   *    legacy shader the shine's colour), blue the colour. Rows (32 values): 0–2 colour, 4–6 shine colour, 8–10 glow, 16 roughness, 18 metal,
    *    24 the effect; legacy rows: 3 gloss, 7 shine strength (older 16-value tables the other way round). */
-  async material(path, dyes = [], left = false) {
+  async material(path, dyes = [], left = false, sheer = null, decal = 0) {
     const mat = {name: path.slice(path.lastIndexOf('/') + 1), pbrMetallicRoughness: {baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 0.6}};
     let m;
     let raw, table;
     try { raw = await this.repo.read(path); m = parseMtrl(raw); } catch (e) { this.warnings.push(`material ${path}: ${e.message}`); return mat; }
     const find = (...ends) => m.textures.find(t => ends.some(e => t.endsWith(e)));
     const norm = find('_norm.tex', '_n.tex'), base = find('_base.tex', '_d.tex'), mask = find('_mask.tex', '_m.tex');
-    // The shine's colour, on materials from before the masks: the minions'. (Gear's is left out: of the outfits here only
-    // the pyjamas' shorts have one, and they shine a little more without it.)
-    const shineMap = path.startsWith('chara/monster/') ? find('_s.tex') : null;
     mat.extras = {shader: m.shader};
     const lin = c => [...c.map(srgb), 1];
     const tex = (path, size) => this.repo.read(path).then(b => decodeTex(b, size ?? CHARA_TEX_SIZE));
@@ -245,7 +315,10 @@ class CharaBuilder extends GlbBuilder {
         }
         // As a colour it scales the reflectance head-on only; as an intensity (its alpha × the factor) the whole
         // highlight, grazing angles too, as the game's character passes scale theirs.
-        if (spec !== null) this.extend(mat, 'KHR_materials_specular', intensity ? {specularTexture: {index: spec}, specularFactor: intensity}
+        // 'f0': rgb the reflectance head-on / the alpha, alpha the highlight's strength (also the reflectance at grazing angles);
+        // three.js has F0 = min(0.04 x factor x rgb, 1) x alpha, so a factor of 25 (glTF sets no limit) makes rgb the F0 itself.
+        if (spec !== null) this.extend(mat, 'KHR_materials_specular', intensity === 'f0'
+          ? {specularTexture: {index: spec}, specularColorTexture: {index: spec}, specularColorFactor: [25, 25, 25]} : intensity ? {specularTexture: {index: spec}, specularFactor: intensity}
                                                                                : {specularColorTexture: {index: spec}});
       });
     };
@@ -435,50 +508,87 @@ class CharaBuilder extends GlbBuilder {
     } else if (m.shader.startsWith('character') && (table = colorTable(raw)) && (find('_id.tex') || norm)) {
       // Gear: each pixel's colour from the colour table (rows picked by the id texture: red / 17 the pair, green
       // from its second row (0) to its first (255); older materials without one by the normal map's alpha), dyed
-      // rows taking the dye's colour, times the diffuse texture² if there is one (squared, as character.shpk and
+      // rows taking the dye's values (dyedRows), times the diffuse texture² if there is one (squared, as character.shpk and
       // characterlegacy.shpk read it; the table's colours are linear). Its shine, roughness, metal and
       // glow from the same rows, with the mask.
-      const id = find('_id.tex'), cut = m.alpha > 0, legacy = m.shader === 'characterlegacy.shpk' || !table.wide;
-      const rows = await Promise.all(table.rows.map(async (row, r) => {
-        const dy = table.dyes[r], stain = dy && dyes[dy.channel];
-        return (dy?.diffuse && !dy.legacy && stain && await stainDiffuse(this.repo, dy.template, stain)) || row;
+      const glass = m.shader === GLASS, alphaOf = sheer ? sheerAlpha(m) : null;
+      const id = find('_id.tex'), cut = !sheer && m.alpha > 0, legacy = m.shader === 'characterlegacy.shpk' || !table.wide;
+      const F = await dyedRows(this.repo, table, dyes, m.shader), glow = Math.max(0, ...F.flatMap(r => [r[8], r[9], r[10]]));
+      // The row's tile, as its average (see tileOrb), by its share (26): green on the roughness (softLight), blue on the
+      // colour, alpha on the shine.
+      const tiles = await Promise.all(F.map(async f => {
+        const w = table.wide ? Math.min(1, Math.max(0, f[26])) : 0, t = w ? await this.tileOrb(Math.trunc(f[25] * 64)) : [1, 0.5, 1, 1];
+        return [0.5 + w * (t[1] - 0.5), 1 + w * (t[2] - 1), 1 + w * (t[3] - 1)];
       }));
-      const F = table.full, glow = Math.max(0, ...F.flatMap(r => [r[8], r[9], r[10]]));
-      const key = `${path}|${dyes}|gear`;
+      // characterlegacy.shpk with a diffuse texture: no shading in the mask, and an `_s` is the shine's colour (× the
+      // row's), unless a material key has it as a mask (red the strength, green the colour).
+      const old = legacy && !!base, shineMap = mask ? null : find('_s.tex'), tinted = old && shineMap && !m.keys.some(([k, v]) => k === 0xC8BD1DEF && v === 0xA02F4828);
+      const key = `${path}|${dyes}|gear${sheer ? '|sheer' : ''}`;
+      Object.defineProperty(mat, 'fade', {value: 1 - (m.constants.get(C_VERTEX_ALPHA_OFF)?.[0] ?? 0)});  // how far the vertex alpha counts
+      Object.defineProperty(mat, 'full', {value: sheer ? solidAt(m) : 1});  // the alpha that is solid
+      // The variant's emblem, which the viewer draws on the second UV set where it lies in 0-1 (maskCharacter).
+      if (decal && m.keys.some(([k, v]) => k === K_DECAL && v === V_DECAL_RGBA)) {
+        const index = await this._texture(`decal_equip|${decal}`, () => tex(`chara/common/texture/decal_equip/-decal_${String(decal).padStart(3, '0')}.tex`), 'png')
+          .catch(err => { unread(err); this.warnings.push(`emblem ${decal}: ${err.message}`); return null; });
+        if (index !== null) mat.extras.decal = {texture: index, emblem: true};
+      }
       let baked;
       const bake = () => (baked ??= (async () => {
-        const src = await tex(id ?? norm), s = src.data, w = src.width, h = src.height;
+        const tights = sheer && m.shader === TIGHTS ? await this.tightsMix(m, F) : null;
+        let src = await tex(id ?? norm);
+        // (A plain 4-pixel id texture under a whole print, the Neotunics': at the print's size.)
+        const print = id && src.width < 16 && (base ?? (cut || sheer ? norm : null));
+        if (print) { const {width, height} = await tex(print); src = enlarged(src, width, height); }
+        const s = src.data, w = src.width, h = src.height;
         const dif = base ? await fit(base, w, h) : null;
         // Cut out by the normal map's blue, as character.shpk and characterlegacy.shpk both do (not the diffuse's alpha,
         // nor the normal map's: the pyjamas' round buttons are a circle in its blue, on a square card).
-        const opacity = cut && norm ? (id ? await fit(norm, w, h) : s) : null;
-        const mk = mask ? await fit(mask, w, h) : null, sm = shineMap ? await fit(shineMap, w, h) : null;
+        const opacity = (cut || sheer) && norm ? (id ? await fit(norm, w, h) : s) : null;
+        const mk = mask ?? shineMap ? await fit(mask ?? shineMap, w, h) : null;
         const out = new Uint8Array(s.length), orm = new Uint8Array(s.length), spec = new Uint8Array(s.length);
-        const emit = glow > 0 ? new Uint8Array(s.length) : null, last = rows.length - 1;
+        const emit = glow > 0 ? new Uint8Array(s.length) : null, last = F.length - 1;
         for (let i = 0; i < s.length; i += 4) {
           let ia, ib, t;
           if (id) { const p = Math.min(last >> 1, Math.round(s[i] / 17)); ia = 2 * p + 1; ib = 2 * p; t = s[i + 1] / 255; }
           else { const x = s[i + 3] / 255 * last, k = Math.floor(x); ia = k; ib = Math.min(last, k + 1); t = x - k; }
-          const a = rows[ia], b = rows[ib], fa = F[ia], fb = F[ib], at = k => fa[k] + (fb[k] - fa[k]) * t;
-          const mr = mk ? mk[i] / 255 : 1, mg = mk ? mk[i + 1] / 255 : 1, mb = mk ? mk[i + 2] / 255 : 1;
-          let rough, metal = 0, shine, ao = 1;
+          const fa = F[ia], fb = F[ib], at = k => fa[k] + (fb[k] - fa[k]) * t, tile = k => tiles[ia][k] + (tiles[ib][k] - tiles[ia][k]) * t;
+          const m0 = mk ? mk[i] / 255 : 1, m1 = mk ? mk[i + 1] / 255 : 1, m2 = mk ? mk[i + 2] / 255 : 1;
+          // F0 = f0(c) x shine head-on, shine at grazing angles; `lit` the colour's share.
+          let rough, shine, f0, lit = tile(1);
           if (legacy) {
-            // Gloss is a Phong power; as GGX roughness (alpha² = 2 / (power + 2)).
-            const gloss = table.wide ? at(3) : at(7), strength = table.wide ? at(7) : at(3);
-            rough = (2 / (Math.max(1, gloss * mg) + 2)) ** 0.25; shine = mr * strength; ao = mb;
+            // characterlegacy.shpk: a Phong highlight, (R.L)^gloss x strength x mask red squared, its F0 the row's shine colour x
+            // mask green squared, with no 0.04 and the colour not darkened for it. As GGX: the roughness and scale that fit its
+            // lobe best (gloss 1-100, seen at 18 to 66 degrees).
+            const gloss = Math.max(0.2, table.wide ? at(3) : at(7)), strength = table.wide ? at(7) : at(3);
+            rough = (0.4 / (gloss + 0.85)) ** 0.25;
+            shine = strength * (tinted ? 1 : m0 * m0) * tile(2) * 1.75 / (gloss + 0.75);
+            f0 = c => at(4 + c) * (tinted ? (mk[i + c] / 255) ** 2 : m1 * m1);
+            if (!old) lit *= m2 * m2;
           } else {
-            // The row's roughness (0.5 on most) scales the mask's: 0.5 leaves it as the mask says.
-            rough = Math.min(1, 2 * at(16) * mg); metal = Math.min(1, Math.max(0, at(18))); shine = mr;
-            const fx = fa[24];
-            if (fx === 0 || fx === 7 || fx === 10 || fx === 12 || fx >= 17) ao = mb;
+            // character.shpk: GGX, its F0 lerp(0.04, colour, metal), and everything it shines x the row's shine colour x
+            // mask red squared (above 1 on metallic dyes: their silver is 0.04 x 4.4).
+            const h = at(16), metal = Math.min(1, Math.max(0, at(18))), fx = fa[24];
+            rough = softLight(h < 0.5 ? 2 * h * m1 : m1 + (2 * h - 1) * (1 - m1), tile(0));
+            if (fx === 0 || fx === 7 || fx === 10 || fx === 12 || fx >= 17) lit *= m2 * m2;
+            const k = m0 * m0 * tile(2), full = lit, colour = c => Math.max(0, at(c)) * full * (dif ? (dif[i + c] / 255) ** 2 : 1);
+            shine = Math.min(1, k * Math.max(at(4), at(5), at(6)));
+            f0 = c => shine > 0 ? (0.04 + (colour(c) - 0.04) * metal) * at(4 + c) * k / shine : 0;
+            lit *= (1 - metal) * at(11);
           }
           for (let c = 0; c < 3; c++) {
-            out[i + c] = toSrgb(Math.max(0, a[c] + (b[c] - a[c]) * t) * (dif ? (dif[i + c] / 255) ** 2 : 1));
-            spec[i + c] = toSrgb(Math.max(0, at(4 + c)) * shine * (sm ? (sm[i + c] / 255) ** 2 : 1));
+            out[i + c] = toSrgb(Math.max(0, at(c)) * lit * (dif ? (dif[i + c] / 255) ** 2 : 1));
+            spec[i + c] = toSrgb(Math.max(0, f0(c)));
             if (emit) emit[i + c] = toSrgb(Math.max(0, at(8 + c)) / glow);
           }
-          orm[i] = Math.round(255 * ao); orm[i + 1] = Math.round(255 * Math.max(0.04, rough)); orm[i + 2] = Math.round(255 * metal);
-          out[i + 3] = opacity ? opacity[i + 2] : 255; orm[i + 3] = spec[i + 3] = 255;
+          orm[i] = 255; orm[i + 1] = Math.round(255 * Math.max(0.04, rough)); orm[i + 2] = 0;
+          out[i + 3] = !opacity ? 255 : alphaOf ? Math.round(255 * alphaOf(opacity[i + 2])) : opacity[i + 2];
+          if (tights && opacity) {
+            const [cloth, skin] = tights(opacity[i + 2], t > 0.5 ? fb : fa), al = Math.max(1 / 255, 1 - skin);
+            for (let c = 0; c < 3; c++) out[i + c] = toSrgb(srgb(out[i + c] / 255) * cloth / al);
+            out[i + 3] = Math.round(255 * al);
+          }
+          if (glass) glassPixel(out, i, [0, 1, 2].map(c => Math.max(0, at(c) * at(11))));
+          orm[i + 3] = 255; spec[i + 3] = Math.round(255 * Math.min(1, Math.max(0, shine)));
           if (emit) emit[i + 3] = 255;
         }
         const half = img => w > CHARA_TEX_SIZE / 2 ? resize(img, w >> 1, h >> 1) : img;
@@ -486,11 +596,12 @@ class CharaBuilder extends GlbBuilder {
                 spec: half({width: w, height: h, data: spec}), emit: emit && half({width: w, height: h, data: emit})};
       })());
       mat.pbrMetallicRoughness.baseColorTexture = {index: await this._texture(key, async () => (await bake()).base, cut ? 'png' : 'png')};
-      if (cut) { mat.alphaMode = 'MASK'; mat.alphaCutoff = Math.min(0.9, m.alpha); }
-      await maps(key, async () => { const {orm, spec} = await bake(); return {orm, spec}; });
+      if (sheer) { mat.alphaMode = 'BLEND'; mat.extras.sheer = glass ? 'glass' : 'cloth'; }
+      else if (cut) { mat.alphaMode = 'MASK'; mat.alphaCutoff = Math.min(0.9, m.alpha); }
+      await maps(key, async () => { const {orm, spec} = await bake(); return {orm, spec}; }, 'f0', true);
       if (glow > 0) {
         mat.emissiveTexture = {index: await this._texture(`${key}|emit`, async () => (await bake()).emit, 'png')};
-        mat.emissiveFactor = [1, 1, 1];
+        mat.emissiveFactor = [0, 1, 2].map(() => Math.min(1, glow));  // (the texture holds the glow / its brightest)
         if (glow > 1) this.extend(mat, 'KHR_materials_emissive_strength', {emissiveStrength: glow});
       }
     } else if (base) {
@@ -510,28 +621,99 @@ class CharaBuilder extends GlbBuilder {
 
   /** The character's body skin, for a material named `/mt_cRRRRbNNNN{end}`: gear names the skin of the race its model is
    *  for (mostly Hyur), and the game uses the character's own (Au Ra scales, a Viera's), else the nearest race's that has
-   *  one. `this.line`: the race and those it descends from; `this.body`: its own skin's number (the Xaela's is 101);
+   *  one; a Roegadyn woman's is a Highlander woman's. `this.line`: the race and those it descends from; `this.body`: its own skin's number (the Xaela's is 101);
    *  `this.fur`: its version (a Hrothgar's fur pattern). */
   async bodySkin(end) {
-    for (const r of this.line.map(pad4)) for (const b of r === this.race ? [...new Set([this.body, 1])] : [1]) for (const v of r === this.race ? [...new Set([this.fur, 1])] : [1]) {
+    for (const r of (this.race === '1001' ? [1001, 401, ...this.line] : this.line).map(pad4)) for (const b of r === this.race ? [...new Set([this.body, 1])] : [1]) for (const v of r === this.race ? [...new Set([this.fur, 1])] : [1]) {
       const path = `chara/human/c${r}/obj/body/b${pad4(b)}/material/v${pad4(v)}/mt_c${r}b${pad4(b)}${end}`;
       if (await this.repo.exists(path)) return path;
     }
     return null;
   }
 
+  /** characterstockings.shpk's mix of cloth and skin: cloth x a + skin x (1 - a)^2 (it darkens the skin twice), a the normal
+   *  map's blue x the alpha of the row's knit (tile_orb_array.tex: layer half 25 x 64, strength half 26), denser edge-on. The
+   *  knit is finer than a pixel here, so its shares are averaged: (blue 0-255, the row) -> [cloth, skin]. */
+  async tightsMix(m, rows) {
+    const off = m.constants.get(C_ALPHA_OFFSET)?.[0] ?? 0, p = m.constants.get(C_ALPHA_APERTURE)?.[0] ?? 2, memo = new Map(), layerOf = row => Math.trunc((row[25] ?? 0) * 64);
+    const edges = Array.from({length: 8}, (_, i) => off * (1 - Math.sqrt((i + 0.5) / 8)) ** p), knit = new Map();
+    for (const l of new Set(rows.map(layerOf))) { const d = await tileLayer(this.repo, l).catch(e => { unread(e); return null; }); knit.set(l, Float32Array.from({length: 256}, (_, i) => d ? d[(i * 37 % 4096) * 4 + 3] / 255 : 1)); }
+    return (blue, row) => {
+      const l = layerOf(row), k = Math.min(1, Math.max(0, row[26] ?? 0)), key = `${blue}|${l}|${k.toFixed(2)}`;
+      let v = memo.get(key);
+      if (!v) {
+        let cloth = 0, skin = 0;
+        for (const t of knit.get(l)) for (const e of edges) { const x = blue / 255 * (1 + k * (t - 1)), a = Math.min(1, x + e * Math.min(1, x * 10 / 3)); cloth += a; skin += (1 - a) ** 2; }
+        memo.set(key, v = [cloth / 2048, skin / 2048]);
+      }
+      return v;
+    };
+  }
+
+  /** How a gear material of a model is seen through: null (solid, or only cut out), 'blend', 'part' (solid parts too) or 'tights'.
+   *  Measured on its meshes, the parts that `show`, by area: the alpha at four points of each triangle. */
+  async seeThrough(path, data, info, lod, mat, show) {
+    let m; try { m = parseMtrl(await this.repo.read(path)); } catch (e) { unread(e); return null; }
+    if (m.shader === GLASS) return 'blend';
+    if (m.shader === TIGHTS) return 'tights';
+    if (!GEAR_SHADER.test(m.shader) || !(m.flags & F_SEE_THROUGH)) return null;
+    const norm = m.textures.find(t => t && /_(n|norm)\.tex$/.test(t)); if (!norm) return null;
+    const fade = 1 - (m.constants.get(C_VERTEX_ALPHA_OFF)?.[0] ?? 0);
+    const {width: w, height: h, data: px} = resize(decodeTex(await this.repo.read(norm), 1024), 256, 256), alpha = sheerAlpha(m), al = Float32Array.from({length: w * h}, (_, i) => alpha(px[i * 4 + 2]));
+    let all = 0, solid = 0, part = 0;
+    for (const i of lodMeshes(info)) {
+      const me = info.meshes[i]; if (me.mat !== mat) continue;
+      const {pos, uv, col, idx: every} = meshArrays(data, me, lod), idx = partsShown(me, every, show); if (!uv) continue;
+      for (let t = 0; t + 2 < idx.length; t += 3) {
+        const v = [idx[t], idx[t + 1], idx[t + 2]], e = k => [0, 1, 2].map(c => pos[v[k] * 3 + c] - pos[v[0] * 3 + c]), [a, b] = [e(1), e(2)];
+        const area = Math.hypot(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]);
+        for (const q of [[1 / 3, 1 / 3, 1 / 3], [2 / 3, 1 / 6, 1 / 6], [1 / 6, 2 / 3, 1 / 6], [1 / 6, 1 / 6, 2 / 3]]) {
+          const at = (arr, n, c) => q.reduce((s, x, k) => s + x * arr[v[k] * n + c], 0), wrap = (x, n) => Math.min(n - 1, Math.floor((x - Math.floor(x)) * n));
+          const x = al[wrap(at(uv, 2, 1), h) * w + wrap(at(uv, 2, 0), w)] * (col ? Math.min(1, (1 - fade * (1 - at(col, 4, 3))) / solidAt(m)) : 1);
+          all += area; if (x >= 0.97) solid += area; else if (x > 0.03 || !(m.alpha > 0)) part += area;
+        }
+      }
+    }
+    return part < 0.03 * all ? null : solid < 0.02 * all ? 'blend' : 'part';
+  }
+
+  /** A few variants have their material for one sex only: the other's then, or the set's first variant's. */
+  async gearMaterial(path) {
+    if (!path?.startsWith('chara/equipment/') || await this.repo.exists(path)) return path;
+    for (const v of [path, path.replace(/\/v\d{4}\//, '/v0001/')]) for (const c of [null, '0101', '0201']) {
+      const p = c ? v.replace(/mt_c\d{4}e/, `mt_c${c}e`) : v;
+      if (await this.repo.exists(p)) return p;
+    }
+    return path;
+  }
+
   /** A skinned mesh node for a .mdl; `skin` is the glTF skin index, `joint(name)` its joint index for a bone name.
-   *  Gear: `variant` (material folder), `imcMask` (its optional parts) and `dyes` ([first, second] stain ids). */
-  async skinnedMesh(path, skin, joint, deform = null, {variant = 1, imcMask = 0x3FF, dyes = [], hide = []} = {}) {
-    const data = await this.repo.read(path), info = parseMdl(data), lod = info.lods[0];
-    const matIndex = [], leftEye = new Map();  // leftEye: an iris material's index -> the left eye's, in its own colour
+   *  Gear: `variant` (material folder), `imcMask` (its optional parts), `decal` (its emblem) and `dyes` ([first, second] stain ids).
+   *  `off`, `shapes`: what the rest of the gear hides or presses flat, `hat`: it's on the head (gear.js wornParts). */
+  async skinnedMesh(path, skin, joint, deform = null, {variant = 1, imcMask = 0x3FF, decal = 0, dyes = [], off = [], shapes = [], hat} = {}) {
+    const data = await this.repo.read(path), info = parseMdl(data), lod = info.lods[0], show = s => shown(s.attributes, this.features, imcMask, off);
+    const seen = sheerSeen.get(this.repo) ?? sheerSeen.set(this.repo, new Map()).get(this.repo);
+    const firm = new Map(), matIndex = [], leftEye = new Map();  // leftEye: an iris material's index -> the left eye's, in its own colour
     for (const name of info.materials) {
       const skinName = /^\/mt_c\d{4}b\d{4}(_.+)$/.exec(name), clanName = this.clan === 2 ? name.replace(/^(\/mt_c\d{4}[ft])00/, '$101') : name;
       const mp = skinName && this.line ? await this.bodySkin(skinName[1]) ?? materialPath(name, variant)
-        : clanName !== name && await this.repo.exists(materialPath(clanName)) ? materialPath(clanName) : materialPath(name, variant, this.fur);
+        : clanName !== name && await this.repo.exists(materialPath(clanName)) ? materialPath(clanName) : await this.gearMaterial(materialPath(name, variant, this.fur));
       if (!mp) this.warnings.push(`material ${name}: unknown path`);
-      this.mats.push(await this.material(mp ?? name, name.includes('b0001') ? [] : dyes));
+      const kind = `${mp}|${path}|${matIndex.length}|${imcMask}|${off}|${this.features}`;
+      if (mp && !seen.has(kind)) seen.set(kind, await this.seeThrough(mp, data, info, lod, matIndex.length, show));
+      const sheer = seen.get(kind) ?? null;
+      this.mats.push(await this.material(mp ?? name, name.includes('b0001') ? [] : dyes, false, sheer, decal));
       matIndex.push(this.mats.length - 1);
+      // Partly solid: the solid parts drawn as any other cloth first (they hide what's behind and cast shadows).
+      if (sheer === 'part') {
+        const thin = this.mats.at(-1), {sheer: _, ...extras} = thin.extras;
+        thin.extras.sheer = 'part';
+        firm.set(this.mats.length - 1, this.mats.push({...thin, alphaMode: 'MASK', alphaCutoff: 0.97, extras}) - 1);
+      }
+      if (sheer === 'tights') {  // the character's own skin under them
+        const skinPath = this.line && await this.bodySkin('_a.mtrl');
+        if (skinPath) firm.set(this.mats.length - 1, this.mats.push(await this.material(skinPath)) - 1);
+      }
       if (this.colors.eyeLeft && this.mats.at(-1).extras?.shader === 'iris.shpk') {
         leftEye.set(this.mats.length - 1, this.mats.length);
         this.mats.push(await this.material(mp, [], true));
@@ -540,22 +722,17 @@ class CharaBuilder extends GlbBuilder {
     const prims = [];
     for (const i of lodMeshes(info)) {
       const m = info.meshes[i];
-      if (hide.some(h => info.materials[m.mat].endsWith(h))) continue;     // a part left off (gear's `hide`: material name endings)
       const arrays = meshArrays(data, m, lod), {pos, nrm, uv, bin} = arrays;
       let idx = arrays.idx;
       // The shape keys switched on (the face's chosen eye shape, nose, mouth…): their indices point at other vertices.
       for (const shape of info.shapes ?? []) {
-        if (!this.shapes.includes(shape.name)) continue;
+        if (!this.shapes.includes(shape.name) && !shapes.includes(shape.name)) continue;
         for (const sm of shape.meshes) if (sm.indexOffset === m.start) {
           if (idx === arrays.idx) idx = idx.slice();
           for (const [at, vtx] of sm.values) idx[at] = vtx;
         }
       }
-      if (m.submeshes.some(s => !shown(s.attributes, this.features, imcMask))) {
-        const runs = m.submeshes.filter(s => shown(s.attributes, this.features, imcMask)).map(s => idx.subarray(s.start - m.start, s.start - m.start + s.count));
-        idx = new Uint16Array(runs.reduce((n, r) => n + r.length, 0));
-        runs.reduce((at, r) => (idx.set(r, at), at + r.length), 0);
-      }
+      idx = partsShown(m, idx, show);
       const sk = meshSkin(data, m, lod);
       if (!pos || !idx.length || !sk) continue;
       // Up to 4 influences per vertex (what three.js draws): the strongest, renormalised.
@@ -576,7 +753,7 @@ class CharaBuilder extends GlbBuilder {
           J[v * 4 + k] = j; W[v * 4 + k] = q; left -= q;
         });
       }
-      if (/_(fac|hir|zer|met)\.mdl$/.test(path)) for (let v = 0; v < m.vc; v++) {
+      if (/_(fac|hir|zer|met)\.mdl$/.test(path) || hat !== undefined) for (let v = 0; v < m.vc; v++) {
         const [x, y, z] = pos.subarray(v * 3, v * 3 + 3);
         let top = 0;
         for (let k = v * 4; k < v * 4 + 4; k++) { const s = this.sized.get(J[k]); top += W[k] / 255 * (s ? s[1] * x + s[5] * y + s[9] * z + s[13] : y); }
@@ -588,17 +765,33 @@ class CharaBuilder extends GlbBuilder {
       if (nrm) attributes.NORMAL = this._add(nrm, 5126, 'VEC3', 34962);
       if (uv) attributes.TEXCOORD_0 = this._add(uv, 5126, 'VEC2', 34962);
       if (nrm && bin) attributes.TANGENT = this._add(tangents(nrm, bin, m.vc), 5126, 'VEC4', 34962);
-      if (arrays.uv1 && this.mats[matIndex[m.mat]]?.extras?.decal) attributes.TEXCOORD_1 = this._add(arrays.uv1, 5126, 'VEC2', 34962);  // the face paint's
+      if (arrays.uv1 && this.mats[matIndex[m.mat]]?.extras?.decal) attributes.TEXCOORD_1 = this._add(arrays.uv1.map(x => Number.isFinite(x) ? x : -1), 5126, 'VEC2', 34962);  // the face paint's, an emblem's (with NaNs where there's none)
       if (arrays.col && VERTEX_COLOUR.has(this.mats[matIndex[m.mat]]?.extras?.shader)) {
         const rgb = new Float32Array(m.vc * 3);
         for (let v = 0; v < m.vc; v++) rgb.set(arrays.col.subarray(v * 4, v * 4 + 3), v * 3);
         attributes.COLOR_0 = this._add(rgb, 5126, 'VEC3', 34962);
       }
-      const material = matIndex[m.mat], left = leftEye.get(material);
+      const material = matIndex[m.mat], left = leftEye.get(material), under = firm.get(material), gear = this.mats[material];
+      let fade = null;  // the vertex alpha, which fades gear or cuts it out too
+      if (arrays.col && gear.fade > 0 && gear.alphaMode && GEAR_SHADER.test(gear.extras.shader) && arrays.col.some((x, i) => (i & 3) === 3 && x < 0.99)) {
+        fade = new Float32Array(m.vc * 4).fill(1);
+        for (let v = 0; v < m.vc; v++) fade[v * 4 + 3] = Math.min(1, (1 - gear.fade * (1 - arrays.col[v * 4 + 3])) / gear.full);
+        attributes.COLOR_0 = this._add(fade, 5126, 'VEC4', 34962);
+      }
+      // Triangles it takes away altogether are left out: shadows and AO are drawn without it.
+      const prim = (attributes, idx, material) => {
+        const {alphaMode, alphaCutoff} = this.mats[material], least = alphaMode === 'MASK' ? alphaCutoff : alphaMode ? 1 / 255 : 0;
+        if (fade && least) idx = idx.filter((_, i) => { const t = i - i % 3; return [0, 1, 2].some(k => fade[idx[t + k] * 4 + 3] >= least); });
+        if (idx.length) prims.push({attributes, indices: this._add(idx, 5123, 'SCALAR', 34963), material});
+      };
+      if (under !== undefined) {
+        const {COLOR_0, TANGENT, ...plain} = attributes, tights = gear.extras.shader === TIGHTS;
+        if (!tights || arrays.uvSkin) prim(tights ? {...plain, TEXCOORD_0: this._add(arrays.uvSkin, 5126, 'VEC2', 34962)} : attributes, idx, under);
+      }
       // Two eye colours: the vertex colour says which eye it is, red the left, green the right (as iris.shpk mixes them).
       const parts = left === undefined || !arrays.col ? [[idx, material]]
-        : [true, false].map(l => [idx.filter((_, i) => arrays.col[idx[i - i % 3] * 4] > 0.5 === l), l ? left : material]).filter(([x]) => x.length);
-      for (const [x, mat] of parts) prims.push({attributes, indices: this._add(x, 5123, 'SCALAR', 34963), material: mat});
+        : [true, false].map(l => [idx.filter((_, i) => arrays.col[idx[i - i % 3] * 4] > 0.5 === l), l ? left : material]);
+      for (const [x, mat] of parts) prim(attributes, x, mat);
     }
     if (!prims.length) return null;
     this.meshes.push({name: path.slice(path.lastIndexOf('/') + 1), primitives: prims});
@@ -607,33 +800,23 @@ class CharaBuilder extends GlbBuilder {
   }
 }
 
-const SLOT_OF_CATEGORY = {3: 'met', 4: 'top', 5: 'glv', 7: 'dwn', 8: 'sho'};  // EquipSlotCategory -> model slot
-const ITEM_NAME = 9, ITEM_SLOT = 17, ITEM_MODEL = 47;                       // Item columns
-
-/** Gear pieces by slot from [item id, dye, dye] lists: {set, variant, dyes}, via the Item sheet (ModelMain: set in
- *  bits 0–15, variant in 16–31). */
-async function gearPieces(repo, list, warnings) {
-  const out = new Map();
-  if (!list.length) return out;
-  const item = await sheet(repo, 'Item');
-  for (const [id, ...rest] of list) {
-    const opts = typeof rest.at(-1) === 'object' ? rest.pop() : {}, dyes = rest;
-    if (!item.has(id)) { warnings.push(`no item ${id}`); continue; }
-    const v = item.row(id), slot = SLOT_OF_CATEGORY[v[ITEM_SLOT]], model = BigInt(v[ITEM_MODEL]);
-    if (!slot) { warnings.push(`${v[ITEM_NAME]}: slot ${v[ITEM_SLOT]} not supported`); continue; }
-    out.set(slot, {set: Number(model & 0xFFFFn), variant: Number((model >> 16n) & 0xFFFFn), dyes, name: v[ITEM_NAME], hide: opts.hide ?? []});
-  }
-  return out;
+/** Glass (characterglass.shpk): what's behind x colour x (1 - a) + light x colour x a, a (in out's alpha) its milkiness.
+ *  Blending can't tint what's behind: its alpha takes the darkest channel's share away, and the colour gives the other
+ *  channels theirs back, as over something of GLASS_BACKDROP's brightness. Clear glass: alpha 0. */
+function glassPixel(out, i, C) {
+  const a = out[i + 3] / 255, T = C.map(c => (1 - a) * Math.min(1, c)), lo = Math.min(...T), al = 1 - lo;
+  for (let c = 0; c < 3; c++) out[i + c] = toSrgb(al > 0.002 ? Math.min(1, (a * C[c] + (T[c] - lo) * GLASS_BACKDROP) / al) : 1);
+  out[i + 3] = Math.round(255 * al);
 }
 
 /** A gear variant's .imc entry (chara/equipment/eNNNN/eNNNN.imc: u16 count, u16 part mask, then 5 slots × 6 bytes
- *  for the default and each variant: u8 material folder, u8 decal, u16 attribute mask (10 bits) …). */
+ *  for the default and each variant: u8 material folder, u8 decal (the emblem), u16 attribute mask (10 bits) …). */
 async function imcEntry(repo, e, slot, variant) {
   try {
     const d = await repo.read(`chara/equipment/${e}/${e}.imc`), v = new DataView(d.buffer, d.byteOffset, d.byteLength);
-    const at = 4 + variant * 30 + ['met', 'top', 'glv', 'dwn', 'sho'].indexOf(slot) * 6;
+    const at = 4 + variant * 30 + SLOTS.indexOf(slot) * 6;
     if (at + 6 > d.length) return null;
-    return {material: d[at] || 1, attributes: v.getUint16(at + 2, true) & 0x3FF};
+    return {material: d[at] || 1, decal: d[at + 1], attributes: v.getUint16(at + 2, true) & 0x3FF};
   } catch { return null; }
 }
 
@@ -718,7 +901,13 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
   Object.assign(b, {race: r, line, clan: spec.clan, body: spec.body ?? 1, fur: spec.fur ?? 1, muscle: size?.muscle});
   b.shapes = spec.shapes ?? [];
   b.facePaint = spec.facePaint ?? null;
-  const sk = await skeleton(repo, race, face, hair);
+  // Gear (spec.gear: [item id, first dye, second dye] per piece) replaces the smallclothes of its slot.
+  const worn = await gearPieces(repo, spec.gear ?? [], b.warnings, async (piece, slot) => await wearer(`e${pad4(piece.set)}`, slot) !== null);
+  const made = {};  // slot -> the race whose model is in it
+  for (const slot of SLOTS) made[slot] = await wearer(`e${pad4(worn.get(slot)?.set ?? 0)}`, slot);
+  const parts = await wornParts(repo, Object.fromEntries([...worn].map(([slot, piece]) => [slot, piece.set])), race, Object.fromEntries(SLOTS.map(slot => [slot, made[slot] === race])));
+  const own = [['met', 'm'], ['top', 't']].filter(([slot]) => worn.has(slot) && made[slot] !== null && !parts[slot].hidden);
+  const sk = await skeleton(repo, race, face, hair, own.map(([slot, letter]) => [slot, letter, worn.get(slot).set, made[slot]]));
 
   const roots = addBones(b, sk);
   // Bust size scales the breasts' bones, over whatever the animations do (their scale tracks are multiplied by it too).
@@ -759,26 +948,38 @@ export async function buildCharacter(repo, spec, {encodeImage, images} = {}) {
 
   const meshNodes = [];
   const add = n => { if (n !== null) meshNodes.push(n); };
-  // Gear (spec.gear: [item id, first dye, second dye, {hide: material name endings}] per piece) replaces the smallclothes of its slot.
-  const worn = await gearPieces(repo, spec.gear ?? [], b.warnings);
   const deformers = new Map([[gear, deform]]);
+  const deformerOf = async (from, hat = 0) => {
+    const key = hat ? `${from} ${hat}` : from;
+    if (!deformers.has(key)) deformers.set(key, from === race ? null : await raceDeformer(repo, from, race, sk, hat));
+    return deformers.get(key);
+  };
   for (const slot of ['met', 'top', 'dwn', 'glv', 'sho']) {
     const piece = worn.get(slot);
-    if (!piece && slot === 'met') continue;
-    const e = piece ? `e${pad4(piece.set)}` : 'e0000';
-    const from = await wearer(e, slot);
+    if (!piece && slot === 'met' || parts[slot].hidden) continue;
+    const e = `e${pad4(piece?.set ?? 0)}`, from = made[slot];
     if (from === null) { b.warnings.push(`no model for ${e} ${slot}`); continue; }
-    if (!deformers.has(from)) deformers.set(from, from === race ? null : await raceDeformer(repo, from, race, sk));
-    const df = deformers.get(from), imc = piece ? await imcEntry(repo, e, slot, piece.variant) : null;
+    const df = await deformerOf(from, parts[slot].hat), imc = piece ? await imcEntry(repo, e, slot, piece.variant) : null;
     add(await b.skinnedMesh(`chara/equipment/${e}/model/c${pad4(from)}${e}_${slot}.mdl`,
       df || from === race ? 0 : 1, jointOf, df,
-      {variant: imc?.material ?? 1, imcMask: imc?.attributes ?? 0x3FF, dyes: piece?.dyes ?? [], hide: piece?.hide ?? []}));
+      {variant: imc?.material ?? 1, imcMask: imc?.attributes ?? 0x3FF, decal: imc?.decal ?? 0, dyes: piece?.dyes ?? [], ...parts[slot]}));
   }
-  add(await b.skinnedMesh(faceModel(face), 0, jointOf));
-  add(await b.skinnedMesh(hairModel(hair), 0, jointOf));
+  // The strips of skin over the seams between pieces made for different races (gear.js): at the neck the race's own, at the
+  // waist, wrists and ankles the Hyur's, reshaped (a Hrothgar man: a Roegadyn man's).
+  const man = Math.floor(race / 100) % 2, hyur = race === 901 || race === 1501 ? 901 : race === 1101 || race === 1201 ? race : man ? 101 : 201;
+  const number = race === 1301 || race === 1401 ? 5 : race === 1601 ? 6 : 2;
+  for (const [from, id, all] of [[race, 2, ['atr_cn_neck']], [hyur, number, ['atr_cn_waist', 'atr_cn_wrist', 'atr_cn_ankle']]]) {
+    const path = `chara/human/c${pad4(from)}/obj/body/b${pad4(id)}/model/c${pad4(from)}b${pad4(id)}_top.mdl`;
+    // (The game has none for a Hyur, a Roegadyn man or a Lalafell, whatever they wear.)
+    if (race === hyur || !all.some(a => parts.strips.includes(a)) || !await repo.exists(path)) continue;
+    const df = await deformerOf(from);
+    add(await b.skinnedMesh(path, df || from === race ? 0 : 1, jointOf, df, {off: all.filter(a => !parts.strips.includes(a))}));
+  }
+  if (!parts.face.hidden) add(await b.skinnedMesh(faceModel(face), 0, jointOf, null, parts.face));
+  if (!parts.hair.hidden) add(await b.skinnedMesh(hairModel(hair), 0, jointOf, null, parts.hair));
   const ears = spec.ears && `${human('zear', 'z', spec.ears)}/model/c${r}z${pad4(spec.ears)}_zer.mdl`;  // a Viera's
-  if (ears && await repo.exists(ears)) add(await b.skinnedMesh(ears, 0, jointOf));
-  if (await repo.exists(`${human('tail', 't', tail)}/model/c${r}t${pad4(tail)}_til.mdl`))
+  if (ears && !parts.ears.hidden && await repo.exists(ears)) add(await b.skinnedMesh(ears, 0, jointOf));
+  if (!parts.tail.hidden && await repo.exists(`${human('tail', 't', tail)}/model/c${r}t${pad4(tail)}_til.mdl`))
     add(await b.skinnedMesh(`${human('tail', 't', tail)}/model/c${r}t${pad4(tail)}_til.mdl`, 0, jointOf));
 
   // Animations: every track sampled per frame.

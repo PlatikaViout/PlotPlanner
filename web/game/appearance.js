@@ -36,6 +36,8 @@ export function readCharaDat(bytes) {
 // Race code (as in chara/human/cRRRR) of the male of each race; the female's is the next one. Hyur Highlanders
 // (tribe 2) have their own.
 const MALE = {1: 1, 2: 5, 3: 11, 4: 7, 5: 9, 6: 13, 7: 15, 8: 17};
+/** The race code of customize bytes: 801 for a Miqo'te woman (NaN for a race there isn't). */
+export const raceCode = ([race, female, , , tribe]) => ((race === 1 && tribe === 2 ? 3 : MALE[race]) + (female ? 1 : 0)) * 100 + 1;
 
 /** The face's shape keys for customize bytes `c`: a choice of 1, 2, 3… is the key ending a, b, c…, 0 none: eyebrows
  *  (shp_brw_), eye shape (shp_eye_, bit 7: small iris, shp_irs_a), nose (shp_nse_), jaw (shp_chk_), mouth (shp_mth_).
@@ -60,12 +62,11 @@ function faceNumbers([race, female, , , tribe, face]) {
 /** What chara.js builds for customize bytes `c`: {race, faces, hair, tail or ears, clan, body, fur, features,
  *  shapes, palette}. */
 export function specFromCustomize(c) {
-  const [race, female, , , tribe, , hair] = c;
-  const male = race === 1 && tribe === 2 ? 3 : MALE[race];
-  if (!male) throw new Error(`unknown race ${race}`);
+  const [race, female, , , tribe, , hair] = c, code = raceCode(c);
+  if (!code) throw new Error(`unknown race ${race}`);
   const features = [...'abcdefg'].filter((_, i) => c[12] >> i & 1);
   return {
-    race: (male + (female ? 1 : 0)) * 100 + 1,
+    race: code,
     faces: faceNumbers(c), hair, features, shapes: faceShapes(c),
     ...(race === 4 || race === 6 || race === 7 ? {tail: c[22] || 1} : race === 8 ? {ears: c[22] || 1} : {}),
     clan: tribe % 2 === 0 ? 2 : 1,

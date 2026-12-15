@@ -6,7 +6,8 @@
 // it asks for, so the same model asked twice meets its first build there (worker.js's inflight); the folder and the
 // texture detail go to all of them.
 const WORKERS = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
-const BROADCAST = new Set(['init', 'textureSize']);
+const BROADCAST = new Set(['init', 'textureSize']), SHEETS = new Set(['catalog', 'fixtures', 'gear']);
+const lookOf = spec => 'character' + JSON.stringify({...spec, gear: null});
 const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
 
 export class GameClient {
@@ -29,21 +30,25 @@ export class GameClient {
       return w;
     });
   }
-  /** One request to one worker. The item list and the house options (thousands of small reads) always go to the
-   *  first, which keeps their sheets; anything else by its arguments. */
+  /** One request to one worker. The item list, the house options and the gear list (thousands of small reads) always go
+   *  to the first, which keeps their sheets; anything else by its arguments. A character by who it is, not by its
+   *  outfit: that worker still has the pictures of the face, hair and body, and another outfit is there in a second, not
+   *  five. */
   callOn(w, op, args) {
     const id = this.next++;
     return new Promise((resolve, reject) => { this.pending.set(id, {resolve, reject}); w.postMessage({id, op, args}); });
   }
   call(op, ...args) {
     if (BROADCAST.has(op)) return Promise.all(this.workers.map(w => this.callOn(w, op, args))).then(r => r[0]);
-    const i = op === 'catalog' || op === 'fixtures' ? 0 : hash(op + JSON.stringify(args)) % this.workers.length;
+    const i = SHEETS.has(op) ? 0 : hash(op === 'character' ? lookOf(args[0]) : op + JSON.stringify(args)) % this.workers.length;
     return this.callOn(this.workers[i], op, args);
   }
   /** Start reading a game folder (a source, see folder.js); resolves to {version}. */
   async init(source) { this.info = await this.call('init', source); return this.info; }
   catalog() { return this.call('catalog'); }
   fixtures() { return this.call('fixtures'); }
+  /** Every piece of gear a character can wear: arrays, see gearList in gear.js. */
+  gear() { return this.call('gear'); }
   /** PNG Blob or null. */
   icon(iconId) { return this.call('icon', iconId); }
   /** ArrayBuffer (.glb) or null if it isn't a housing item. */
@@ -59,8 +64,8 @@ export class GameClient {
   /** Texture detail for models built from now on: 512 (standard) or 4096 (the game's own sizes). */
   textureSize(size) { return this.call('textureSize', size); }
   /** ArrayBuffer (.glb), skinned and animated, of a player character: {race, face, hair, tail, colors}, or of a minion:
-   *  {minion} (chara.js). */
-  character(spec) { return this.call('character', spec); }
+   *  {minion} (chara.js). `keep`: one every start needs, kept in the browser for good (worker.js). */
+  character(spec, keep = false) { return this.call('character', spec, keep); }
   close() { for (const w of this.workers) w.terminate(); }
 }
 

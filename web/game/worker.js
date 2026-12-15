@@ -12,7 +12,7 @@ import {decodeTex} from './textures.js';
 
 const FORMAT = 49;  // bump when the builder's output changes, so old cached files are not used
 const PREFIX = 'plot-planner-game/';
-const CHARA_FORMAT = 46;  // bump when chara.js output changes (characters only, the furniture cache stays)
+const CHARA_FORMAT = 54;  // bump when chara.js output changes (characters only, the furniture cache stays)
 let lib = null, store = null, version = null;
 const inflight = new Map();  // cache key -> Promise, so the same model asked for twice is built once
 
@@ -27,21 +27,34 @@ async function openStore() {
   } catch (e) { log(`no cache: ${e.message}`); return null; }  // private windows may refuse
 }
 
-/** The cached bytes for `key` (ArrayBuffer, or null for "nothing there"), else make(), store and return it. */
-function cached(key, type, make) {
+/** The cached bytes for `key` (ArrayBuffer, or null for "nothing there"), else make(), store and return it (`marks`: more
+ *  headers to store it with). */
+function cached(key, type, make, marks = {}) {
   if (inflight.has(key)) return inflight.get(key);
   const url = `${self.location.origin}/${PREFIX}${key}`;
   const p = (async () => {
     const hit = store && await store.match(url);
     if (hit) return hit.headers.get('x-none') ? null : hit.arrayBuffer();
     const bytes = await make();
-    const res = bytes ? new Response(bytes, {headers: {'content-type': type}}) : new Response('', {headers: {'x-none': '1'}});
+    const res = bytes ? new Response(bytes, {headers: {'content-type': type, ...marks}}) : new Response('', {headers: {'x-none': '1'}});
     if (store) await store.put(url, res.clone()).catch(e => log(`cache: ${e.message}`));
     return bytes ? res.arrayBuffer() : null;
   })();
   inflight.set(key, p);
   p.finally(() => inflight.delete(key));
   return p;
+}
+/** The characters kept: those every start needs, and the last made (about 10 MB each, and every outfit tried on is one). */
+const KEPT_CHARACTERS = 24;
+async function trimCharacters() {
+  try {
+    const worn = [];  // (the oldest first)
+    for (const r of await store?.keys() ?? []) {
+      if (!r.url.includes(`/${PREFIX}character/`)) continue;
+      if (!r.url.includes(`/${CHARA_FORMAT}-`) || !(await store.match(r))?.headers.get('x-keep')) worn.push(r);
+    }
+    for (const r of worn.slice(0, -KEPT_CHARACTERS)) await store.delete(r);
+  } catch (e) { log(`cache: ${e.message}`); }
 }
 const enc = new TextEncoder(), dec = new TextDecoder();
 // Models built with more texture detail are kept apart; standard ones keep their old names.
@@ -71,6 +84,7 @@ const OPS = {
   },
   catalog: () => cachedJson('catalog.json', () => lib.catalog()),
   fixtures: () => cachedJson('fixtures-3.json', () => lib.fixtures()),  // -3: bump when the house options change (2: apartments, 3: sizes per style)
+  gear: () => cachedJson('gear-3.json', () => lib.gear()),  // -3: bump when gearList's output changes
   async icon(iconId) {
     const b = await cached(`icon/${iconId}.png`, 'image/png', async () => (await lib.icon(iconId))?.bytes);
     return b && new Blob([b], {type: 'image/png'});
@@ -81,9 +95,14 @@ const OPS = {
     const size = lib.textureSize;
     return cached(`model/${itemId}-${materialItem || 0}${detail(size)}.glb`, 'model/gltf-binary', () => lib.model(itemId, materialItem || null, size));
   },
-  async character(spec) {
+  /** A character's .glb (see buildCharacter) or a minion's; `keep`: every start needs it (trimCharacters). */
+  async character(spec, keep) {
     // (The minions by name: an older library, still in the browser's cache, would leave a character under the digest.)
-    return cached(`character/${CHARA_FORMAT}-${spec.minion ? `minion-${spec.minion}` : await digest(spec)}.glb`, 'model/gltf-binary', () => lib.character(spec));
+    let made = false;
+    const glb = await cached(`character/${CHARA_FORMAT}-${spec.minion ? `minion-${spec.minion}` : await digest(spec)}.glb`, 'model/gltf-binary', () => { made = true; return lib.character(spec); },
+      keep ? {'x-keep': '1'} : {});
+    if (made) trimCharacters();
+    return glb;
   },
   /** The room's reflection cubemap (an EnvLocation .tex): six RGBA faces of `size`², one after the other
    *  (+x, -x, +y, -y, +z, -z, as the game stores them), after a u32 size. */

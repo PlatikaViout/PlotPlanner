@@ -7,6 +7,7 @@ import {GlbBuilder, WALL_SLOT, FLOOR_SLOT} from './build.js';
 import {buildShell, fixtureOptions} from './shell.js';
 import {decodeTex} from './textures.js';
 import {buildCharacter, buildMinion} from './chara.js';
+import {gearList} from './gear.js';
 
 // Column indices verified by hand (see docs/FORMATS.md, "Excel sheets"). Re-check after big patches.
 const HF_MODEL_KEY = 0, HF_CATEGORY = 1, HF_ITEM = 7;   // HousingFurniture
@@ -72,6 +73,9 @@ export class GameLibrary {
   }
 
   fixtures() { return fixtureOptions(this.repo); }
+
+  /** Every piece of gear a character can wear: see gear.js. */
+  gear() { return gearList(this.repo); }
 
   /** An item icon (the game's high-resolution icon where there is one), encoded as PNG, or null. */
   async icon(iconId) {

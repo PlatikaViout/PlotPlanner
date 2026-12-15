@@ -57,8 +57,8 @@ canvas{display:block}
 #pvName{flex:1 1 0;min-width:0;padding:0 .5rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #pvInfo{flex:none;width:14rem;text-align:right;font-variant-numeric:tabular-nums;color:var(--bs-secondary-color);font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:.3rem}
 /* The bar keeps one width whatever the item, so its arrows stay put under the mouse; nothing in the preview selects as text (a drag that started selecting stopped turning the view). */
 #posGrid input{padding:.1rem .35rem;font-variant-numeric:tabular-nums}
-#dyes{display:grid;grid-template-columns:repeat(12,1fr);gap:2px;margin-top:.5rem}
-#dyes span{aspect-ratio:1;cursor:pointer;box-shadow:0 0 0 1px #0009} #dyes span:hover,#dyes span.on{box-shadow:0 0 0 2px var(--accent)}
+#dyes,.swatches{display:grid;grid-template-columns:repeat(12,1fr);gap:2px;margin-top:.5rem}
+#dyes span,.swatches button{aspect-ratio:1;border:0;padding:0;cursor:pointer;box-shadow:0 0 0 1px #0009} #dyes span:hover,#dyes span.on,.swatches button:hover,.swatches button.on{box-shadow:0 0 0 2px var(--accent)}
 #keys{font-size:.78rem;width:100%;border-collapse:collapse}
 #keys td{padding:.2rem 0;vertical-align:top;border-top:1px solid var(--chrome-2)} #keys tr:first-child td{border-top:0}
 #keys td:first-child{white-space:nowrap;padding-right:.6rem;width:1%} #keys td:last-child{color:var(--bs-secondary-color)}
@@ -148,7 +148,7 @@ canvas{display:block}
 .set-note summary{width:fit-content} #litOn{font-size:inherit;vertical-align:baseline} .set-note ol{padding-left:1.1rem;margin:.35rem 0} .set-note b{font-weight:600;color:var(--bs-body-color)}
 .set-pane label:has(.form-range){display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%;font-size:.8rem} .set-pane .form-range{flex:1} .set-pane label:has(.form-range)>span{flex:none;width:6.2rem}
 #lightReset{margin-top:.6rem}
-/* The characters: only their list scrolls, the outfit and minion below stay in view. */
+/* The characters: their list gives way first, then the whole tab scrolls. */
 #setBody:has([data-pane="chara"]:not([hidden])){display:flex;flex-direction:column;padding-bottom:0} .set-pane[data-pane="chara"]>:last-child{padding-bottom:.8rem}
 .set-pane[data-pane="chara"]{display:flex;flex-direction:column;min-height:0} .set-pane[data-pane="chara"]>*{flex:none}
 #charaList{flex:0 1 auto;min-height:3.64rem;max-height:30rem;overflow-y:auto;border:1px solid var(--line)} #charaOwn>div{display:flex}
@@ -156,6 +156,31 @@ canvas{display:block}
 #charaList span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #charaList small{margin-left:auto;flex:none;font-size:.72rem;opacity:.7}
 #charaList:has(#charaOwn>div){min-height:5.4rem} #charaList:has(#charaOwn>div) [data-chara]{width:calc(100% - 2rem)} #charaOwn .btn:last-child{flex:none;width:2rem;--bs-btn-padding-x:0;--bs-btn-color:var(--bs-secondary-color)}
 #charaLoad{margin-top:.5rem} #charaLoad i{margin-right:.45rem}
+/* The outfits: ready-made ones and your own, each with what it's made of. */
+#outfits{border:1px solid var(--line)} #outfits .cap{font-size:.72rem;color:var(--bs-secondary-color);padding:.3rem .5rem .1rem} #outfits .cap:not(:first-child){border-top:1px solid var(--line)}
+#outfits>div{display:flex} #outfits .btn{border-radius:0;--bs-btn-border-color:transparent}
+#outfits .btn:first-child{flex:1 1 0;display:flex;align-items:center;gap:.5rem;min-width:0;min-height:1.9rem;text-align:left} #outfits .btn:nth-child(2){flex:none;width:2rem;--bs-btn-padding-x:0;--bs-btn-color:var(--bs-secondary-color)}
+#outfits .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #outfits .ics{display:flex;gap:2px;flex:none} #outfits img{width:22px;height:22px;border-radius:2px}
+#fitNew{margin-top:.5rem} #fitNew i,#fitRandom i{margin-right:.45rem}
+/* Making one, in the same panel: the five slots, then the game's gear for the slot picked, or the dyes. */
+#settings.fitting{bottom:var(--foot);border-bottom:0} #settings.fitting>:not(#fit){display:none}
+#fit{flex:1;min-height:0;display:flex;flex-direction:column} #fit[hidden],#fit [hidden]{display:none!important}
+#fit .bar{flex:none;display:flex;align-items:center;gap:.4rem;padding:.5rem .6rem} #fit .bar:first-child{border-bottom:1px solid var(--line)} #fit .bar:last-child{border-top:1px solid var(--line)}
+#fit .bar .form-control{flex:1;min-width:0} #fitAsk{font-size:.82rem} #fitAsk span{flex:1;min-width:0;overflow-wrap:anywhere}
+#fit>.set-note{margin:0;padding:.45rem .6rem;border-bottom:1px solid var(--line)} #fit>.set-note:empty{display:none} #fitBack,#fitDel,#fitUndo{flex:none;width:2rem;--bs-btn-padding-x:0} #fitBack,#fitDel{--bs-btn-border-color:transparent;--bs-btn-color:var(--bs-secondary-color)} #fitRandom,#fitDone{flex:1}
+#fitDone{--bs-btn-bg:var(--accent);--bs-btn-border-color:var(--accent);--bs-btn-color:var(--accent-ink);--bs-btn-hover-bg:var(--accent-hover);--bs-btn-hover-border-color:var(--accent-hover);--bs-btn-hover-color:var(--accent-ink);--bs-btn-active-bg:var(--accent-hover);--bs-btn-active-color:var(--accent-ink)}
+#fitSlots{flex:none} #fitSlots>div{display:flex;align-items:center;border:1px solid transparent;border-bottom-color:var(--line);padding-right:.5rem} #fitSlots>div.on{border-color:var(--accent);background:var(--chrome-2)}
+#fitSlots .slot{flex:1;min-width:0;display:flex;align-items:center;gap:.55rem;padding:.25rem .45rem;border:0;background:none;color:inherit;font-size:.84rem;line-height:1.25;text-align:left}
+#fit .slot:hover,#fitList button:not(.on):hover{background:var(--chrome-2)}
+#fitSlots img,#fitSlots .no{width:36px;height:36px;border-radius:3px;flex:none} #fit .no{border:1px dashed var(--line);display:grid;place-items:center;color:var(--bs-secondary-color)}
+#fitSlots .slot>span:last-child{min-width:0} #fitSlots b{display:block;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #fitSlots small{color:var(--bs-secondary-color);font-size:.72rem} #fitSlots .off b,#fitSlots .off img{opacity:.5}
+#fit .dye{flex:none;width:1.5rem;height:1.5rem;padding:0;border:0;background:none;display:grid;place-items:center} #fit .dye i{width:17px;height:17px;border-radius:50%;box-shadow:0 0 0 1px #000a,0 0 0 2px var(--line)}
+#fit .dye .none{background:linear-gradient(135deg,transparent 46%,#c66 46%,#c66 54%,transparent 54%)} #fit .dye.on i,#fit .dye:hover i{box-shadow:0 0 0 1px #000a,0 0 0 3px var(--accent)}
+#fitFind{flex:none;width:auto;margin:.6rem .6rem .4rem} #fitList{flex:1;min-height:0;overflow-y:auto}
+#fitList button{display:flex;align-items:center;gap:.5rem;width:100%;min-height:36px;padding:.12rem .5rem;border:0;background:none;color:inherit;font-size:.84rem;text-align:left} #fitList button.on{background:var(--accent);color:var(--accent-ink)}
+#fitList img,#fitList .no{width:32px;height:32px;border-radius:2px;flex:none} #fitList span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #fitList p{padding:.4rem .6rem;margin:0}
+#fitDyes{flex:1;min-height:0;overflow-y:auto;padding:.6rem} #fitDyeHead{display:flex;align-items:center;gap:.5rem;font-size:.84rem} #fitDyeHead span{flex:1;min-width:0} #fitDyeHead b{display:block;font-weight:400} #fitDyeHead small{color:var(--bs-secondary-color);font-size:.72rem}
+#fit button:focus-visible{outline:2px solid var(--bs-body-color);outline-offset:-2px}
 #themes{display:grid;grid-template-columns:repeat(4,1fr);gap:.35rem}
 #themes button{border:1px solid transparent;background:none;color:var(--bs-secondary-color);font-size:.72rem;padding:.35rem .1rem .25rem;border-radius:2px;line-height:1.2}
 #themes button:hover{background:var(--chrome-2);color:var(--bs-body-color)} #themes button.on{border-color:var(--line);background:var(--chrome-2);color:var(--bs-body-color)}
@@ -240,7 +265,9 @@ canvas{display:block}
 <div id="charaNote" class="set-note"></div>
 <details id="charaHint" class="set-note"><summary>How to get the character file</summary><ol><li>In the game, on the character selection screen, right-click your character and choose <b>Save Appearance Data</b>.</li><li>Load the file here: FFXIV_CHARA_01.dat or similar, in <b>Documents\My Games\FINAL FANTASY XIV - A Realm Reborn</b> (on Linux with XIVLauncher: ~/.xlcore/ffxivConfig, a hidden folder).</li></ol>The file has the face, hair and body, not the gear.</details>
 <h6><i class="fa-solid fa-shirt"></i>Outfit</h6>
-<div class="btn-group w-100" role="group" aria-label="Outfit"><button data-outfit="pyjamas" class="btn btn-tool btn-sm" title="Chocobo pyjama shirt and, for women, a hair ribbon. Moon wears the pyjamas until you pick an outfit.">Pyjamas</button><button data-outfit="casual" class="btn btn-tool btn-sm" title="White jacket over a black top, shorts and sneakers. Everyone but Moon wears the casual clothes until you pick an outfit.">Casual</button></div>
+<div id="outfits" role="group" aria-label="Outfit"></div>
+<button id="fitNew" class="btn btn-tool btn-sm w-100" title="Pick each piece from the game's gear and dye the pieces. The new outfit starts as a copy of what your character wears now."><i class="fa-solid fa-shirt"></i>Make your own outfit…</button>
+<div class="set-note fit-full"></div>
 <h6><i class="fa-solid fa-paw"></i>Minion</h6>
 <div class="btn-group w-100" role="group" aria-label="Minion" title="Until you pick a minion, your minion can change with your character and in a friend's house."><button data-minion="gaelikitten" class="btn btn-tool btn-sm">Gaelikitten</button><button data-minion="starbird" class="btn btn-tool btn-sm">Starbird</button></div>
 <div class="set-note">In Together, friends see your minion while you fly.</div></div>
@@ -268,7 +295,16 @@ canvas{display:block}
 <label title="Darks and mid-tones; black and white stay as they are. Right: darker, left: lighter."><span>Gamma <b id="toneGamV"></b></span><input id="toneGam" class="form-range" type="range" min="-0.4" max="0.4" step="0.01" value="0"></label>
 <label title="Right: softer bright spots and a flatter picture. 0: bright as in the game."><span>Highlights <b id="toneHlV"></b></span><input id="toneHl" class="form-range" type="range" min="0" max="1" step="0.02" value="0"></label>
 <div class="set-note">Double-click a slider to reset that slider.</div>
-<button id="lightReset" class="btn btn-tool btn-sm w-100" title="Room goes back to what Brightness in the left panel gives, every other slider to its default">Reset all lighting</button></div></div></div>
+<button id="lightReset" class="btn btn-tool btn-sm w-100" title="Room goes back to what Brightness in the left panel gives, every other slider to its default">Reset all lighting</button></div></div>
+<div id="fit" role="group" aria-label="Your own outfit" hidden><div id="fitTop" class="bar"><button id="fitBack" class="btn btn-tool btn-sm" title="Back to the outfits (Esc)"><i class="fa-solid fa-arrow-left"></i></button><input id="fitName" class="form-control form-control-sm" maxlength="40" spellcheck="false" aria-label="Name of the outfit"><button id="fitDel" class="btn btn-tool btn-sm" title="Delete this outfit"><i class="fa-regular fa-trash-can"></i></button></div>
+<div id="fitAsk" class="bar" hidden><span></span><button id="fitDelYes" class="btn btn-tool btn-sm">Delete</button><button id="fitDelNo" class="btn btn-tool btn-sm">Keep</button></div>
+<div id="fitView" class="set-note" hidden>Third person (V) shows your character.</div>
+<div class="set-note fit-full"></div>
+<div id="fitSlots"></div>
+<input id="fitFind" class="form-control form-control-sm" type="search" spellcheck="false" autocomplete="off">
+<div id="fitList" role="group" aria-label="Gear"></div>
+<div id="fitDyes" hidden><div id="fitDyeHead"><span><b></b><small></small></span><button id="fitUndye" class="btn btn-tool btn-sm">No dye</button></div><div id="fitSwatches" class="swatches"></div></div>
+<div class="bar"><button id="fitUndo" class="btn btn-tool btn-sm" title="Undo the last change to the outfit (Ctrl+Z)"><i class="fa-solid fa-rotate-left"></i></button><button id="fitRandom" class="btn btn-tool btn-sm" title="Put a random outfit together. The undo button next to this one brings back what was on before."><i class="fa-solid fa-shuffle"></i>Surprise me</button><button id="fitDone" class="btn btn-tool btn-sm">Done</button></div></div></div>
 <div id="together" hidden><h6><i class="fa-solid fa-user-group"></i>Together</h6>
 <label class="set-label d-block" for="togName">Your name</label><input id="togName" class="form-control form-control-sm" maxlength="24" placeholder="Shown over your character">
 <div id="togIdle"><p class="small text-body-secondary mt-2 mb-2">Edit this house with friends, each in their own browser. Your friends need the game installed too.</p>
@@ -323,6 +359,7 @@ import {GameClient, canKeepFolder, savedFolder, saveFolder, store} from './game/
 import {gameDirFromHandle, sourceFromFileList} from './game/folder.js';
 import {curveAt} from './game/avfx.js';
 import {readCharaDat, isCustomize, CLANS} from './game/appearance.js';
+import {canWear, cleanGear, coveredSlots} from './game/gear.js';
 import {createTogether} from './together.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -1195,8 +1232,11 @@ const GAME_MAT = {mask: 1, multi: 1, glare: 0, day: new THREE.Vector3()};
 // each colour's row is (0, 0, c, c), so the light is c × (1 + n · toward the camera): 2c on faces turned to the
 // camera, c on faces seen edge-on, nothing on faces turned away. shRecipScale, the depth attenuation and the zone
 // weight are 1 there. The light level is taken to be in c (read at level 3, 0.64; other levels scaled by the game's
-// 0.1 + 0.9 × level / 5, not read). Characters light themselves from their own g_AmbientParam (skin.shpk cb8, not read
-// yet): they keep the .amb probe. Against the six in-game shots of 2026-12-12 the colour now matches (the .amb's was
+// 0.1 + 0.9 × level / 5, not read). Characters light themselves from their own g_AmbientParam (skin.shpk cb8, the same
+// form, not read): taken to be the zone they stand in, the same c, whole on cloth and hair and × 0.75 on skin (the game's
+// shaders take 0.6 and 0.75 of theirs; its scale isn't read, and this fits best). Against four of the shots below that
+// gives skin, hair and cloth 0.95-1.10 of the game's brightness in every colour (the .amb probe: 0.80-0.87 in red,
+// 0.71-0.79 in blue). Against the six in-game shots of 2026-12-12 the room's colour now matches (the .amb's was
 // warmer and more saturated: saturation 1.08-1.12 against 1.00), and with the exposure refitted (GAME_EXPOSURE) every
 // shot's ΔE fell (REFERENCE-SHOTS.md, 2026-12-14). The .amb's world-up SH had side faces 1.5-2.6× too bright (the
 // entrance's marble bed face, the kitchen bookshelf). The zone is the house's fallback (the only one): it skips the
@@ -1206,7 +1246,7 @@ const GAME_MAT = {mask: 1, multi: 1, glare: 0, day: new THREE.Vector3()};
 // Water (transparent) keeps the probe.
 const GAME_ROOM_C = [0.14746, 0.12101, 0.094372], GAME_ROOM_C_LEVEL = 0.64;
 const GAME_ROOM_AMB = {c: new THREE.Vector3(), on: 0, vamb: 0};
-let GAME_ROOM_AMB_ON = true, GAME_VAMB_ON = true;  // false: the .amb probe on the room / no per-vertex strength, as before (for comparing)
+let GAME_ROOM_AMB_ON = true, GAME_VAMB_ON = true;  // false: the .amb probe on the room and the characters / no per-vertex strength, as before (for comparing)
 THREE.ShaderChunk.uv_pars_vertex += '\n#ifdef GAME_VAMB\nattribute float gameAmb;\nvarying float vGameAmb;\n#endif\n';
 THREE.ShaderChunk.uv_vertex += '\n#ifdef GAME_VAMB\n\tvGameAmb = clamp( gameAmb, 0.0, 1.0 );\n#endif\n';  // the game saturates it (G-buffer 3.z)
 THREE.ShaderChunk.uv_pars_fragment += '\n#ifdef GAME_VAMB\nvarying float vGameAmb;\n#endif\n';
@@ -1219,17 +1259,18 @@ THREE.ShaderChunk.lights_pars_begin += '\n#ifdef STANDARD\nstruct GameAO { sampl
 // gameOcc: the AO at this pixel, read once at the top of lights_fragment_begin (GAME_OCC_LIGHTS). Shaders built
 // before that patch (the stand-in reflections' room, pmrem below) have none.
 THREE.ShaderChunk.aomap_fragment += `
-#if defined( STANDARD ) && defined( OPAQUE )
-#ifndef CHARA_FILL  // the room's ambient light, the game's way (GAME_ROOM_AMB): in place of the probe's, × albedo, no 1/π
+#if defined( STANDARD ) && ( defined( OPAQUE ) || defined( CHARA_FILL ) )
+// The room's ambient light, the game's way (GAME_ROOM_AMB): in place of the probe's, × albedo, no 1/π.
 if ( gameRoomAmb.on > 0.5 ) reflectedLight.indirectDiffuse = clamp( gameRoomAmb.c * ( 1.0 + normal.z ), 0.0, 1.0 ) * material.diffuseColor;
 #endif
+#if defined( STANDARD ) && defined( OPAQUE )
 #ifdef GAME_VAMB  // the bg model's own ambient strength per vertex, on the zone's light (game/build.js: _AMB); below a tenth
 // it fades to g_BGAmbientParameter (read from memory: 0.005 grey, × 10), as the composite does (406-417, 480-481)
 if ( gameRoomAmb.vamb > 0.5 ) reflectedLight.indirectDiffuse = mix( vec3( 0.005 ) * material.diffuseColor, reflectedLight.indirectDiffuse * vGameAmb, min( vGameAmb * 10.0, 1.0 ) );
 #endif
 #ifdef CHARA_SKIN  // skin.shpk's second pass (skin_0081.asm 401-411): the ambient light taken a fifth of the way toward the
 // skin's own colour at its own brightness (lerp(ambient, colour, 0.2) × luma(ambient) / luma(that), in the game's units:
-// the probe's light is, GAME_AMBIENT), then at 0.75. A weak ambient light takes on more of the colour.
+// the room's light is, GAME_ROOM_AMB), then at 0.75. A weak ambient light takes on more of the colour.
 {
 	vec3 skinAmb = reflectedLight.indirectDiffuse / max( material.diffuseColor, vec3( 1e-4 ) ), skinTint = mix( skinAmb, material.diffuseColor, 0.2 );
 	const vec3 lumaW = vec3( 0.29891, 0.58661, 0.11448 );
@@ -1314,7 +1355,7 @@ const CHARA_SH = Object.fromEntries([['map', null], ...[...Array(CHARA_SLOTS).ke
   [`nf${k}`, new THREE.Vector2(0.1, 10)], [`w${k}`, new THREE.Vector3()], [`v${k}`, new THREE.Vector3()], [`on${k}`, 0]])]);
 /** The depth material a character mesh draws its shadow with (its cut-out kept). */
 function charaDepthMat(m) {
-  const key = (m.map?.uuid ?? '') + '|' + (m.alphaTest || 0);
+  const key = (m.alphaTest > 0 && m.map?.uuid || '') + '|' + (m.alphaTest || 0);
   let dm = charaShadow.depthMats.get(key);
   if (!dm) charaShadow.depthMats.set(key, dm = new THREE.MeshDepthMaterial({map: m.alphaTest > 0 ? m.map : null, alphaTest: m.alphaTest || 0, side: THREE.DoubleSide}));
   return dm;
@@ -1449,7 +1490,7 @@ function charaShadowStep() {
     for (const [o, m] of swapped) { if (m) o.material = m; else o.visible = true; }
   }
 }
-/** The face paint's texture (chara.js puts its index in the face material's extras, beside the colour). */
+/** The textures of a face paint and of the gear's emblems (chara.js puts their index in the material's extras). */
 async function faceDecals(gltf) {
   const mats = new Set();
   gltf.scene.traverse(o => { if (o.isMesh) for (const m of [o.material].flat()) if (m.userData.decal) mats.add(m); });
@@ -1473,22 +1514,23 @@ function maskCharacter(root) {
       const hair = mat.userData.shader === 'hair.shpk' && mat.anisotropy > 0;
       if (soft) mat.defines = {...mat.defines, CHARA_SKIN: ''};
       if (hair) mat.defines = {...mat.defines, CHARA_HAIR: HAIR_TANGENT};
-      const decal = soft && mat.userData.decalMap ? mat.userData.decal : null;  // (a mesh without the second UV set reads 0, 0: no paint)
+      const decal = mat.userData.decalMap ? mat.userData.decal : null;  // (a mesh without the second UV set reads 0, 0: no paint)
       mat.onBeforeCompile = (sh, r) => {
         before.call(mat, sh, r);
         sh.uniforms.charaMask = CHARA_MASK;
-        if (decal) {  // face paint, as skin.shpk mixes it in (see chara.js): on the second UV set, after the colour map
-          sh.uniforms.decalMap = {value: mat.userData.decalMap}; sh.uniforms.decalColor = {value: new THREE.Vector4(...decal.color)};
+        if (decal) {  // face paint, as skin.shpk mixes it in (see chara.js), or an emblem: on the second UV set, after the colour map
+          sh.uniforms.decalMap = {value: mat.userData.decalMap}; sh.uniforms.decalColor = {value: new THREE.Vector4(...decal.color ?? [1, 1, 1, 1])};
           sh.vertexShader = '#ifndef USE_UV1\nattribute vec2 uv1;\n#endif\nvarying vec2 vDecalUv;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n\tvDecalUv = uv1;');
-          sh.fragmentShader = 'uniform sampler2D decalMap;\nuniform vec4 decalColor;\nvarying vec2 vDecalUv;\n' + sh.fragmentShader.replace('#include <map_fragment>',
-            `#include <map_fragment>\n\tdiffuseColor.rgb = mix( diffuseColor.rgb, decalColor.rgb, texture2D( decalMap, ${decal.flip ? 'vec2( 1.0 - vDecalUv.x, vDecalUv.y )' : 'vDecalUv'} ).r * decalColor.a );`);
+          sh.fragmentShader = 'uniform sampler2D decalMap;\nuniform vec4 decalColor;\nvarying vec2 vDecalUv;\n' + sh.fragmentShader.replace('#include <map_fragment>', decal.emblem
+            ? `#include <map_fragment>\n\tvec4 emblem = texture2D( decalMap, vDecalUv );\n\tdiffuseColor.rgb = mix( diffuseColor.rgb, emblem.rgb * emblem.rgb, vDecalUv == clamp( vDecalUv, 0.0, 1.0 ) ? emblem.a : 0.0 );`
+            : `#include <map_fragment>\n\tdiffuseColor.rgb = mix( diffuseColor.rgb, decalColor.rgb, texture2D( decalMap, ${decal.flip ? 'vec2( 1.0 - vDecalUv.x, vDecalUv.y )' : 'vDecalUv'} ).r * decalColor.a );`);
         }
         sh.uniforms.sssPower = SSS_POWER;
         sh.fragmentShader = 'uniform float charaMask;\nlayout( location = 1 ) out highp vec4 skinInfo;\n' + (soft ? 'uniform float sssPower;\n' : '')
           + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = charaMask;\n skinInfo = vec4( 0.0 );' + (soft ? SKIN_OUT : ''))
           .replace('#include <lights_physical_pars_fragment>', charaShading());  // built now: the lamp table and camera light are patched in after this point
       };
-      mat.customProgramCacheKey = () => 'charaMask9' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + (decal ? 'Decal' + (decal.flip ? 'Flip' : '') : '') + key.call(mat);
+      mat.customProgramCacheKey = () => 'charaMask9' + (soft ? 'Soft' : '') + (hair ? 'Hair' + HAIR_TANGENT : '') + (decal ? decal.emblem ? 'Emblem' : 'Decal' + (decal.flip ? 'Flip' : '') : '') + key.call(mat);
       mat.needsUpdate = true;
     }
   });
@@ -1540,11 +1582,12 @@ function setSssKernel(raw) {
 }
 const SSS_BLUR = (last) => `uniform sampler2D tDiffuse, tLight, tInfo${last ? ', tBlur' : ''}; uniform vec3 kw[ 9 ]; uniform float ko[ 9 ]; uniform vec2 dirScale; uniform float sw;
 varying vec2 vUv;
-bool isSkin( vec2 uv ) { return texture2D( tInfo, uv ).a > 0.0 && texture2D( tDiffuse, uv ).a < - 0.5; }
+// (the picture's alpha: -1 on skin, nearer 0 as what's seen through lies over it)
+bool isSkin( vec2 uv ) { return texture2D( tInfo, uv ).a > 0.0 && texture2D( tDiffuse, uv ).a < - 0.05; }
 void main() {
 	vec4 col = texture2D( tDiffuse, vUv ), info = texture2D( tInfo, vUv ), c = texture2D( ${last ? 'tBlur' : 'tLight'}, vUv );
 	${last ? 'gl_FragColor = vec4( col.rgb, 1.0 );' : 'gl_FragColor = c;'}
-	if ( info.a <= 0.0 || col.a > - 0.5 ) return;
+	if ( info.a <= 0.0 || col.a > - 0.05 ) return;
 	float z = c.a;
 	vec2 stp = dirScale * min( sw * 0.01 / z, 1.0 / 36.0 );
 	vec3 acc = c.rgb * kw[ 0 ];
@@ -1557,7 +1600,7 @@ void main() {
 		}
 	}
 	vec3 L = mix( c.rgb, acc, info.a );
-	${last ? 'gl_FragColor.rgb = col.rgb + info.rgb * ( L - texture2D( tLight, vUv ).rgb );' : 'gl_FragColor = vec4( L, z );'}
+	${last ? 'gl_FragColor.rgb = col.rgb + info.rgb * ( L - texture2D( tLight, vUv ).rgb ) * min( - col.a, 1.0 );' : 'gl_FragColor = vec4( L, z );'}
 }`;
 const sssUniforms = () => ({tDiffuse: {value: null}, tLight: {value: null}, tInfo: {value: null}, tBlur: {value: null},
   kw: {value: SSS_KERNEL.w}, ko: {value: SSS_KERNEL.o}, dirScale: {value: new THREE.Vector2()}, sw: {value: 0}});
@@ -2639,8 +2682,8 @@ const GAME_LIGHT = Math.PI;
 // InstanceParameter.CameraLight.DiffuseSpecular (LightDump: 0.03 0.03 0.03 0.034; z diffuse, w shine).
 const CHARA_FILL = 0.03 * GAME_LIGHT, CHARA_SPEC = 0.034 * GAME_LIGHT;
 // The .amb probe's ambient light in the game's units: × π, where three.js's probe divides by it, as the game's ambient
-// has no 1/π (GAME_LIGHT). It now lights the characters only (their own g_AmbientParam is not read yet); the room takes
-// the game's own zone (GAME_ROOM_AMB, shRecipScale read as 1). It follows the light level as the game's does:
+// has no 1/π (GAME_LIGHT). It now lights the water only; the room and the characters take the game's own zone
+// (GAME_ROOM_AMB, shRecipScale read as 1). It follows the light level as the game's does:
 // × (0.1 + 0.9 × level / 5), an ambient term in the game's environment manager that LightDump shows at 0.1, 0.28, 0.64
 // and 1 for off, 1, 3 and 5.
 // The exposure is fitted to those shots (the least mean ΔE of the six; refitted 2026-12-14 with the game's own room
@@ -2766,7 +2809,7 @@ function applyLighting() {
   // Ambient follows the Room level: little fill with the room lights off, more with them on (Game: a tenth left at 0,
   // as in game; Classic: none). The Ambient slider scales it overall.
   probe.intensity = (!hasProbe ? 0.6 * room : gm ? GAME_AMBIENT * (0.1 + 0.9 * room) : AMBIENT_SCALE * room) * +$('ambLvl').value;
-  GAME_ROOM_AMB.on = gm && lit && hasProbe && GAME_ROOM_AMB_ON ? 1 : 0; GAME_ROOM_AMB.vamb = gm && lit && GAME_VAMB_ON ? 1 : 0;  // characters keep the probe (see GAME_ROOM_AMB)
+  GAME_ROOM_AMB.on = gm && lit && hasProbe && GAME_ROOM_AMB_ON ? 1 : 0; GAME_ROOM_AMB.vamb = gm && lit && GAME_VAMB_ON ? 1 : 0;
   GAME_ROOM_AMB.c.fromArray(GAME_ROOM_C).multiplyScalar((0.1 + 0.9 * room) / GAME_ROOM_C_LEVEL * +$('ambLvl').value);
   hemi.visible = !lit;  // unlit only: lit, the probe carries the fill
   sun.visible = !lit;
@@ -2851,7 +2894,7 @@ $('bright').oninput = () => {
 };
 $('lightReset').onclick = () => { for (const id of [...Object.keys(LIGHT_DARK), ...Object.keys(LIGHT_DEFAULTS)]) $(id).ondblclick(); };
 $('litOn').onclick = () => toggleLit();
-$('lightMore').onclick = e => { e.currentTarget.blur(); showSettings(true); setTab('light'); };
+$('lightMore').onclick = e => { e.currentTarget.blur(); closeFit(); showSettings(true); setTab('light'); };
 function toggleLit() { lit = !lit; localStorage.setItem('lit', lit ? '1' : '0'); applyLighting(); tintStrength(); }
 
 // MakePlace saves use Unreal axes (Z up, left-handed). three.js is Y up, right-handed.
@@ -3548,10 +3591,10 @@ function proto(key) {
 // Item icons, read from the game when their row scrolls into view.
 const iconUrls = new Map();  // icon id -> Promise<object URL or ''>
 const iconSeen = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { iconSeen.unobserve(e.target); showIcon(e.target); } }, {rootMargin: '200px'});
-function iconImg(iconId, cls) {
+function iconImg(iconId, cls, seen = iconSeen) {
   const img = document.createElement('img'); img.alt = ''; img.dataset.icon = iconId;
   if (cls) img.className = cls;
-  iconSeen.observe(img);
+  seen.observe(img);
   return img;
 }
 function showIcon(img) {
@@ -3987,7 +4030,7 @@ function castFirst(origin, dir, far, near = 0, skip = null, only = null, list = 
   return best;
 }
 
-/** Where walk mode keeps you: the house shell's box with 2 m to spare (null without a shell). */
+/** Where walk mode keeps you (walkBounds): the house shell's box with 2 m to spare (houseBounds; null without a shell). */
 let houseBox = null, keepInside = localStorage.getItem('keepInside') !== '0';
 $('keepIn').checked = keepInside;
 $('keepIn').onchange = e => { keepInside = e.target.checked; localStorage.setItem('keepInside', keepInside ? '1' : '0'); };
@@ -4001,8 +4044,9 @@ $('autorunKeys').onchange = e => {
   if (walking && !pv.on) showKeys(walkHelp());
 };
 function toggleAutorun() { autorun = walking && autorunKeys && !autorun; }
-function walkBounds() {
-  if (!shell || !keepInside) return null;
+const walkBounds = () => keepInside ? houseBounds() : null;
+function houseBounds() {
+  if (!shell) return null;
   if (houseBox?.shell !== shell) houseBox = {shell, box: new THREE.Box3().setFromObject(shell).expandByScalar(2)};
   return houseBox.box;
 }
@@ -4187,12 +4231,12 @@ function toggleWalk() {
     showKeys(walkHelp());
     fly.sync(); chara.yaw = player.heading = fly.yaw + Math.PI; chara.faceYaw = undefined; player.turning = 0;  // facing where the camera looks
     chara.last.copy(player.feet); chara.airTime = 0;
-    needCharacter();
   } else {
     fly.sync();  // keep the view: fly on from exactly where you were standing
+    fit.stand = view === 'third' && player.grounded ? {feet: player.feet.clone(), yaw: chara.yaw, shell} : undefined;  // making an outfit: your character stays there
     showKeys(FLY_HELP);
   }
-  showCharacter();
+  needCharacter(); showCharacter();  // (flying, while an outfit is made)
 }
 
 /** Heights the body is checked at, from just above a step to the top of the head: close enough together that a
@@ -4343,6 +4387,7 @@ function duckStep(dt) {
 // closer rather than going through walls.
 let view = localStorage.getItem('walkView') ?? 'third';
 const chara = {root: null, mixer: null, actions: {}, cur: null, loading: null, key: null,
+               next: null,  // next: the look taking its place, {key, root, mixer, actions} (wear)
                yaw: 0, dist: 3, airTime: 0, landing: 0, last: new THREE.Vector3(),
                size: {eye: 1.39, top: 1.52}};  // how tall it stands (charaSizes), until it's read: as Moon
 function setView(v) {
@@ -4352,8 +4397,9 @@ function setView(v) {
   if (walking && v === 'first') cam.position.set(player.feet.x, player.viewY + viewUp(), player.feet.z);
   showCharacter();
 }
-function showCharacter() { if (chara.root) chara.root.visible = walking && view === 'third'; }
-/** Load the character once (built in the worker, cached in the browser like the furniture). */
+/** Whether your character is drawn: walking, in third person; flying, while you make an outfit (standStep). */
+const charaShown = () => walking ? view === 'third' : fit.on;
+function showCharacter() { if (chara.root) chara.root.visible = charaShown(); $('fitView').hidden = charaShown(); }
 /** The face's overlays (chara.js extras.overlay), drawn over it as the game's G-buffer decals change its colour:
  *  the tattoo (the dark lash line) blended in, lit but without shine (the shine under it is the face's); the eyelid
  *  shade multiplying the picture by lerp(1, vertex green, the texture's alpha)². After the brows and lashes. */
@@ -4387,35 +4433,73 @@ function charaOverlays(root) {
     }
   });
 }
+/** Gear seen through (chara.js extras.sheer), drawn after the hair and the lashes. Cloth: blended ('part': but where it's
+ *  solid, drawn before as any other cloth). Glass: what's behind × (1 - alpha) + its milk × alpha + its shine whole (clear glass
+ *  has no alpha, and still glints); only the room's even light and the camera light on it, as characterglass.shpk has it: no
+ *  lamps. Straight to the screen the shine is added as bright as over something grey. The picture's alpha holds marks (the
+ *  skin blur's): each takes its share. */
+const SHEER_SHADER = {
+  part: f => f.replace('#include <alphatest_fragment>', 'if ( diffuseColor.a >= 0.97 ) discard;'),
+  glass: f => f.replace('void main() {', `vec3 glassSeen( vec3 c ) {
+#ifdef TONE_MAPPING
+	c = toneMapping( c );
+#endif
+	return linearToOutputTexel( vec4( c, 1.0 ) ).rgb;
+}
+void main() {`)
+    .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.directDiffuse = charaCamDiffuse; reflectedLight.directSpecular = vec3( 0.0 );')
+    .replace('#include <opaque_fragment>', 'outgoingLight = totalDiffuse;\n\t#include <opaque_fragment>')
+    .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>
+	gl_FragColor.rgb = gl_FragColor.rgb * gl_FragColor.a + glassSeen( vec3( 0.2 ) + totalSpecular + totalEmissiveRadiance ) - glassSeen( vec3( 0.2 ) );`),
+};
+function charaSheer(root) {
+  root.traverse(o => {
+    const m = o.material, kind = o.isMesh && m.userData.sheer;
+    if (!kind) return;
+    const glass = kind === 'glass', shader = SHEER_SHADER[kind];
+    o.renderOrder = glass ? 4 : 3;  // (the tattoo 1, the eyelid shade 2)
+    Object.assign(m, {transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation, blendSrc: glass ? THREE.OneFactor : THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor});
+    if (!shader || m.userData.sheerDone) return;
+    m.userData.sheerDone = true;
+    const before = m.onBeforeCompile, key = m.customProgramCacheKey;
+    m.onBeforeCompile = (sh, r) => { before.call(m, sh, r); sh.fragmentShader = shader(sh.fragmentShader); };
+    m.customProgramCacheKey = () => `chara ${kind} ` + key.call(m);
+    m.needsUpdate = true;
+  });
+}
 function prepCharacter(root) {
   root.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });
   charaOverlays(root);
+  charaSheer(root);
   // Masks with no shading and no metal in them (chara.js extras.plainOrm): bound for roughness only, a texture unit
   // each saved (skin with its lamps, shadows and face paint came to more than the 16 a GPU may have).
   root.traverse(o => { if (o.isMesh) for (const m of [o.material].flat()) if (m.userData.plainOrm) { m.metalnessMap = null; m.metalness = 0; m.aoMap = null; } });  // skinned: the rest-pose bounds don't follow the animation; shadows are redrawn only when furniture moves
   maskCharacter(root);
   root.traverse(o => { if (o.isMesh && o.material?.isMeshStandardMaterial) { o.material.defines = {...o.material.defines, CHARA_FILL: ''}; o.material.needsUpdate = true; } });  // the camera light
 }
-// The looks: two races in two outfits, four in all (CHARAS × OUTFITS), and the minions. Each is read and prepared once
+// The looks: a character in an outfit, and the minions. Each is read and prepared once
 // (charaLook), and every character shown, yours or a friend's, is a copy of it (cloneSkinned: the same materials, textures and shaders),
 // so a friend in a look already here costs nothing; built for each, a friend's character was 85 MB of textures more
-// and its shaders built while drawing. All of them are read behind the loading screen and their shaders built for every
-// lighting (prepareView); those nobody wears are then let go (releaseLooks), their shaders kept, and read again from
-// the browser's cache when a friend wears one: only its textures are sent then, before it is shown (compileAdded).
-const charaSizes = new Map();  // the spec's JSON -> how high its eyes and the top of its head are, standing (chara.js extras)
+// and its shaders built while drawing. Yours, the built-in characters' in their own outfits and the minions are read behind
+// the loading screen and their shaders built for every lighting (prepareView); those nobody wears are then let go
+// (releaseLooks), their shaders kept, and read again from the browser's cache when a friend wears one: only its textures
+// are sent then, before it is shown (compileAdded). Another outfit brings a shader or two of its own at most.
+const charaSizes = new Map();  // the JSON of the spec, and of the customize bytes alone -> how high its eyes and the top of its head (with a hat) are, standing (chara.js extras)
 /** Your character's height, once it's known. */
-function sizeUp() { chara.size = charaSizes.get(JSON.stringify(charaSpec())) ?? chara.size; }
+function sizeUp() { const spec = charaSpec(); chara.size = charaSizes.get(JSON.stringify(spec)) ?? charaSizes.get(JSON.stringify(spec.customize)) ?? chara.size; }
 const charaLooks = new Map();  // the spec's JSON -> a promise of the prepared glTF ({scene, animations, textures, used})
-function charaLook(spec) {
+function charaLook(spec, keep = false) {
   const key = JSON.stringify(spec);
   let p = charaLooks.get(key);
   if (!p) {
     charaLooks.set(key, p = (async () => {
-      const gltf = await parseGlb(await game.character(spec));
+      const gltf = await parseGlb(await game.character(spec, keep));
       if (!gltf) throw new Error('no character');
       await faceDecals(gltf);
       const size = gltf.scene.children.find(o => o.userData.eye)?.userData;
-      if (size) { charaSizes.set(key, gltf.size = {eye: size.eye, top: size.top}); sizeUp(); }
+      if (size) { gltf.size = {eye: size.eye, top: size.top}; for (const k of [key, JSON.stringify(spec.customize)]) charaSizes.set(k, gltf.size); sizeUp(); }
       gltf.parser = null;  // (it holds the .glb's data and copies of its images: only faceDecals needed it)
       prepCharacter(gltf.scene);
       // Its textures go to the graphics card only once it is worn (useLook): a look nobody wears never takes any room.
@@ -4447,12 +4531,13 @@ function useLook(gltf) {
  *  the ones nobody wears yet, for prepareView to build their shaders. */
 async function preloadLooks() {
   const specs = [];
-  for (const c in CHARAS) for (const o in OUTFITS) specs.push({...CHARAS[c], gear: OUTFITS[o]});
+  for (const c in CHARAS) specs.push({customize: CHARAS[c].customize, gear: outfitGear(OWN_OUTFIT[c], CHARAS[c].customize)});
   for (const minion in MINIONS) specs.push({minion});
-  if (charaPick().startsWith(OWN)) specs.push(charaSpec());  // (your own character, not the others you loaded)
+  const always = specs.length;
+  if (!specs.some(sp => JSON.stringify(sp) === JSON.stringify(charaSpec()))) specs.push(charaSpec());
   let done = 0;
   boot.step('chara', 'run', 0, specs.length);
-  const looks = await Promise.all(specs.map(sp => charaLook(sp).catch(e => { console.warn('character', e); return null; })
+  const looks = await Promise.all(specs.map((sp, i) => charaLook(sp, i < always).catch(e => { console.warn('character', e); return null; })
     .finally(() => boot.step('chara', 'run', ++done, specs.length))));
   boot.step('chara', 'done');
   return looks.filter(g => g && !g.used);
@@ -4464,33 +4549,75 @@ function releaseLooks(list) {
 /** A look let go: its textures and meshes freed. Read again from the browser's cache when someone wears it again. */
 function freeLook(key, g) {
   charaLooks.delete(key);
+  // Their stand-ins for shadows, AO and depth go with the cut-outs (not disposed: the shaders stay).
+  const gone = new Set([...g.textures].map(t => t.uuid));
+  for (const mats of [charaShadow.depthMats, aoPass.cutMats, softMats]) for (const k of mats?.keys() ?? []) if (gone.has(k.split('|')[0])) mats.delete(k);
   for (const t of g.textures) { texQueue.delete(t); t.dispose(); if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap) t.image.close(); }
   g.scene.traverse(o => { if (o.isMesh) o.geometry.dispose(); if (o.isSkinnedMesh) o.skeleton.dispose(); });  // (prepareView drew it once)
 }
-/** You changed from your own character `key` to another: its look let go, unless a friend wears it. (The built-in looks
- *  stay, at most four; of your own there may be dozens, tens of megabytes each.) */
+/** Looks you took off, the latest last: a few stay, so going back and forth between outfits costs nothing (tens of
+ *  megabytes each); the others are let go, unless a friend wears them. */
+const SPARE_LOOKS = 3, spareLooks = [];
+const wearing = key => key === chara.key || key === chara.next?.key;
 function dropLook(key) {
-  const p = charaLooks.get(key);
-  if (!p || Object.values(CHARAS).some(c => JSON.stringify(c.customize) === JSON.stringify(JSON.parse(key).customize))) return;
-  // (After a moment: a friend's character being made from it has it as soon as it's read, see buildCharacter.)
-  p.then(g => setTimeout(() => { if (key !== chara.key && !(g.wearers > 0) && charaLooks.get(key) === p) freeLook(key, g); }), () => {});
+  const i = spareLooks.indexOf(key);
+  if (i >= 0) spareLooks.splice(i, 1);
+  spareLooks.push(key);
+  while (spareLooks.length > SPARE_LOOKS) {
+    const old = spareLooks.shift(), p = charaLooks.get(old);
+    // (After a moment: a friend's character being made from it has it as soon as it's read, see buildCharacter.)
+    p?.then(g => setTimeout(() => { if (!wearing(old) && !spareLooks.includes(old) && !(g.wearers > 0) && charaLooks.get(old) === p) freeLook(old, g); }), () => {});
+  }
 }
+const wantedLook = () => JSON.stringify(charaSpec());
+/** Your character as picked now: read (built in the worker, cached in the browser like the furniture) and put on. One
+ *  look at a time: picked again meanwhile, clicking through the gear, the last one is read next and those in between
+ *  never are. */
 function loadCharacter() {
   if (chara.loading || !game) return chara.loading;
-  const t0 = performance.now(), spec = charaSpec(), key = JSON.stringify(spec);
-  chara.key = key;
+  if (chara.root && (chara.next ?? chara).key === wantedLook()) return Promise.resolve();
   const job = busyStart('Loading your character…');
   const me = chara.loading = (async () => {
-    const gltf = await charaLook(spec);
-    if (chara.loading !== me || key !== JSON.stringify(charaSpec())) { if (chara.loading === me) chara.loading = null; dropLook(key); return; }  // changed while loading (built again when shown), or another load took over
-    const c = useLook(gltf);
-    chara.root = c.root; chara.mixer = c.mixer; chara.actions = c.actions; chara.cur = null;
-    scene.add(chara.root); showCharacter();  // shown once its shaders and textures are ready (compileAdded)
-    compileCharaShadow().catch(() => {});
-    console.info(`Character ready in ${((performance.now() - t0) / 1000).toFixed(1)} s.`);
-  })().catch(e => { console.error(e); if (chara.loading === me) { chara.loading = null; $('stat').textContent = `Couldn't load the character: ${e.message}`; } });
-  me.finally(() => job());
+    for (let key = null; key !== wantedLook();) {
+      const t0 = performance.now(), spec = charaSpec(); chara.asked = key = JSON.stringify(spec);
+      if (chara.root && chara.key === key) { if (chara.next) undress(chara.next); chara.next = null; break; }  // back to the look still shown
+      let gltf;
+      try { gltf = await charaLook(spec); } catch (e) { if (key === wantedLook()) throw e; continue; }
+      if (key !== wantedLook()) { dropLook(key); continue; }
+      wear(key, gltf);
+      console.info(`Character ready in ${((performance.now() - t0) / 1000).toFixed(1)} s.`);
+    }
+  })().catch(e => { console.error(e); $('stat').textContent = `Couldn't load the character: ${e.message}`; });
+  me.finally(() => { chara.loading = null; job(); });
   return me;
+}
+/** A look read, on your character: at once if it isn't in view, else once its shaders and textures are ready
+ *  (compileAdded, changeLook), the one before staying until then. */
+function wear(key, gltf) {
+  if (chara.next) undress(chara.next);
+  chara.next = {key, ...useLook(gltf)};
+  scene.add(chara.next.root);
+  if (!chara.root?.visible) changeLook(true); else chara.next.root.position.copy(chara.root.position);
+}
+/** A look taken off: out of the scene, its bones' texture freed, the rest kept a while (dropLook). */
+function undress({key, root}) {
+  root.traverse(o => { if (o.isSkinnedMesh) o.skeleton.dispose(); });
+  scene.remove(root); if (key) dropLook(key);
+}
+/** The look waiting, once it's ready to show (or `now`), takes the place of the one before, in the middle of its step. */
+function changeLook(now = false) {
+  const next = chara.next, cur = chara.cur, at = chara.actions[cur]?.time ?? 0, was = chara.root;
+  if (!next || !(now || next.root.userData.shown)) return;
+  chara.next = null;
+  const old = {key: chara.key, root: was};
+  const look = chara.look?.root === was ? chara.look : null;
+  Object.assign(chara, {root: next.root, mixer: next.mixer, actions: next.actions, key: next.key, cur: null});
+  if (look) { const {hy, hp, ey, ep, side} = look; Object.assign(lookBones(), {hy, hp, ey, ep, side}); }  // (still looking where it was)
+  const spare = spareLooks.indexOf(next.key); if (spare >= 0) spareLooks.splice(spare, 1);
+  if (was) { next.root.position.copy(was.position); next.root.rotation.y = was.rotation.y; undress(old); }
+  if (next.actions[cur]) { next.actions[cur].play().time = at; chara.cur = cur; }
+  sizeUp(); showCharacter();
+  compileCharaShadow().catch(() => {});
 }
 // The characters are Glamourer designs as the game holds them (customize bytes; the same in LightDump's screenshots of
 // them), their colours the game's palette for those bytes (Glamourer's own colour values match). The default: Moon, a
@@ -4504,12 +4631,19 @@ const DEFAULT_CHARA = {customize: [4, 1, 1, 0, 8, 4, 195, 0, 3, 3, 0, 0, 8, 174,
 // Casual below; her hat hidden; of her accessories only a Dated Silver Ring shows, which isn't drawn).
 const AURA_CHARA = {customize: [6, 1, 1, 0, 11, 1, 8, 0, 73, 3, 39, 0, 25, 36, 0, 3, 131, 0, 1, 128, 172, 0, 4, 0, 4, 172]};
 const CHARAS = {miqote: DEFAULT_CHARA, aura: AURA_CHARA};
-// Outfits, worn by either ([item, first dye, second dye]). Pyjamas: Moon's own. Casual: the Au Ra's (White Moonfire
-// Happi, Street Handwear dyed 6, Neo-Ishgardian Bottoms of Healing dyed 102, Calfskin Rider's Shoes dyed 101). (Formal, taken out for now: the Au
-// Ra's design in black, [[36837, 6, {hide: ['_met_b.mtrl']}], [33563], [36828], [47277, 6], [44675, 0, 6]], the flat
-// cap's glasses without their lenses: its material b is white, where the game's are clear glass. A saved pick of it
-// falls back to the character's own outfit.)
-const OUTFITS = {pyjamas: DEFAULT_CHARA.gear, casual: [[27947], [36828, 6], [29455, 102], [32802, 101]]};
+// Ready-made outfits: [item, first dye, second dye] per piece (what a character can't wear, the pyjamas' ribbon on a man,
+// is left out); `men`: another one for men. Pyjamas: Moon's own. Casual: the Au Ra's (White Moonfire Happi, Street
+// Handwear dyed 6, Neo-Ishgardian Bottoms of Healing dyed 102, Calfskin Rider's Shoes dyed 101).
+const OUTFITS = {
+  pyjamas: {name: 'Pyjamas', gear: DEFAULT_CHARA.gear},
+  casual: {name: 'Casual', gear: [[27947], [36828, 6], [29455, 102], [32802, 101]]},
+  varsity: {name: 'Varsity', gear: [[36837], [36838], [36842], [36840]], men: [[36837], [36838], [36839], [36840]]},
+  beach: {name: 'Beach', gear: [[30750], [30751], [30752], [30753], [30754]], men: [[36833], [36834], [36835], [36836]]},  // Summer's Flame; Summer Sunset
+  festival: {name: 'Summer festival', gear: [[2971], [39512]], men: [[2967], [39512]]},  // yukata and geta
+  formal: {name: 'Formal', gear: [[47261], [47262]], men: [[47258], [47259], [47260]]},  // Summertide Formal
+  starlight: {name: 'Starlight', gear: [[9272], [9273], [3640], [9274], [9275]]},
+  housemaid: {name: 'Housemaid', menName: 'Butler', gear: [[14972], [14973], [14974], [14975], [14976]], men: [[14977], [14978], [14979], [14980], [14981]]},
+};
 const OWN_OUTFIT = {miqote: 'pyjamas', aura: 'casual'};
 // While you fly, your friends see a minion where your view is (chara.js MINIONS, the game's own). Never picked, it goes
 // with your character, so two of you have different ones. room: how far up from the middle of the body its idle acts
@@ -4526,6 +4660,11 @@ function savedCharas() {
   catch { return []; }
 }
 let ownCharas = savedCharas();
+let ownOutfits = savedOutfits();  // (your own outfits: see "Outfits" below)
+// The outfit being made (openFit): its open slot, the dye being picked (1, 2; 0: none), the steps to undo and redo
+// ({gear, at}: the pieces, and the step's number), the number of the last step before (`from`), and the slot the gear list
+// shows. `inPanel`: the mouse was last used there; `tabbed`: its focus was moved with Tab since; `fresh`, `first`: see dropUntouched; `stand`: standSpot.
+const fit = {on: false, id: null, slot: 1, dye: 0, past: [], later: [], from: 0, listed: null, inPanel: true, tabbed: false, fresh: null, first: '', stand: undefined};
 addEventListener('storage', e => { if (e.key === 'ownCharas') { ownCharas = savedCharas(); showCharaPick(); } });  // (in another tab)
 const picked = (key, list) => list[localStorage.getItem(key)] ? localStorage.getItem(key) : null;
 // Picked in Settings; never picked, Moon at home, and in a friend's house (Together) the one your host isn't, so the two
@@ -4545,29 +4684,45 @@ function guestLook(on, host = null) {
   if (!on) guestChara = charaBefore;
   else if (host) guestChara = JSON.stringify(host.customize) === JSON.stringify(AURA_CHARA.customize) ? 'miqote' : 'aura';
   else { charaBefore = guestChara; guestChara ??= 'aura'; }
-  charaChanged();
+  charaChanged(); fitAgain();
   if (minionPick() !== minion) { showCharaPick(); together?.charaChanged(); }  // (your own character stays, its minion may not)
 }
-const outfitPick = () => picked('outfit', OUTFITS) ?? OWN_OUTFIT[charaPick()] ?? 'casual';
-const charaSpec = () => ({customize: charaOf(charaPick()).customize, gear: OUTFITS[outfitPick()]});
+/** The outfit picked as `key`, as `customize` wears it. */
+function outfitGear(key, customize) {
+  if (key?.startsWith(OWN)) return ownOutfits.find(o => OWN + o.id === key)?.gear;
+  const o = Object.hasOwn(OUTFITS, key) ? OUTFITS[key] : null;
+  return o && (customize[1] ? o.gear : o.men ?? o.gear);
+}
+const outfitPick = () => { const key = fit.on ? OWN + fit.id : localStorage.getItem('outfit'); return outfitGear(key, [0, 0]) ? key : OWN_OUTFIT[charaPick()] ?? 'casual'; };
+function charaSpec() { const {customize} = charaOf(charaPick()); return {customize, gear: outfitGear(outfitPick(), customize)}; }
+/** A friend's look as their page sends it: only what a character can be, so nothing odd reaches the game's reader. */
+const friendLook = spec => isCustomize(spec?.customize) ? {customize: spec.customize, gear: cleanGear(spec.gear)} : {customize: DEFAULT_CHARA.customize, gear: DEFAULT_CHARA.gear};
 const minionPick = () => picked('minion', MINIONS) ?? OWN_MINION[charaPick()] ?? OWN_MINION[guestChara] ?? 'gaelikitten';
-/** Your character changed (picked, or by joining someone): built again when shown, and the others see it too. */
+/** Your character or its outfit changed (picked, or by joining someone): read again when shown, the look before staying
+ *  until then if it's in view, and the others see it too. */
 function charaChanged() {
-  const key = JSON.stringify(charaSpec()), before = chara.key;
-  if (before === key) return;
-  if (chara.root) {
-    chara.root.traverse(o => { if (o.isSkinnedMesh) o.skeleton.dispose(); });
-    scene.remove(chara.root); chara.root = null; chara.mixer = null; chara.actions = {}; chara.cur = null;
+  const key = wantedLook();
+  if (chara.asked === key) return;
+  chara.asked = key; sizeUp();
+  if (chara.root && !charaShown()) {  // out of sight: taken off now, not seen in the old look later
+    if (chara.next) undress(chara.next);
+    undress(chara); Object.assign(chara, {root: null, next: null, mixer: null, actions: {}, cur: null, key: null});
   }
-  chara.loading = null; chara.key = key; sizeUp();
-  if (before) dropLook(before);
   needCharacter();
-  together?.charaChanged();
+  tellFriends();
   showCharaPick();
 }
-/** Walking, your character is loaded: shown in third person; in first, only for its height, if that isn't known yet. */
-function needCharacter() { if (walking && (view === 'third' || !charaSizes.has(JSON.stringify(charaSpec())))) loadCharacter(); }
-const pickChara = key => { localStorage.setItem('chara', key); charaNote(''); charaChanged(); showCharaPick(); };
+/** Your look, sent to your friends: while you make an outfit, only once you've stopped trying things on for a moment
+ *  (each look is built on their computer too). */
+let tellTimer = 0;
+function tellFriends() {
+  clearTimeout(tellTimer); tellTimer = 0;
+  if (fit.on) tellTimer = setTimeout(() => { tellTimer = 0; together?.charaChanged(); }, 1500);
+  else together?.charaChanged();
+}
+/** Your character is loaded when it's shown; walking in first person, only for its eyes' height (the same in every outfit), if that isn't known yet. */
+function needCharacter() { if (charaShown() || walking && !charaSizes.has(JSON.stringify(charaSpec().customize))) loadCharacter(); }
+const pickChara = key => { localStorage.setItem('chara', key); charaNote(''); charaChanged(); showCharaPick(); fitAgain(); };
 /** What loading characters came to, under their list and in the status bar; '' takes it back (the bar as it was before). */
 let statWas = '', statNote = '';
 function charaNote(text, inBar = text) {
@@ -4607,6 +4762,7 @@ function showPicked() { $('charaList').querySelector('.on')?.scrollIntoView({blo
 let hadOwn = null;
 function showCharaPick() {
   for (const b of document.querySelectorAll('[data-chara]')) lightUp(b, b.dataset.chara === charaPick());
+  showOutfits();
   if (hadOwn !== !!ownCharas.length) { hadOwn = !!ownCharas.length; $('charaHint').open = !hadOwn; }  // how to get the file: open until you have a character of your own
   $('charaOwn').replaceChildren(...ownCharas.map(c => {
     const key = ownKey(c), row = document.createElement('div'), pick = document.createElement('button'), off = document.createElement('button');
@@ -4623,7 +4779,6 @@ function showCharaPick() {
     };
     row.append(pick, off); return row;
   }));
-  for (const b of document.querySelectorAll('[data-outfit]')) lightUp(b, b.dataset.outfit === outfitPick());
   for (const b of document.querySelectorAll('[data-minion]')) lightUp(b, b.dataset.minion === minionPick());
 }
 /** The move animation for a step `moved` at `speed`: in Standard, backing up and strafing have their own. */
@@ -4645,6 +4800,17 @@ function playAnim(name, fade = 0.2) {
   chara.cur = name;
 }
 const _head = new THREE.Vector3(), _back = new THREE.Vector3();
+/** Your character at `feet`, moved on by `dt`: its animation, a blink every few seconds over whatever the body plays (it
+ *  moves only the eyelids), and its look at the selected item. */
+function poseCharacter(dt, feet) {
+  if ((chara.blinkIn = (chara.blinkIn ?? 2) - dt) <= 0 && chara.actions.blink) {
+    chara.actions.blink.reset().play(); chara.blinkIn = 2.5 + Math.random() * 3.5;
+  }
+  lookRestore();
+  chara.mixer.update(dt);
+  chara.root.position.copy(feet); chara.root.rotation.y = chara.yaw;
+  lookAtSelected(dt);
+}
 function thirdPerson(dt) {
   if (view !== 'third' || !chara.root) return;
   // Movement since the last frame says which way to face and which animation to play.
@@ -4672,14 +4838,7 @@ function thirdPerson(dt) {
     if (speed > 0.3) playAnim(moveAnim(moved, speed), 0.2);
     else if (chara.landing <= 0) playAnim(player.turning > 0 ? 'turnLeft' : player.turning < 0 ? 'turnRight' : 'idle', 0.25);
   }
-  // A blink every few seconds, over whatever the body plays (it moves only the eyelids).
-  if ((chara.blinkIn = (chara.blinkIn ?? 2) - dt) <= 0 && chara.actions.blink) {
-    chara.actions.blink.reset().play(); chara.blinkIn = 2.5 + Math.random() * 3.5;
-  }
-  lookRestore();
-  chara.mixer.update(dt);
-  chara.root.position.copy(player.feet); chara.root.rotation.y = chara.yaw;
-  lookAtSelected(dt);
+  poseCharacter(dt, player.feet);
   // Camera behind the head, pulled in where a wall is in the way.
   _head.copy(player.feet); _head.y = player.viewY + viewUp();  // smoothed on stairs, like the first-person view
   cam.getWorldDirection(_back).negate();
@@ -4747,6 +4906,352 @@ function lookAtSelected(dt) {
   lookTurn(L.head, L.hp * 0.6, L.hy * 0.6);
   for (const e of L.eyes) lookTurn(e, L.ep, L.ey);
 }
+// ---------- Outfits: the ready-made ones, and your own from the game's gear ----------
+// Your own are kept in this browser: {id, name, gear}, gear as everywhere: [item id, first dye, second dye] per piece
+// (that, not the name, is what friends get). Picked as `own:` and the id.
+function savedOutfits() {
+  try {
+    return JSON.parse(localStorage.getItem('ownOutfits') ?? '[]').filter(o => o && typeof o.id === 'string' && typeof o.name === 'string')
+      .map(o => ({id: o.id, name: o.name, gear: cleanGear(o.gear)}));
+  } catch { return []; }
+}
+function saveOutfits() {
+  let ok = true;
+  try { localStorage.setItem('ownOutfits', JSON.stringify(ownOutfits)); } catch (e) { console.warn(e); ok = false; }
+  for (const n of document.querySelectorAll('.fit-full')) n.textContent = ok ? '' : "This browser's storage for PlotPlanner is full: your latest changes to the outfits aren't saved.";
+  return ok;
+}
+// (Changed in another tab: shown here too; an outfit deleted there while it's being made here closes.)
+addEventListener('storage', e => {
+  if (e.key !== 'ownOutfits') return;
+  ownOutfits = savedOutfits();
+  if (fit.on && !fitOutfit()) closeFit();
+  if (fit.on && document.activeElement !== $('fitName')) $('fitName').value = fitOutfit().name;
+  charaChanged(); showCharaPick(); fitAgain();
+});
+
+/** The game's gear by item (gear.js gearList), read when the outfits are first looked at. */
+let gearBook = null, gearJob = null;
+function loadGear() {
+  return gearJob ??= (async () => {
+    while (!game) await new Promise(r => setTimeout(r, 200));
+    const list = (await game.gear()).map(([id, name, icon, slot, dyes, wearers, covers, look, set]) => ({id, name, icon, slot, dyes, wearers, covers, look, set, find: name.toLowerCase()}));
+    gearBook = {list, by: new Map(list.map(p => [p.id, p]))};
+  })().catch(e => { gearJob = null; throw e; });
+}
+/** The pieces of `gear` as the game's list has them, on your character: [{p, dyes, entry}] (what it can't wear left out). */
+function wornPieces(gear, customize = charaSpec().customize) {
+  return gear.flatMap(entry => { const p = gearBook?.by.get(entry[0]); return p && canWear(p.wearers, customize) ? [{p, dyes: [entry[1] || 0, entry[2] || 0].slice(0, p.dyes), entry}] : []; });
+}
+
+let outfitsShown = '';
+/** The outfits in Settings: yours first, the one worn lit up. */
+function showOutfits() {
+  const box = $('outfits'), {customize} = charaSpec(), pick = outfitPick();
+  const rows = [...ownOutfits.map(o => [OWN + o.id, o.name, o.gear]), ...Object.entries(OUTFITS).map(([key, o]) => [key, !customize[1] && o.menName || o.name, outfitGear(key, customize)])];
+  const now = JSON.stringify([rows, customize[0], customize[1], !!gearBook]);
+  if (now !== outfitsShown) {
+    outfitsShown = now; box.textContent = '';
+    const cap = text => box.append(Object.assign(document.createElement('div'), {className: 'cap', textContent: text}));
+    rows.forEach(([key, name, gear], i) => {
+      if (ownOutfits.length && (i === 0 || i === ownOutfits.length)) cap(i ? 'Ready-made' : 'Your outfits');
+      const row = document.createElement('div'), b = document.createElement('button'), ics = document.createElement('span');
+      const pieces = wornPieces(gear, customize).sort((x, y) => x.p.slot - y.p.slot);
+      b.className = 'btn btn-tool btn-sm'; b.dataset.outfit = key; b.title = pieces.map(x => x.p.name).join(', ');
+      ics.className = 'ics'; ics.append(...pieces.map(x => iconImg(x.p.icon, '', gearSeen)));
+      b.append(Object.assign(document.createElement('span'), {className: 'nm', textContent: name}), ics);
+      b.onclick = e => { if (e.detail) b.blur(); pickOutfit(key); charaChanged(); showCharaPick(); };
+      row.append(b);
+      if (i < ownOutfits.length) {
+        const edit = document.createElement('button'); edit.className = 'btn btn-tool btn-sm'; edit.title = `Change ${name}`; edit.ariaLabel = edit.title;
+        edit.innerHTML = '<i class="fa-solid fa-pen"></i>'; edit.onclick = () => openFit(key.slice(OWN.length)); row.append(edit);
+      }
+      box.append(row);
+    });
+  }
+  for (const b of box.querySelectorAll('[data-outfit]')) lightUp(b, b.dataset.outfit === pick);
+}
+/** The Character tab is open: its icons need the gear list. */
+function outfitsOpen() { if (!gearBook) loadGear().then(showOutfits).catch(e => console.warn('gear', e)); }
+
+// ---------- Making an outfit: one of your own, open in the Settings panel ----------
+// Every change is worn and kept at once. The camera stays as it is: walking, you see your character as always; flying, it
+// stands in front of you meanwhile (standStep).
+const FIT_SLOTS = [['Head', 'head'], ['Body', 'body'], ['Hands', 'hand'], ['Legs', 'leg'], ['Feet', 'foot']];
+const OLD_GEAR = /^(Dated|Weathered|Antiquated|Replica|Aetherial|Shabby|Altered) /;  // of pieces that look the same, the others' names are shown first
+const gearSeen = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { gearSeen.unobserve(e.target); showIcon(e.target); } }, {rootMargin: '200px'});
+const slotIcons = [];  // the open outfit's icons, by slot
+function pickOutfit(key) { try { localStorage.setItem('outfit', key); } catch (e) { console.warn(e); } }  // (storage full: not after a reload)
+const fitOutfit = () => ownOutfits.find(o => o.id === fit.id);
+const tidyPiece = (id, dyes) => cleanGear([[id, ...dyes]])[0];
+/** The open outfit and the gear list shown afresh: another character, or the game's gear just read. */
+function fitAgain() { if (fit.on) { fit.listed = null; showFit(); } }
+
+function makeOutfit() {
+  // A copy of what your character wears, without what it can't wear (the list says; without it, as it is).
+  const spec = charaSpec(), gear = gearBook ? wornPieces(spec.gear, spec.customize).map(x => x.entry) : spec.gear;
+  const names = new Set(ownOutfits.map(o => o.name));
+  let n = 1, name = 'My outfit';
+  while (names.has(name)) name = `My outfit ${++n}`;
+  const id = Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+  ownOutfits = [...savedOutfits(), {id, name, gear: structuredClone(gear)}];
+  if (!saveOutfits()) { ownOutfits = savedOutfits(); showOutfits(); return; }
+  openFit(id, localStorage.getItem('outfit') ?? '');
+}
+/** Opens one of your outfits; `fresh`: just made, and what was picked before ('' for nothing). */
+function openFit(id, fresh = null) {
+  const o = ownOutfits.find(x => x.id === id);
+  if (!o) return;
+  if (pv.on) closePreview();
+  Object.assign(fit, {on: true, id, slot: 1, dye: 0, past: [], later: [], from: stepCount, listed: null, inPanel: true, fresh, first: JSON.stringify(o), stand: undefined});
+  pickOutfit(OWN + id);
+  $('settings').classList.add('fitting'); $('fit').hidden = false; $('fitAsk').hidden = true; $('fitTop').hidden = false;
+  $('fitName').value = o.name; $('fitFind').value = '';
+  charaChanged(); needCharacter(); showCharacter();
+  showFit();
+  loadGear().then(() => { showOutfits(); fitAgain(); })
+    .catch(e => { console.warn('gear', e); $('fitList').replaceChildren(Object.assign(document.createElement('p'), {className: 'set-note', textContent: `Couldn't read the game's gear: ${e.message}`})); });
+}
+function closeFit() {
+  if (!fit.on) return;
+  fitRename();
+  if (fitOutfit()) pickOutfit(OWN + fit.id);  // (another tab may have picked one meanwhile)
+  dropUntouched();
+  fit.on = false;
+  $('settings').classList.remove('fitting'); $('fit').hidden = true;
+  showCharacter();
+  if (tellTimer) tellFriends();  // now, not in a moment
+  charaChanged(); showCharaPick();
+  $('outfits').querySelector('.on')?.scrollIntoView({block: 'nearest'});
+}
+/** A new outfit left as it was made isn't kept. */
+function dropUntouched() { if (fit.on && fit.fresh !== null && JSON.stringify(fitOutfit()) === fit.first) dropOutfit(fit.id, fit.fresh); }
+addEventListener('pagehide', e => { if (!e.persisted) dropUntouched(); });
+/** An outfit deleted; worn until now, `then` is picked instead ('' for your character's own). */
+function dropOutfit(id, then = '') {
+  ownOutfits = savedOutfits().filter(o => o.id !== id); saveOutfits();
+  if (localStorage.getItem('outfit') !== OWN + id) return;
+  if (then) pickOutfit(then); else localStorage.removeItem('outfit');
+}
+/** The outfit's pieces changed (a list of [item, dye, dye]): kept, worn and shown. (`kept`, `at`: see fitUndo.) */
+function fitChange(gear, kept = null, at = ++stepCount) {
+  const o = fitOutfit();
+  if (!o) return closeFit();
+  if (JSON.stringify(gear) === JSON.stringify(o.gear)) return;
+  if (!kept) { kept = fit.past; fit.later = []; }
+  kept.push({gear: o.gear, at}); if (kept.length > 100) kept.shift();
+  if (!walking && fit.stand && !standSeen(fit.stand.feet)) fit.stand = undefined;  // flown away from: somewhere in view again
+  o.gear = gear; saveOutfits(); charaChanged(); showFit();
+}
+/** A step back (from `past`, kept in `later`), or forward again. */
+function fitUndo(from = fit.past, to = fit.later) {
+  if (!from.length) return;
+  const {gear, at} = from.pop();
+  fitChange(gear, to, at);
+  if (!fitDyes()) fitGearList();
+}
+/** Wear `p` (a piece of the gear list), or nothing in the open slot. What covers that slot comes off. */
+function fitWear(p) {
+  const all = fitOutfit()?.gear ?? [], bySlot = e => gearBook.by.get(e[0]), slot = p?.slot ?? fit.slot;
+  const gear = all.filter(e => { const x = bySlot(e); return x && x.slot !== slot && !(p && x.covers >> slot & 1); });
+  if (p) gear.push([p.id]);
+  fitChange(gear.sort((a, b) => bySlot(a).slot - bySlot(b).slot));
+}
+/** The slots: what is in each, and its dyes. */
+function showFit() {
+  const o = fitOutfit();
+  if (!o) return;
+  const box = $('fitSlots'), focus = [...box.querySelectorAll('button')].indexOf(document.activeElement);
+  const all = o.gear.map(entry => ({entry, p: gearBook?.by.get(entry[0])})).filter(x => x.p), who = charaSpec().customize;
+  const hidden = coveredSlots(all.filter(x => canWear(x.p.wearers, who)).map(x => x.p));
+  box.replaceChildren(...FIT_SLOTS.map(([label], slot) => {
+    const row = document.createElement('div'), b = document.createElement('button'), text = document.createElement('span');
+    const x = all.find(x => x.p.slot === slot), over = hidden.get(slot), cant = x && !canWear(x.p.wearers, who);
+    b.className = 'slot'; b.setAttribute('aria-pressed', slot === fit.slot); row.classList.toggle('on', slot === fit.slot); row.classList.toggle('off', !!(over || cant));
+    const b1 = document.createElement('b'), small = document.createElement('small');
+    b1.textContent = x?.p.name ?? (gearBook ? 'Nothing' : '…'); b1.title = x?.p.name ?? ''; small.textContent = over ? `${label}: covered by ${over.name}` : cant ? `${label}: your character can't wear this piece` : label;
+    text.append(b1, small);
+    if (x && slotIcons[slot]?.dataset.icon !== String(x.p.icon)) slotIcons[slot] = iconImg(x.p.icon, '', gearSeen);  // (the same picture kept: a new one blinked)
+    b.append(x ? slotIcons[slot] : Object.assign(document.createElement('span'), {className: 'no', innerHTML: '<i class="fa-solid fa-plus"></i>'}), text);
+    b.onclick = () => { fit.slot = slot; fit.dye = 0; fit.listed = null; $('fitFind').value = ''; showFit(); };
+    row.append(b);
+    for (let n = 1; n <= (x && !cant && !over ? x.p.dyes : 0); n++) {
+      const stain = stainList.find(s => s.id === x.entry[n]), d = document.createElement('button'), dot = document.createElement('i');
+      const which = x.p.dyes > 1 ? n === 1 ? 'First dye' : 'Second dye' : 'Dye', mine = slot === fit.slot && fit.dye === n;
+      d.className = 'dye' + (mine ? ' on' : ''); d.title = `${which}: ${stain?.name ?? 'none'}`; d.ariaLabel = `${label}, ${d.title}`; d.setAttribute('aria-pressed', mine);
+      if (stain) dot.style.background = '#' + stain.color; else dot.className = 'none';
+      d.append(dot); d.onclick = () => { fit.slot = slot; fit.dye = mine ? 0 : n; showFit(); };
+      row.append(d);
+    }
+    return row;
+  }));
+  if (focus >= 0) box.querySelectorAll('button')[focus]?.focus();
+  $('fitUndo').disabled = !fit.past.length;
+  fitDyes();
+  for (const r of $('fitList').children) if (r.matches('button')) lightUp(r, r.dataset.look === String(all.find(x => x.p.slot === fit.slot)?.p.look ?? ''));
+}
+/** The dyes in place of the gear, while a dye of the open slot's piece is being picked: whether they are. Else the gear for
+ *  that slot. */
+function fitDyes() {
+  const x = wornPieces(fitOutfit()?.gear ?? []).find(x => x.p.slot === fit.slot), open = fit.dye > 0 && fit.dye <= (x?.p.dyes ?? 0);
+  if (!open) fit.dye = 0;
+  $('fitDyes').hidden = !open; $('fitFind').hidden = $('fitList').hidden = open;
+  if (!open) { if (fit.listed !== fit.slot) fitGearList(); return false; }
+  const now = x.dyes[fit.dye - 1], set = id => {
+    const d = [...x.dyes]; d[fit.dye - 1] = id;
+    fitChange(fitOutfit().gear.map(e => e === x.entry ? tidyPiece(x.p.id, d) : e));
+  };
+  $('fitDyeHead').querySelector('b').textContent = stainList.find(s => s.id === now)?.name ?? 'No dye';
+  $('fitDyeHead').querySelector('small').textContent = `${x.p.dyes > 1 ? fit.dye === 1 ? 'First dye' : 'Second dye' : 'Dye'} of the ${x.p.name}`;
+  $('fitUndye').disabled = !now; $('fitUndye').onclick = e => { if (e.detail) e.currentTarget.blur(); set(0); };
+  const box = $('fitSwatches');
+  if (box.children.length !== stainList.length) box.replaceChildren(...stainList.map(s => {
+    const b = document.createElement('button'); b.style.background = '#' + s.color; b.title = b.ariaLabel = s.name; b.dataset.stain = s.id; return b;
+  }));
+  for (const b of box.children) { lightUp(b, +b.dataset.stain === now); b.onclick = () => set(+b.dataset.stain); }
+  return true;
+}
+const FIT_PAGE = 150;  // rows drawn at once; more as the list is scrolled
+/** The gear for the open slot that your character can wear, newest first, a row for each look. */
+function fitGearList() {
+  const box = $('fitList'), words = $('fitFind').value.trim().toLowerCase().split(/\s+/).filter(Boolean), {customize} = charaSpec();
+  fit.listed = fit.slot;
+  $('fitFind').placeholder = `Search the game's ${FIT_SLOTS[fit.slot][1]} gear`;
+  box.scrollTop = 0; box.onscroll = null;
+  if (!gearBook) { box.replaceChildren(Object.assign(document.createElement('p'), {className: 'set-note', textContent: "Reading the game's gear…"})); return; }
+  const at = new Map(), now = (fitOutfit()?.gear ?? []).map(e => gearBook.by.get(e[0])).find(p => p?.slot === fit.slot);
+  let list = [];
+  for (const p of gearBook.list) {
+    if (p.slot !== fit.slot || !canWear(p.wearers, customize) || !words.every(w => p.find.includes(w))) continue;
+    const i = at.get(p.look);
+    if (i === undefined) { at.set(p.look, list.length); list.push(p); } else if (OLD_GEAR.test(list[i].name) && !OLD_GEAR.test(p.name)) list[i] = p;
+  }
+  if (now && !words.length) list = [now, ...list.filter(p => p.look !== now.look)];  // the one worn first
+  const row = (p, text, icon) => {
+    const b = document.createElement('button'); b.dataset.look = p ? p.look : '';
+    b.append(icon, Object.assign(document.createElement('span'), {textContent: text})); b.title = p ? text : '';
+    lightUp(b, p ? p.look === now?.look : !now);
+    b.onclick = () => { const worn = fitOutfit()?.gear.map(e => gearBook.by.get(e[0])).find(x => x?.slot === fit.slot); if (p ? worn?.look !== p.look : worn) fitWear(p); };
+    return b;
+  };
+  box.replaceChildren();
+  if (!words.length) box.append(row(null, 'Nothing', Object.assign(document.createElement('span'), {className: 'no'})));
+  else if (!list.length) box.append(Object.assign(document.createElement('p'), {className: 'set-note', textContent: `No ${FIT_SLOTS[fit.slot][1]} gear with that name that your character can wear.`}));
+  let shown = 0;
+  const more = () => { box.append(...list.slice(shown, shown + FIT_PAGE).map(p => row(p, p.name, iconImg(p.icon, '', gearSeen)))); shown += FIT_PAGE; };
+  more();
+  box.onscroll = () => { if (shown < list.length && box.scrollTop + box.clientHeight > box.scrollHeight - 600) more(); };
+}
+/** A random outfit: a body piece, mostly with the rest of its set, dyed alike every other time. */
+function fitSurprise() {
+  if (!gearBook) return;
+  const who = charaSpec().customize, any = a => a[Math.floor(Math.random() * a.length)], gear = [];
+  const all = gearBook.list.filter(p => canWear(p.wearers, who) && !OLD_GEAR.test(p.name) && !p.name.startsWith("The Emperor's New")), of = s => all.filter(p => p.slot === s);
+  const dyes = Math.random() < 0.5 ? [any(stainList).id, any(stainList).id] : [0, 0], body = any(of(1));
+  let covers = body.covers;
+  gear.push(body);
+  for (const s of [3, 4, 2, 0]) {  // legs before feet: some cover them
+    if (covers >> s & 1 || s === 0 && Math.random() < 0.35) continue;
+    const list = of(s).filter(p => !(p.covers & 0b10)), set = list.filter(p => p.set === body.set), p = any(set.length && Math.random() < 0.8 ? set : list);
+    gear.push(p); covers |= p.covers;
+  }
+  fitChange(gear.sort((a, b) => a.slot - b.slot).map(p => tidyPiece(p.id, dyes.slice(0, p.dyes))));
+  if (!fitDyes()) fitGearList();
+}
+/** Where your character stands while you fly and make an outfit: on the floor in front of the camera, which stays as it
+ *  is, turned to it. Of some fifty spots the one best seen from head to feet between the panels, as near as that fits;
+ *  where the camera looks at no floor (the ceiling, a wall close by), one beside it. {feet, yaw, shell}. */
+function standSpot() {
+  cam.updateMatrixWorld();
+  const tall = chara.size.top, fits = tall * 0.67 / Math.tan(D2R(cam.fov) / 2), from = cam.position, box = houseBounds();
+  const look = cam.getWorldDirection(new THREE.Vector3()), dir = new THREE.Vector3(), at = new THREE.Vector3(), spots = [];
+  const under = box ? box.max.y - 2.3 : Infinity;  // (from above the house: its floors, not its ceiling)
+  const spot = (turn, far) => spots.push(new THREE.Vector3(-Math.sin(fly.yaw + turn), 0, -Math.cos(fly.yaw + turn)).multiplyScalar(far * fits).add(from));
+  for (const far of [1, 0.8, 1.25, 1.6, 2.2, 3, 4.5]) for (const turn of [0, 0.2, -0.2, 0.4, -0.4]) spot(turn, far);
+  const ahead = castFirst(from, look, 40);
+  if (ahead) spots.push(from.clone().addScaledVector(look, Math.max(0, ahead.dist - 0.4)));  // where it looks
+  for (const turn of [0.9, -0.9, 1.6, -1.6, 2.4, -2.4, Math.PI]) for (const far of [1, 0.6]) spot(turn, far);
+  const free = freeView(), midX = (free.x0 + free.x1) / 2, midY = (free.y0 + free.y1) / 2;
+  let best = null, most = -1;
+  for (const p of spots) {
+    const floor = castFirst(p.setY(Math.min(p.y, under)), DOWN, 60);
+    if (!floor || box && !box.containsPoint(floor.point)) continue;
+    const feet = floor.point, far = Math.hypot(feet.x - from.x, feet.z - from.z);
+    let good = 0;
+    for (const [h, share] of [[0.05, 0.15], [0.3, 0.15], [0.55, 0.2], [0.75, 0.2], [0.94, 0.3]]) {
+      at.copy(feet).y += h * tall;
+      const clear = !castFirst(from, dir.subVectors(at, from).normalize(), at.distanceTo(from) - 0.1, 0.05);
+      at.project(cam);
+      const seen = at.x > free.x0 + 0.1 && at.x < free.x1 - 0.1 && at.y > free.y0 && at.y < free.y1 && at.z < 1;
+      good += share * (clear ? seen ? 1 : 0.1 : seen ? 0.05 : 0);
+    }
+    at.copy(feet).y += tall * 0.55; at.project(cam);
+    good *= Math.min(1, fits / Math.max(far, 0.1)) ** 0.3 * (1 - 0.4 * Math.min(1, Math.hypot(at.x - midX, at.y - midY)));  // further off, smaller; and rather in the middle
+    if (good <= most) continue;
+    // Not on a table or a bed (a floor put in over the room's is one), not in the furniture, nor under something too low,
+    // nor on a stool or at an edge.
+    if (!floorMeshes.has(floor.obj) && (castFirst(feet, DOWN, 2, 0.05, null, floorMeshes)?.dist ?? 0) > 0.2) good *= 0.5;
+    const round = (up, test) => [0, 1, 2, 3].some(n => test(at.copy(feet).setY(feet.y + up), dir.set(Math.sin(n * Math.PI / 2), 0, Math.cos(n * Math.PI / 2))));
+    if (castFirst(at.copy(feet).setY(feet.y + 0.1), UP, tall)) good *= 0.5;
+    for (const up of [0.35, 0.75]) if (round(up * tall, (a, d) => castFirst(a, d, 0.28))) good *= 0.7;
+    if (round(0.3, (a, d) => !castFirst(a.addScaledVector(d, 0.4), DOWN, 0.5))) good *= 0.6;
+    if (besideFriend(feet, fly.yaw).lengthSq()) good *= 0.5;
+    if (good > most) { most = good; best = feet; }
+  }
+  // No floor anywhere near (no house yet, or far outside it): in the air, where the camera looks.
+  best ??= from.clone().addScaledVector(look, fits).add(at.set(0, -tall * 0.5, 0));
+  return {feet: best, yaw: Math.atan2(from.x - best.x, from.z - best.z), shell};
+}
+/** The part of the picture between the panels, -1 to 1 as the camera has it. */
+function freeView() {
+  const x = px => px / innerWidth * 2 - 1, y = px => 1 - px / innerHeight * 2, edge = id => $(id).getBoundingClientRect();
+  const free = {x0: x(edge('side').right), x1: x(edge('settings').left), y0: y(edge('foot').top), y1: y(edge('top').bottom)};
+  return free.x1 - free.x0 < 0.4 ? {...free, x0: -1, x1: 1} : free;
+}
+/** Whether your character's face, chest or knees can be seen from here, standing at `feet`. */
+function standSeen(feet) {
+  cam.updateMatrixWorld();
+  const free = freeView(), from = cam.position, at = new THREE.Vector3(), dir = new THREE.Vector3();
+  return [0.94, 0.7, 0.3].some(h => {
+    at.copy(feet).y += h * chara.size.top;
+    const clear = !castFirst(from, dir.subVectors(at, from).normalize(), at.distanceTo(from) - 0.1, 0.05);
+    at.project(cam);
+    return clear && at.x > free.x0 && at.x < free.x1 && at.y > free.y0 && at.y < free.y1 && at.z < 1;
+  });
+}
+/** Flying while you make an outfit: your character stands there, in the outfit (walking, it's you as always). */
+function standStep(dt) {
+  if (!chara.root) return;
+  if (fit.stand?.shell !== shell) fit.stand = standSpot();
+  const {feet, yaw} = fit.stand, up = cam.position.y - feet.y;
+  chara.yaw = yaw; playAnim('idle', 0.25);
+  poseCharacter(dt, feet);
+  chara.root.visible = inView(feet) && (Math.hypot(cam.position.x - feet.x, cam.position.z - feet.z) > 0.4 || up < 0 || up > chara.size.top + 0.2);  // not with the camera inside it
+}
+$('fitNew').onclick = e => { e.currentTarget.blur(); makeOutfit(); };
+$('fitBack').onclick = $('fitDone').onclick = () => closeFit();
+$('fitUndo').onclick = e => { if (e.detail) e.currentTarget.blur(); fitUndo(); };
+$('fitRandom').onclick = e => { if (e.detail) e.currentTarget.blur(); fitSurprise(); };
+$('fitFind').oninput = () => fitGearList();
+function fitRename() {
+  const o = fitOutfit(), name = $('fitName').value.trim();
+  if (o && name && name !== o.name) { o.name = name; saveOutfits(); }
+  if (o) $('fitName').value = o.name;
+}
+$('fitName').onchange = fitRename;
+$('fitName').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+$('fitDel').onclick = () => {
+  $('fitAsk').querySelector('span').textContent = `Delete “${fitOutfit()?.name ?? ''}”?`;
+  $('fitTop').hidden = true; $('fitAsk').hidden = false; $('fitDelNo').focus();
+};
+$('fitDelNo').onclick = () => { $('fitAsk').hidden = true; $('fitTop').hidden = false; $('fitDel').focus(); };
+$('fitDelYes').onclick = () => { dropOutfit(fit.id, fit.fresh ?? ''); closeFit(); };
+$('fitList').addEventListener('keydown', e => {  // the arrow keys try on the next or the last one
+  const step = {ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling'}[e.code], to = step && e.target.closest('button')?.[step];
+  if (!step) return;
+  e.preventDefault(); e.stopPropagation();
+  if (to?.matches('button')) { to.focus(); to.click(); }
+});
 $('view1').onclick = e => { e.currentTarget.blur(); setView('first'); };
 $('view3').onclick = e => { e.currentTarget.blur(); setView('third'); };
 function setMoveType(t) {
@@ -4757,7 +5262,6 @@ function setMoveType(t) {
 }
 setMoveType(moveType);
 for (const b of document.querySelectorAll('[data-chara]')) b.onclick = () => { b.blur(); pickChara(b.dataset.chara); };
-for (const b of document.querySelectorAll('[data-outfit]')) b.onclick = () => { b.blur(); localStorage.setItem('outfit', b.dataset.outfit); charaChanged(); };
 for (const b of document.querySelectorAll('[data-minion]'))
   b.onclick = () => { b.blur(); localStorage.setItem('minion', b.dataset.minion); showCharaPick(); together?.charaChanged(); };
 showCharaPick();
@@ -4802,6 +5306,7 @@ tc.setSpace('world'); tc.size = 0.8;
 scene.add(tc.getHelper());
 let sel = null, gizmoUsed = false, snapOn = localStorage.getItem('snap') === '1';
 const SNAP_MOVE = 0.1, SNAP_TURN = THREE.MathUtils.degToRad(15);
+let stepCount = 0;  // counts every step, the house's and the open outfit's: which was last
 const undoStack = [], redoStack = [], dirty = new Set();  // dirty: items whose transform must be written on save
 
 // The selected item is tinted instead of boxed. Floor and wall-mounted items, while Settle is on: red if letting go
@@ -5036,7 +5541,7 @@ for (const id of POS_FIELDS) {
 
 /** Push an undoable action; `touched` are the items whose transforms changed. */
 function record(action, touched = []) {
-  action.items ??= touched;
+  action.items ??= touched; action.at = ++stepCount;
   undoStack.push(action); redoStack.length = 0;
   for (const x of touched) dirty.add(x);
   markEdited();
@@ -5407,6 +5912,7 @@ const pvDyes = new Map();  // catalog item id → dye ("rrggbb") tried on it in 
 const previewHex = it => pvDyes.get(it.f.item) || catalog.get(it.f.item)?.defaultColor;
 function togglePreview() {
   if (pv.on) return closePreview();
+  if (fit.on) showSettings(false);  // (the outfit is kept)
   if (walking) toggleWalk();
   const id = sel?.userData.id;
   pv.back = listMode;
@@ -5592,7 +6098,7 @@ function setTab(tab) {
   for (const b of setTabs) { const on = b.dataset.tab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }
   document.querySelectorAll('#settings .set-pane').forEach(p => { p.hidden = p.dataset.pane !== tab; });
   localStorage.setItem('setTab', tab);
-  if (tab === 'chara') showPicked();
+  if (tab === 'chara') { showPicked(); if (!$('settings').hidden) outfitsOpen(); }
 }
 const setTabs = [...document.querySelectorAll('#setTabs .tab')];
 // Clicked with the mouse (detail is 0 from the keyboard), a tab and the help's line give the keys back to the house.
@@ -5606,8 +6112,9 @@ $('setTabs').onkeydown = e => {  // the arrow keys go through the tabs
 };
 setTab(localStorage.getItem('setTab') ?? 'general');
 function showSettings(open) {
+  if (!open) closeFit();
   $('settings').hidden = !open; $('setBtn').classList.toggle('on', open); $('setBtn').setAttribute('aria-expanded', open);
-  if (open) { showPicked(); together?.showPanel(false); }  // (the Together panel lies in the same place)
+  if (open) { showPicked(); if (localStorage.getItem('setTab') === 'chara') outfitsOpen(); together?.showPanel(false); }  // (the Together panel lies in the same place)
 }
 $('setBtn').onclick = e => {
   const open = $('settings').hidden;
@@ -5619,8 +6126,35 @@ $('setBtn').onclick = e => {
 document.addEventListener('change', e => { if (e.target.matches('.form-check-input, .form-range, .form-select') && !e.target.matches(':focus-visible')) e.target.blur(); });
 // (a slider pressed without moving it, or double-clicked to reset it, sends no change)
 document.addEventListener('click', e => { if (e.target.matches('.form-range') && !e.target.matches(':focus-visible')) e.target.blur(); });
-addEventListener('pointerdown', e => { if (!$('settings').hidden && !$('settings').contains(e.target) && !$('setBtn').contains(e.target)) showSettings(false); }, true);
-addEventListener('keydown', e => { if (e.key === 'Escape' && !$('settings').hidden) { showSettings(false); e.stopImmediatePropagation(); } }, true);
+// (Not while an outfit is made: you turn the view to see it from all sides.)
+addEventListener('pointerdown', e => { fit.inPanel = $('fit').contains(e.target); fit.tabbed = false; if (!$('settings').hidden && !fit.on && !$('settings').contains(e.target) && !$('setBtn').contains(e.target)) showSettings(false); }, true);
+addEventListener('keydown', e => {
+  if (e.code === 'Tab') fit.tabbed = true;  // (not :focus-visible: the first key pressed after a click turns that on)
+  if ($('settings').hidden) return;
+  const typing = e.target.closest?.('input, select, textarea');
+  if (e.key === 'Escape') {
+    if (!fit.on) showSettings(false);
+    else if (typing && !$('fit').contains(typing)) return;  // (the catalog's filter, an item's position: theirs)
+    else if (fit.dye) { fit.dye = 0; showFit(); } else closeFit();
+  } else if (!fit.on || typing || !fitKey(e)) return;
+  e.stopImmediatePropagation();
+}, true);
+/** The keys that are the open outfit's, not the house's: undo and redo, unless the house's step comes first; Delete and
+ *  Backspace while the mouse was last used in the panel (they'd delete the item selected); and Space on a button reached
+ *  with the keyboard (after a click on one it's still the way up, and doesn't press the button again). */
+function fitKey(e) {
+  const focus = $('fit').contains(e.target);
+  if (e.ctrlKey || e.metaKey) {
+    if (e.code !== 'KeyZ' && e.code !== 'KeyY' || !fit.past.length && !fit.later.length) return false;
+    const redo = e.code === 'KeyY' || e.shiftKey, house = (redo ? redoStack : undoStack).at(-1)?.at ?? 0;
+    if (house > (fit.past.at(-1)?.at ?? fit.from) && !(redo && fit.later.at(-1)?.at < house)) return false;  // (what was done to the house before the picker opened stays)
+    e.preventDefault();
+    if (redo) fitUndo(fit.later, fit.past); else fitUndo();
+    return true;
+  }
+  if (e.code === 'Space' && focus) { if (fit.tabbed) return true; e.preventDefault(); return false; }
+  return (e.code === 'Delete' || e.code === 'Backspace') && (focus || fit.inPanel);
+}
 
 // ---------- Effect switch per item: properties.effect "on" or "off" (only when changed; none = as the game starts it) ----------
 /** The item's effects: the nodes of its .avfx parts (marked toggle when the game's switch starts them off). */
@@ -5723,7 +6257,7 @@ window.__v = {get together() { return together; }, markItem, marks, skinPass, gl
   async rebuildCharacter() {
     await startGame(...gameSource);
     for (const name of await caches.keys()) { const c = await caches.open(name); for (const r of await c.keys()) if (r.url.includes('/character/')) await c.delete(r); }
-    charaLooks.clear(); chara.key = null; charaChanged(); await loadCharacter(); return chara.key;
+    await chara.loading; charaLooks.clear(); spareLooks.length = 0; if (chara.root) { undress(chara); chara.root = null; } chara.key = chara.asked = null; charaChanged(); await loadCharacter(); return chara.key;
   }};
 applyLighting();
 const clock = new THREE.Clock();
@@ -5979,7 +6513,7 @@ function drawLampShadows(most = LAMP_SHADOW_TILES) {
   // The house's casters in their depth materials; the rest (characters, effects, what casts no shadow) hidden.
   scene.traverse(o => {
     if (!o.visible) return;
-    if (o === chara.root) { o.visible = false; hidden.push(o); }
+    if (o === chara.root || o === chara.next?.root) { o.visible = false; hidden.push(o); }
     else if (o.isMesh && o.castShadow && !Array.isArray(o.material)) { swapped.push([o, o.material]); o.material = houseDepthMat(o.material); }
     else if (o.isMesh || o.isPoints || o.isLine || o.isSprite) { o.visible = false; hidden.push(o); }
   });
@@ -6348,7 +6882,7 @@ function compileAdded() {
   // hung. They are shown once their textures are sent too (texturesSent).
   const hidden = [];
   // (Marked: a copy made meanwhile, Ctrl+D say, copies the mark with the hidden state, and is shown by its own batch.)
-  for (const o of list) if (o.userData.isItem || o.userData.avatar || o === shell || o === chara.root) o.traverse(m => { if ((m.isMesh || m.isPoints || m.isSprite || m.isLine) && (m.visible || m.userData.waitShown) && !m.userData.vfx) { m.visible = false; m.userData.waitShown = true; hidden.push(m); } });
+  for (const o of list) if (o.userData.isItem || o.userData.avatar || o === shell || o === chara.root || o === chara.next?.root) o.traverse(m => { if ((m.isMesh || m.isPoints || m.isSprite || m.isLine) && (m.visible || m.userData.waitShown) && !m.userData.vfx) { m.visible = false; m.userData.waitShown = true; hidden.push(m); } });
   // three.js counts the lights of both the scene and what it builds for, and these are in the scene already: their
   // lamps would count twice (6 shadow lamps instead of 3), which builds shaders that are never used. The lights are
   // gathered when the call starts, so for that moment they leave the scene (quietly: no events, their parents kept)
@@ -6506,7 +7040,8 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
   if (texQueue.size) texStep(boot.on ? 12 : busy(now) ? 2 : 6);  // every animation frame, idle too: it's a few seconds' work once
   const idle = !busy(now);
   if (idle) {
-    if (now - lastIdleFrame < (together?.standing() || (effectsNear(now) ? 66 : IDLE_STEP))) return;  // (a friend standing in view breathes, a minion beats its wings)
+    const step = together?.standing() || (effectsNear(now) ? 66 : IDLE_STEP);  // (a friend standing in view breathes, a minion beats its wings)
+    if (now - lastIdleFrame < (fit.on && chara.root?.visible ? Math.min(step, 33) : step)) return;  // (and your character, while you make an outfit)
     lastIdleFrame = now;
   }
   if (fps.cap && !idle) {
@@ -6533,7 +7068,8 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
     finally { LAMPS.warmth = warmth; Object.assign(GAME_ROOM_AMB, {on, vamb}); GLOW_NOW.off = false; SHAFT.strength.value = shafts; }
     return;
   }
-  if (walking) { walkStep(dt); thirdPerson(dt); } else flyStep(dt);
+  changeLook();
+  if (walking) { walkStep(dt); if (walking) thirdPerson(dt); } else { flyStep(dt); if (fit.on) standStep(dt); }
   doorsStep(dt); together?.step(Math.min(rawDt, 0.1));  // (a friend standing still breathes at its own pace in the slower frames)
   if (fxOn) { vfxStep(now); waterStep(now); shaftStep(now); }
   lampShadowsStep(now); lampsStep(); shadowsStep(now);
@@ -6654,8 +7190,8 @@ async function buildCharacter(spec) {
 function releaseCharacter(a) {
   a.root.traverse(o => { if (o.isSkinnedMesh) o.skeleton.dispose(); });
   const g = a.look;
-  if (!g || --g.wearers > 0 || a.key === chara.key) return;
-  for (const [key, p] of charaLooks) p.then(x => { if (x === g && !(g.wearers > 0) && charaLooks.get(key) === p && key !== chara.key) freeLook(key, g); }, () => {});
+  if (!g || --g.wearers > 0 || wearing(a.key) || spareLooks.includes(a.key)) return;
+  for (const [key, p] of charaLooks) p.then(x => { if (x === g && !(g.wearers > 0) && charaLooks.get(key) === p && !wearing(key)) freeLook(key, g); }, () => {});
 }
 /** Where you are, for your friends: walking, your feet, turn and animation (in first person, worked out as your
  *  character would play it); flying, your view. */
@@ -6711,7 +7247,7 @@ function inView(p, up = 0.9) {
   _viewS.center.copy(p); _viewS.center.y += up; _viewS.radius = up ? 1.5 : 1.2;
   return _view.intersectsSphere(_viewS);
 }
-together = createTogether({closeSettings: () => showSettings(false), THREE, $, scene, meta, family, charaSpec, minionPick, friendMinion, guestLook, transformOf, houseSnap, houseDiff, housePatch,
+together = createTogether({closeSettings: () => showSettings(false), THREE, $, scene, meta, family, charaSpec, friendLook, minionPick, friendMinion, guestLook, transformOf, houseSnap, houseDiff, housePatch,
   get objs() { return objs; }, get cur() { return cur; }, get sel() { return sel; }, get game() { return game; },
   get gameVersion() { return $('gameVer').textContent; }, get opening() { return opening > 0; },
   starting: () => boot.startup,  // an invite pasted meanwhile waits for the start to finish (it checks then)

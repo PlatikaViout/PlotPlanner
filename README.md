@@ -82,7 +82,8 @@ Walk through the house as your own character from the game, any race, with your 
    so on (on Linux with XIVLauncher: `~/.xlcore/ffxivConfig`, a hidden folder). You can load several and switch between
    them.
 
-The file has your character's appearance but not the gear: pick an outfit in the same tab. First person looks from
+The file has your character's appearance but not the gear: pick an outfit in the same tab, or make your own from the
+game's gear with **Make your own outfit…**, dyes included. First person looks from
 your character's own eye height. Your characters stay in your browser; in Together, your friends see the character you walk
 as, but not the comment you saved with the file.
 
@@ -146,8 +147,8 @@ furniture and houses into glTF models, in web workers. The editor itself (`web/i
 
 - `client.js`, `worker.js`, `folder.js`: talking to the workers, caching, and the game folder as the browser hands it over.
 - `library.js`, `build.js`, `shell.js`, `encode.js`: what the editor asks for, the glTF builder, the house interior, image encoding.
-- `chara.js`, `appearance.js`, `havok.js`, `dye.js`: the characters (body, face, hair, gear, skeleton and animations)
-  and the minions, appearance settings, and dye colours.
+- `chara.js`, `appearance.js`, `havok.js`, `gear.js`, `dye.js`: the characters (body, face, hair, gear, skeleton and
+  animations) and the minions, appearance settings, the gear there is and what worn pieces hide, and dyes.
 - `sqpack.js`, `excel.js`, `mdl.js`, `sgb.js`, `avfx.js`, `textures.js`: game file formats.
 
 `docs/FORMATS.md` documents every file format, sheet column and path used, and what to check after a game patch.

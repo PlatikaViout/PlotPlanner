@@ -3,8 +3,8 @@
 A house editor for Final Fantasy XIV that runs in the browser and opens and saves MakePlace designs.
 
 It gets the furniture and house models, textures and item data straight from your own game installation. The game
-files are only read, never changed. No game files are included in this repository, and nothing is uploaded
-anywhere: everything happens on your computer.
+files are only read, never changed, and they never leave your computer. No game files are included in this repository.
+Your designs stay on your computer too, unless you share one with friends (Together, below).
 
 ![Walk mode: the Miqo'te runs up to a floor cushion that lies out of place, and it is slid back in line and turned to match the others](docs/walk.gif)
 
@@ -30,8 +30,10 @@ it works too.
 - Chrome and Edge remember the folder. Later visits only ask for permission again.
 - Firefox can't keep folder access, so it asks for the folder on every visit.
 
-The first visit reads the item list, which takes a few seconds. Each model is built the first time it is needed
-and then cached in the browser for that game version. After a game patch the cache starts over.
+The first start prepares everything behind a loading screen (the item list, the house, the characters, the lighting),
+which can take up to a minute; later starts take a few seconds. The Graphics settings are on that screen too, to turn
+down on a slower computer. Other models are built the first time they are needed. What is built from the game is
+cached in the browser for that game version; after a game patch the cache starts over.
 
 ## Features
 
@@ -53,10 +55,11 @@ and then cached in the browser for that game version. After a game patch the cac
   you select.
 - **Together.** Edit one house with friends, each in their own browser with their own game folder: send an invite
   link and they're in. You see each other walk around, with name tags, and what the others have selected is outlined
-  in their colour. A dropped connection comes back by itself, with nothing lost. Only the house's layout goes to your
-  friends, never game files, and it goes from your browser straight to theirs (encrypted through a relay where a
-  network doesn't allow that). A free connection service introduces the browsers; an invite code swapped by hand works
-  without it.
+  in their colour. A short drop of the connection mends itself, with nothing lost. Your friends get the house's layout
+  and what they see of you (your name, character, where you are and what you have selected), never game files. It goes
+  from your browser straight to theirs, or encrypted through a relay where a network doesn't allow that. A free
+  connection service introduces the browsers; codes swapped by hand work without it, but need swapping again after a
+  drop.
 - **Preview** catalog items one at a time on a plain stage, with their size, and try dyes on them before placing.
 - **Runs in the browser, on modest PCs too.** No install. Work you haven't saved survives a reload.
 
@@ -64,8 +67,8 @@ and then cached in the browser for that game version. After a game patch the cac
 |---|---|
 | ![The editor: a living room with the House, Lighting and placed-item panels](docs/editor.png) | ![Preview: the Everkeep Platform Bed alone on a plain stage, dyed Ruby Red, with its name and size](docs/preview.png) |
 | The editor, with the game's lighting | Preview, with Ruby Red tried on |
-| ![Together, as the host sees it: Moon in the foreground, her friend Sun across the table with her name over her head, the armchair Sun has selected outlined in her blue, and the Together panel listing who is here](docs/together-host.png) | ![Together, as the friend sees it in her own browser: Sun in the foreground, Moon across the table, and the sofa Moon has selected outlined in Moon's gold](docs/together-friend.png) |
-| Together: Moon's view, with her friend Sun | Sun's view, in her own browser |
+| ![Together, as the host sees it: the sofa Moon is moving in the middle, her friend Sun beside it with her name over her head, the armchair Sun has selected outlined in Sun's blue, and the Together panel listing who is here](docs/together-host.png) | ![Together, as the friend sees it in her own browser: the armchair Sun is moving in the middle, and Moon beside the sofa she has selected, outlined in Moon's gold](docs/together-friend.png) |
+| Together: Moon moves the sofa, her friend Sun the armchair | The same in Sun's browser |
 
 ## Controls
 
@@ -76,7 +79,6 @@ The **Controls** button shows these in the editor too, for the mode you are in.
 | | |
 |---|---|
 | Click | Select an item, then drag the arrows |
-| Double-click | A row in the list: look at it |
 | G / R | Move mode / rotate mode |
 | X / H | Snap / settle on or off |
 | Del, Ctrl+D | Delete, duplicate |
@@ -93,6 +95,7 @@ The **Controls** button shows these in the editor too, for the mode you are in.
 | WASD, E / Space, Q / C | Fly; up; down. Hold Shift to go faster |
 | Left or right mouse button (drag) | Look around |
 | Wheel | Forward and back |
+| Double-click | A row in the Placed list: look at it |
 | F | Walk mode |
 
 **Walking** (Standard movement, the game's default; Settings switches to Legacy, where WASD run the way you
@@ -102,7 +105,7 @@ press, relative to the camera)
 |---|---|
 | W / S, Space | Run forward / back up, jump. Hold Shift to walk |
 | A / D, Q / E | Turn, strafe. With the right mouse button held, A / D strafe too |
-| Right mouse button | Look around; moving while holding it turns her with the camera |
+| Right mouse button | Look around; she turns with the camera while you hold it |
 | Left mouse button (drag) | Look around without turning her; while held, A / D leave the camera still |
 | Left + right mouse button | Run the way the camera faces |
 | Middle mouse button, Num Lock | Autorun on or off (W or S stops it too; Settings can turn these keys off) |
@@ -121,11 +124,11 @@ press, relative to the camera)
 ## How it works
 
 `web/game/` reads the game's archives (SqPack), sheets, models, materials and textures in JavaScript and turns
-furniture and houses into glTF models, in a web worker. The editor itself (`web/index.html`) uses
+furniture and houses into glTF models, in web workers. The editor itself (`web/index.html`) uses
 [three.js](https://threejs.org/). Together (`web/together.js`) connects the browsers directly with WebRTC, through
 [PeerJS](https://peerjs.com/).
 
-- `client.js`, `worker.js`, `folder.js`: talking to the worker, caching, and the game folder as the browser hands it over.
+- `client.js`, `worker.js`, `folder.js`: talking to the workers, caching, and the game folder as the browser hands it over.
 - `library.js`, `build.js`, `shell.js`, `encode.js`: what the editor asks for, the glTF builder, the house interior, image encoding.
 - `chara.js`, `appearance.js`, `havok.js`, `dye.js`: the character (body, face, hair, gear, skeleton and animations),
   appearance settings, and dye colours.
@@ -143,6 +146,8 @@ Licensed under the [GNU General Public License v3.0 or later](LICENSE).
 - [PeerJS](https://peerjs.com/) (MIT)
 - [Bootstrap](https://getbootstrap.com/) (MIT)
 - [Font Awesome Free](https://fontawesome.com/) (icons CC BY 4.0, fonts SIL OFL 1.1, code MIT)
+- The ambient occlusion shaders (in `web/index.html`) follow Intel's [XeGTAO](https://github.com/GameTechDev/XeGTAO)
+  (MIT), as the game's own do.
 - The Havok skeleton and animation readers (`web/game/havok.js`) are based on [physis](https://github.com/redstrate/Physis)'
   Havok code (Inseok Lee, MIT) and [HavokLib](https://github.com/PredatorCZ/HavokLib)'s spline decoder (Lukas Cone, GPL-3.0-or-later).
 - [MakePlace](https://makeplace.app/), whose save format this editor reads and writes. `web/minfloat.json` holds

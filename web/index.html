@@ -1535,7 +1535,7 @@ composer.addPass(skinPass); composer.addPass(sssMix);
 const outputPass = new OutputPass(); outputPass.uniforms.toneAdj = {value: TONE};
 // The windows' light shafts, added to the finished picture (SHAFT_OUT; see Light shafts).
 const shaftTarget = new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, depthBuffer: false});
-const SHAFT_OUT = {map: {value: shaftTarget.texture}, on: {value: 0}};
+const SHAFT_OUT = {map: {value: shaftTarget.texture}, on: {value: 0}, softAO: false};  // softAO: soft effects read the AO's depth this frame
 Object.assign(outputPass.uniforms, {shaftLight: SHAFT_OUT.map, shaftOn: SHAFT_OUT.on});
 {
   const m = outputPass.material, end = m.fragmentShader.lastIndexOf('}');
@@ -1546,14 +1546,15 @@ Object.assign(outputPass.uniforms, {shaftLight: SHAFT_OUT.map, shaftOn: SHAFT_OU
 // They are drawn right after the AO pass (whose depth hides them; see ShaftPass), before the picture: drawShafts.
 // The AO's depth is drawn again whenever the camera or anything in view moves, but not for a character's bones: while
 // the AO is settled with one in view (aoPass.skinned), her idle sway would leave the beam cut out where she stood, so
-// its depth is drawn again for them (drawDepth: shaders already built, the AO's result left as it is). With SSAO off,
-// the soft pass's depth, drawn fresh by the loop (softShafts).
+// its depth is drawn again for them (drawDepth: shaders already built, the AO's result left as it is), and so for the
+// effects' soft edges, which read it too (SHAFT_OUT.softAO, drawViewNow). With SSAO off, the soft pass's depth, drawn
+// fresh by the loop (softShafts).
 class ShaftPass extends Pass {
   constructor() { super(); this.needsSwap = false; }
   render(renderer) {
+    if (aoPass.enabled && aoPass.settled && aoPass.skinned && (SHAFT_OUT.on.value || SHAFT_OUT.softAO)) aoPass.drawDepth(renderer);
     if (!SHAFT_OUT.on.value) return;
     if (!aoPass.enabled) { drawShafts(softTarget.depthTexture, softTarget.width, softTarget.height); return; }
-    if (aoPass.settled && aoPass.skinned) aoPass.drawDepth(renderer);
     drawShafts(aoPass.depthTexture, aoPass.normalRenderTarget.width, aoPass.normalRenderTarget.height);
   }
 }
@@ -2900,11 +2901,21 @@ cam.layers.enable(VFX_LAYER);
 // (Placed items are clones of a model's first copy, sharing its materials; a list of the first copies' meshes found
 // none of them in the house, the pass never ran, and every soft effect, flames and falling water, faded to nothing.)
 let frameNo = 0, fxDrawnAt = -10;
+// A skeleton's bone matrices once in a frame of drawView (skelFrame: that frame's number, 0 outside it): three.js makes
+// them in every render that draws the mesh.
+let skelFrame = 0, skelFrames = 0;
+{ const update = THREE.Skeleton.prototype.update;
+  THREE.Skeleton.prototype.update = function () { if (skelFrame && this.madeIn === skelFrame) return; this.madeIn = skelFrame; update.call(this); }; }
 function fxDrawn() { fxDrawnAt = frameNo; }
 const fxInView = () => frameNo - fxDrawnAt <= 2;
+/** The view the soft edges' depth is read with (softPass draws it; with SSAO on, the AO pass's is read instead). */
+function softView() {
+  const size = renderer.getDrawingBufferSize(SOFT.viewSize.value);
+  SOFT.camNear.value = cam.near; SOFT.camFar.value = cam.far;
+  return size;
+}
 function softPass(fresh = false) {  // fresh: drawn now, not up to 15 frames old (the shafts' depth with SSAO off: ShaftPass)
-  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-  SOFT.viewSize.value.copy(size); SOFT.camNear.value = cam.near; SOFT.camFar.value = cam.far;
+  const size = softView();
   const w = Math.max(1, size.x >> 1), h = Math.max(1, size.y >> 1);
   const key = cam.matrixWorld.elements.join() + cam.projectionMatrix.elements.join() + w + h;
   if (!fresh && key === softState.key && ++softState.age < 15) return;  // moved items show within a quarter second
@@ -5925,12 +5936,24 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
 /** One frame of the view, through whichever passes the settings and the scene call for (the loop's, and prepareView's
  *  for each lighting behind the loading screen). */
 function drawView(idle) {
+  // The scene's matrices, and each character's bones, made once for the frame: three.js makes them again in every
+  // render that draws them (her shadow, the AO's normals, the soft depth, the frame itself), the whole house each time,
+  // and her bones' texture sent again each time. With the soft depth below, a third of the frame's processor time.
+  scene.updateMatrixWorld(); scene.matrixWorldAutoUpdate = false; skelFrame = ++skelFrames;
+  try { drawViewNow(idle); } finally { scene.matrixWorldAutoUpdate = true; skelFrame = 0; }
+}
+function drawViewNow(idle) {
   charaShadowStep();
   const skin = lit && !!chara.root?.visible && SSS_KERNEL.ready;  // the skin blur runs in the composer, so it draws with the character in view
   const composed = skin || aoPass.enabled || glarePass.enabled;  // and the ambient occlusion and the glare
   const shafts = shaftsFound(), softShafts = shafts && composed && !aoPass.enabled;  // (their depth: see drawShafts)
-  if ((fxOn && vfxMats.size && fxInView()) || softShafts) softPass(softShafts);
-  SHAFT_OUT.on.value = shafts && composed ? 1 : 0;
+  // The effects' soft edges read the house's depth: with SSAO on, the AO pass's (half size, the opaque meshes with their
+  // cut-outs, as softPass draws it), drawn before the effects whenever anything moved, and for a character's sway too
+  // (SHAFT_OUT.softAO, ShaftPass); else softPass draws it, a second drawing of the whole house.
+  const fx = fxOn && vfxMats.size && fxInView(), aoDepth = aoPass.enabled;
+  if ((fx && !aoDepth) || softShafts) softPass(softShafts); else if (fx) softView();
+  SOFT.sceneDepth.value = aoDepth ? aoPass.depthTexture : softTarget.depthTexture;
+  SHAFT_OUT.on.value = shafts && composed ? 1 : 0; SHAFT_OUT.softAO = !!fx && aoDepth;
   if (composed) {
     skinPass.enabled = sssMix.enabled = skin;
     GAME_AO.on = aoPass.enabled ? 1 : 0; CHARA_MASK.value = 0; aoPass.steps = aoPass.stepsFor(idle);
@@ -5940,7 +5963,7 @@ function drawView(idle) {
     renderer.render(scene, cam);
     if (shafts) shaftsOnScreen();
   }
-  SHAFT_OUT.on.value = 0;
+  SHAFT_OUT.on.value = 0; SHAFT_OUT.softAO = false;
 }
 
 

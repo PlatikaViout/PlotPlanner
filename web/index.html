@@ -1547,29 +1547,230 @@ const outputPass = new OutputPass(); outputPass.uniforms.toneAdj = {value: TONE}
 // The windows' light shafts, added to the finished picture (SHAFT_OUT; see Light shafts).
 const shaftTarget = new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, depthBuffer: false});
 const SHAFT_OUT = {map: {value: shaftTarget.texture}, on: {value: 0}, softAO: false};  // softAO: soft effects read the AO's depth this frame
-Object.assign(outputPass.uniforms, {shaftLight: SHAFT_OUT.map, shaftOn: SHAFT_OUT.on});
+const MARK_OUT = {map: {value: null}, on: {value: 0}};  // what friends have selected (drawMarks)
+Object.assign(outputPass.uniforms, {shaftLight: SHAFT_OUT.map, shaftOn: SHAFT_OUT.on, markMap: MARK_OUT.map, markOn: MARK_OUT.on});
 {
   const m = outputPass.material, end = m.fragmentShader.lastIndexOf('}');
   m.fragmentShader = (m.fragmentShader.slice(0, end) + '\tif ( shaftOn > 0.5 ) gl_FragColor.rgb += texture2D( shaftLight, vUv ).rgb;\n' +
-    m.fragmentShader.slice(end)).replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, shaftLight;\nuniform float shaftOn;');  // (a raw shader: after its precision)
-  if (!m.fragmentShader.includes('shaftLight;')) console.warn('three.js OutputPass changed: no light shafts');
+    '\tif ( markOn > 0.5 ) { vec4 mk = texture2D( markMap, vUv ); gl_FragColor.rgb = gl_FragColor.rgb * ( 1.0 - mk.a ) + mk.rgb; }\n' +
+    m.fragmentShader.slice(end)).replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, shaftLight, markMap;\nuniform float shaftOn, markOn;');  // (a raw shader: after its precision)
+  if (!m.fragmentShader.includes('shaftLight, markMap;')) console.warn('three.js OutputPass changed: no light shafts, no outlines');
 }
 // They are drawn right after the AO pass (whose depth hides them; see ShaftPass), before the picture: drawShafts.
 // The AO's depth is drawn again whenever the camera or anything in view moves, but not for a character's bones: while
 // the AO is settled with one in view (aoPass.skinned), her idle sway would leave the beam cut out where she stood, so
 // its depth is drawn again for them (drawDepth: shaders already built, the AO's result left as it is), and so for the
-// effects' soft edges, which read it too (SHAFT_OUT.softAO, drawViewNow). With SSAO off, the soft pass's depth, drawn
-// fresh by the loop (softShafts).
+// effects' soft edges and the friends' outlines, which read it too (SHAFT_OUT.softAO, MARK_OUT, drawViewNow). With
+// SSAO off, the soft pass's depth, drawn fresh by the loop (softShafts).
 class ShaftPass extends Pass {
   constructor() { super(); this.needsSwap = false; }
   render(renderer) {
-    if (aoPass.enabled && aoPass.settled && aoPass.skinned && (SHAFT_OUT.on.value || SHAFT_OUT.softAO)) aoPass.drawDepth(renderer);
+    if (aoPass.enabled && aoPass.settled && aoPass.skinned && (SHAFT_OUT.on.value || SHAFT_OUT.softAO || MARK_OUT.on.value)) aoPass.drawDepth(renderer);
     if (!SHAFT_OUT.on.value) return;
     if (!aoPass.enabled) { drawShafts(softTarget.depthTexture, softTarget.width, softTarget.height); return; }
     drawShafts(aoPass.depthTexture, aoPass.normalRenderTarget.width, aoPass.normalRenderTarget.height);
   }
 }
 composer.insertPass(new ShaftPass(), composer.passes.indexOf(aoPass) + 1);
+// ---------- What your friends have selected (Together): a line in their colour round what you see of it ----------
+// Each item in two small steps, only while it is in view. Its own shape first (markShape): where you see it, and where
+// something stands in front of it, as the house's depth says: the AO's, or with SSAO off the soft pass's. Then the line
+// round what you see of it, a dark rim outside that (it has to show on white walls too) and a faint glow inside, worked
+// out only in the part of the picture the item is in. They gather in markLine, which the output pass lays over the
+// finished picture: after the tone curve, so the colour is the one beside their name. What you have selected yourself
+// keeps your own glow, with their line round it. Nothing is added to the house, and the items' materials stay as they are.
+const markTarget = more => new THREE.WebGLRenderTarget(1, 1, {depthBuffer: false, ...more});
+const markShape = markTarget({format: THREE.RGFormat}), markLine = markTarget(); MARK_OUT.map.value = markLine.texture;
+const marks = new Map();  // person -> {o, color, name, rgb, label, on, at, kids, stack, box}: see markItem
+const MARK_MAX = 8;       // friends on one item, whose colours take turns along the line
+const MARK = {depth: {value: null}, size: {value: new THREE.Vector2()}, halfPx: {value: new THREE.Vector2()}, lens: {value: new THREE.Vector2()}};
+const MARK_VERT = `precision highp float;
+in vec3 position; in vec2 uv; out vec2 vUv;`;
+/** The shape's material for one of the item's: its sides and its cut-out. (Raw: three.js builds a lit scene's shaders
+ *  for its lights, this one once for all.) */
+const markMats = new Map();
+function markMat(m) {
+  const cut = m.alphaTest > 0 && m.map ? m.map : null, key = `${cut?.uuid ?? ''}|${cut ? m.alphaTest : 0}|${m.side}`;
+  let k = markMats.get(key);
+  if (!k) markMats.set(key, k = new THREE.RawShaderMaterial({glslVersion: THREE.GLSL3, side: m.side, depthTest: false, depthWrite: false,
+    blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+    uniforms: {...MARK, map: {value: cut}, cutAt: {value: m.alphaTest}}, defines: cut ? {CUT: ''} : {}, vertexShader: `${MARK_VERT}
+uniform mat4 modelViewMatrix, projectionMatrix; out float vZ;
+void main() { vUv = uv; vec4 p = modelViewMatrix * vec4( position, 1.0 ); vZ = - p.z; gl_Position = projectionMatrix * p; }`,
+    fragmentShader: `precision highp float; precision highp sampler2D;
+uniform sampler2D depth, map; uniform vec2 size, halfPx, lens; uniform float cutAt;
+in vec2 vUv; in float vZ; out vec4 o;
+void main() {
+	#ifdef CUT
+		if ( texture( map, vUv ).a < cutAt ) discard;
+	#endif
+	// Seen: nothing in front in the depth there, give or take some millimetres (a rug on a rug is a centimetre off). The
+	// depth is half size: the farthest of the four round the pixel, which a flat surface is never behind, and by whose
+	// edges the item's own farther parts don't go missing in dots.
+	vec2 p = gl_FragCoord.xy / size;
+	float d = max( max( texture( depth, p - halfPx ).r, texture( depth, p + halfPx ).r ), max( texture( depth, p + vec2( halfPx.x, - halfPx.y ) ).r, texture( depth, p + vec2( - halfPx.x, halfPx.y ) ).r ) );
+	bool seen = vZ < lens.x * lens.y / ( lens.y - d * ( lens.y - lens.x ) ) + 0.004 + 0.0004 * vZ;
+	o = seen ? vec4( 1.0, 0.0, 0.0, 1.0 ) : vec4( 0.0, 1.0, 0.0, 1.0 );
+}`}));
+  return k;
+}
+// Two rings of 16 samples round each pixel: the line where the nearer touches what is seen of the item, the rim where
+// the wider does. Fainter, and without the rim, where something in front cuts the item off (the cup on their table is
+// not what they selected); none in the narrow gaps between leaves.
+const markQuad = new FullScreenQuad(new THREE.RawShaderMaterial({glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false,
+  blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  uniforms: {shape: {value: markShape.texture}, px: {value: new THREE.Vector2()}, cols: {value: Array.from({length: MARK_MAX}, () => new THREE.Vector3())}, n: {value: 1}, stripe: {value: 20}, glow: {value: new THREE.Vector4()}, cutLine: {value: 0.35}},
+  vertexShader: `${MARK_VERT}
+void main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }`,
+  fragmentShader: `precision highp float; precision highp int;
+uniform sampler2D shape; uniform vec2 px; uniform vec3 cols[ ${MARK_MAX} ]; uniform int n; uniform vec4 glow; uniform float stripe, cutLine; in vec2 vUv; out vec4 o;
+void main() {
+	vec2 e = 0.5 / vec2( textureSize( shape, 0 ) ), c = 0.25 * ( textureLod( shape, vUv + e, 0.0 ).rg + textureLod( shape, vUv - e, 0.0 ).rg
+		+ textureLod( shape, vUv + vec2( e.x, - e.y ), 0.0 ).rg + textureLod( shape, vUv + vec2( - e.x, e.y ), 0.0 ).rg );  // (its edge softened)
+	float near = 0.0, far = 0.0, all = 0.0;
+	if ( c.r < 1.0 ) for ( int i = 0; i < 16; i ++ ) {
+		float a = float( i ) * 0.39269908; vec2 d = vec2( cos( a ), sin( a ) ) * px;
+		near = max( near, textureLod( shape, vUv + d * 2.4, 0.0 ).r );
+		float f = textureLod( shape, vUv + d * 3.9, 0.0 ).r; far = max( far, f ); all += f;
+	}
+	float open = ( 1.0 - c.r ) * ( 1.0 - smoothstep( 0.7, 0.85, all / 16.0 ) );
+	float line = near * open * mix( 1.0, cutLine, c.g ), rim = 0.55 * far * open * ( 1.0 - line ) * ( 1.0 - c.g ), a = line + glow.a * c.r;
+	o = vec4( cols[ n > 1 ? int( mod( ( gl_FragCoord.x + gl_FragCoord.y ) / stripe, float( n ) ) ) : 0 ] * line + glow.rgb * c.r + vec3( 0.03, 0.05, 0.1 ) * rim, a + rim );
+}`}));
+/** A friend (id) has `o` selected: marked in their colour, their name over it (label, a sprite of together.js's, in
+ *  the scene); null: nothing. */
+function markItem(id, o, color, name, label) {
+  const was = marks.get(id);
+  if (was && was.o === o && was.color === color && was.name === name && was.label === label) return;
+  if (was) { marks.delete(id); if (was.label !== label) showMarkLabel(was, false); }
+  if (o) {
+    const c = new THREE.Color(color).getRGB({}, THREE.SRGBColorSpace), m = {o, color, name, label, rgb: new THREE.Vector3(c.r, c.g, c.b), on: null, at: new THREE.Matrix4(), kids: null, box: new THREE.Box3()};
+    marks.set(id, m);
+  } else if (was) showMarkLabel(was, false);
+  if (!marks.size) {  // the pictures given back (a few tens of MB), and the materials with the textures they hold
+    markShape.setSize(1, 1); markLine.setSize(1, 1); markProxies.length = 0;
+    for (const m of markMats.values()) m.dispose(); markMats.clear();
+  }
+  markRows();
+}
+/** The name shown (by compileAdded, if its shader is still on its way) or hidden (and kept so). */
+function showMarkLabel(m, on) {
+  m.on = on; const l = m.label; if (!l) return;
+  if (on) { if (!l.userData.waitShown) l.visible = true; } else { l.visible = false; delete l.userData.waitShown; }
+}
+/** What's marked and in view this frame, into markList: {o, by: its marks, rect: its part of the picture, 0-1}. Their
+ *  names placed over the items as they move (not a removed one: an undo may bring it back). */
+const markList = [], _markVP = new THREE.Matrix4();
+function marksFound() {
+  markList.length = 0;
+  if (!marks.size) return false;
+  cam.updateMatrixWorld(); _markVP.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+  const seen = new Map();
+  for (const m of marks.values()) {
+    const on = !!m.o.parent;
+    if (on !== m.on) showMarkLabel(m, on);
+    if (!on) continue;
+    let kids = 0; for (const c of m.o.children) kids = (kids * 31 + c.id) | 0;  // (a new wallpaper's model, say)
+    const e = seen.get(m.o), stack = e ? e.by.length : 0;
+    if (kids !== m.kids || stack !== m.stack || !m.at.equals(m.o.matrixWorld)) {
+      m.kids = kids; m.stack = stack; m.at.copy(m.o.matrixWorld); itemBounds(m.o, m.box);
+      if (m.label) {
+        m.box.getCenter(m.label.position); m.label.position.y = m.box.max.y + 0.15;
+        m.label.center.set(0.5, 0.5 - 0.8 * stack);  // (two friends on one item: one name above the other)
+        m.label.updateMatrixWorld();
+      }
+    }
+    if (e) { if (stack < MARK_MAX) e.by.push(m); } else seen.set(m.o, {o: m.o, by: [m], rect: null});
+  }
+  for (const e of seen.values()) {
+    const r = aoBoxRect(e.by[0].box, _markVP, cam.near, new THREE.Vector4(1, 1, 0, 0));
+    r.set(Math.max(r.x, 0), Math.max(r.y, 0), Math.min(r.z, 1), Math.min(r.w, 1));
+    if (r.x < r.z && r.y < r.w) { e.rect = r; markList.push(e); }
+  }
+  return markList.length > 0;
+}
+/** What's drawn of an item: not a window's light shaft or an effect, which reach far into the room. */
+const _bb = new THREE.Box3();
+function itemBounds(o, box) {
+  box.makeEmpty();
+  const add = m => { if (m.isMesh && !m.userData.shaft && !m.userData.vfx) { m.geometry.boundingBox ?? m.geometry.computeBoundingBox(); box.union(_bb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); } };
+  o.traverseVisible(add);
+  if (box.isEmpty()) o.traverse(m => { if (m.userData.waitShown) add(m); });  // (hidden until its shaders are ready: as it will be)
+  if (box.isEmpty()) box.setFromObject(o);
+  return box;
+}
+// The shape is drawn with stand-ins for the item's meshes (their geometry and place, the shape's material).
+const markHolder = new THREE.Group(), markProxies = []; markHolder.matrixWorldAutoUpdate = false;
+const _markClear = new THREE.Color();
+function drawMarks(renderer, w, h) {
+  if (markShape.width !== w || markShape.height !== h) { markShape.setSize(w, h); markLine.setSize(w, h); }
+  const target = renderer.getRenderTarget(), ac = renderer.autoClear, ca = renderer.getClearAlpha(), pr = renderer.getPixelRatio();
+  renderer.getClearColor(_markClear); renderer.setClearColor(0x000000, 0); renderer.autoClear = false;
+  const house = aoPass.enabled ? aoPass.normalRenderTarget : softTarget;
+  MARK.depth.value = house.depthTexture; MARK.size.value.set(w, h); MARK.halfPx.value.set(0.5 / house.width, 0.5 / house.height); MARK.lens.value.set(cam.near, cam.far);
+  const u = markQuad.material.uniforms, edge = Math.ceil(4.5 * pr) + 1; u.px.value.set(pr / w, pr / h); u.stripe.value = 20 * pr;
+  try {
+    renderer.setRenderTarget(markLine); renderer.clear(); markShape.scissorTest = markLine.scissorTest = true;
+    for (const {o, by, rect: r} of markList) {
+      const part = (t, by) => {  // the item's part of the picture, `by` pixels wider
+        const x = Math.max(Math.floor(r.x * w) - by, 0), y = Math.max(Math.floor(r.y * h) - by, 0);
+        t.scissor.set(x, y, Math.min(Math.ceil(r.z * w) + by, w) - x, Math.min(Math.ceil(r.w * h) + by, h) - y);
+      };
+      part(markLine, edge); part(markShape, 2 * edge);  // (the line looks that far past its own part: cleared there too)
+      const list = markHolder.children; list.length = 0;
+      o.traverseVisible(m => {
+        if (!m.isMesh || m.userData.shaft || m.userData.vfx) return;
+        const p = markProxies[list.length] ??= Object.assign(new THREE.Mesh(), {frustumCulled: false, matrixAutoUpdate: false, matrixWorldAutoUpdate: false});
+        p.geometry = m.geometry; p.material = Array.isArray(m.material) ? m.material.map(markMat) : markMat(m.material); p.matrixWorld.copy(m.matrixWorld);
+        list.push(p);
+      });
+      renderer.setRenderTarget(markShape); renderer.clear(); renderer.render(markHolder, cam);
+      u.n.value = by.length; u.glow.value.set(0, 0, 0, 0);
+      by.forEach((m, i) => { u.cols.value[i].copy(m.rgb); if (o !== sel) { const g = 0.1 / by.length, v = u.glow.value; v.set(v.x + m.rgb.x * g, v.y + m.rgb.y * g, v.z + m.rgb.z * g, 0.1); } });
+      renderer.setRenderTarget(markLine); markQuad.render(renderer);
+    }
+    // Off the names, which are in the picture already: no line across one.
+    markLine.scissorTest = false; renderer.setRenderTarget(markLine);
+    for (const sp of together?.plates() ?? []) {
+      const own = sp.material;
+      sp.material = sp.userData.off ??= markOff(own.map);
+      try { renderer.render(sp, cam); } finally { sp.material = own; }
+    }
+  } finally {
+    markHolder.children.length = 0; markShape.scissorTest = markLine.scissorTest = false;
+    renderer.setRenderTarget(target); renderer.autoClear = ac; renderer.setClearColor(_markClear, ca);
+  }
+}
+/** Without the composer: straight onto the finished picture. (Through it, flames and glass would change their look
+ *  whenever a friend's item came into view: there they blend before the tone curve, on the screen after it.) */
+const markLay = new FullScreenQuad(new THREE.RawShaderMaterial({glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, uniforms: {map: MARK_OUT.map},
+  blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+  vertexShader: `${MARK_VERT}
+void main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }`,
+  fragmentShader: 'precision highp float; uniform sampler2D map; in vec2 vUv; out vec4 o; void main() { o = texture( map, vUv ); }'}));
+function marksOnScreen() {
+  const {x, y} = renderer.getDrawingBufferSize(MARK.size.value), ac = renderer.autoClear;
+  drawMarks(renderer, x, y); renderer.autoClear = false;
+  try { markLay.render(renderer); } finally { renderer.autoClear = ac; }
+}
+/** A name's own material, taking away what's under it. (Disposed with the name: together.js, removeSprite.) */
+const markOff = map => new THREE.SpriteMaterial({map, depthTest: false, transparent: true, sizeAttenuation: false, toneMapped: false,
+  blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneMinusSrcAlphaFactor});
+/** Their shaders, built behind the loading screen (prepareView); kept in use, so they stay built. */
+let markKept = null;
+function compileMarks() {
+  const g = new THREE.Group(), cut = {alphaTest: 0.5, map: NEUTRAL.white, side: THREE.FrontSide};
+  markKept ??= [...[markMat({side: THREE.FrontSide}), markMat(cut), markQuad.material, markLay.material].map(m => new THREE.Mesh(undefined, m)), new THREE.Sprite(markOff(NEUTRAL.whiteSrgb))];
+  g.children.push(...markKept);
+  markMats.clear();
+  try { renderer.setRenderTarget(markLine); renderer.compile(g, cam); } finally { renderer.setRenderTarget(null); }
+}
+// (After the AO pass, whose depth it reads, and before the picture: as the shafts.)
+class MarkPass extends Pass {
+  constructor() { super(); this.needsSwap = false; }
+  render(renderer, writeBuffer, readBuffer) { if (MARK_OUT.on.value) drawMarks(renderer, Math.floor(readBuffer.width), Math.floor(readBuffer.height)); }
+}
+composer.insertPass(new MarkPass(), composer.passes.indexOf(aoPass) + 2);
 composer.addPass(outputPass);
 // Edge smoothing on the finished picture as well: multisampling smooths only the edges of triangles, so cut-out
 // edges (hair, tails, lace, leaves) stayed jagged. (Alpha to coverage, the other way, speckled the game's hair.)
@@ -3739,6 +3940,7 @@ function doorsStep(dt) {
     const e = open * open * (3 - 2 * open);  // ease in and out
     if (d.kind === 'swing') d.leaf.quaternion.copy(_dq.setFromAxisAngle(UP, e * Math.PI / 2 * d.dir * d.side)).multiply(d.q);
     else d.leaf.position.copy(d.p).setX(d.p.x + e * d.width * 0.95 * d.dir);
+    for (const m of marks.values()) if (m.o === d.item) m.kids = null;  // (a friend's outline round it: its bounds measured again)
   }
 }
 
@@ -4773,6 +4975,7 @@ async function saveEdits(saveAs = false) {
 // ---------- Furniture list: every placed item in save order, items on tables indented under them ----------
 const rowOf = new Map();  // item -> its row in the list
 let listMode = 'placed', catFilter = 0;  // 0 = every category
+const ROW_TIP = 'Click to select, double-click to look at it';
 function renderList() {
   if (listMode === 'catalog') return renderCatalog();
   const box = $('items'), q = $('filter').value.trim().toLowerCase();
@@ -4793,7 +4996,7 @@ function renderList() {
             const d = document.createElement('span'); d.className = 'dye'; d.style.background = '#' + o.userData.color.slice(0, 6); r.append(d);
           }
           r.append(o.userData.name || `item ${o.userData.id}`);
-          r.title = 'Click to select, double-click to look at it';
+          r.title = ROW_TIP;
           r.onclick = () => select(o);
           r.ondblclick = () => focusItem(o);
           if (o === sel) r.classList.add('sel');
@@ -4804,6 +5007,19 @@ function renderList() {
     }
   })(cur.save?.interiorFurniture, 0);
   $('count').textContent = q ? `(${rowOf.size} of ${n})` : `(${n})`;
+  markRows();
+}
+/** What friends have selected: a stripe in their colour down the left of its row. */
+let markedRows = [];
+function markRows() {
+  for (const r of markedRows) { r.style.boxShadow = ''; r.title = ROW_TIP; }
+  markedRows = [];
+  const on = new Map(); for (const m of marks.values()) if (rowOf.has(m.o)) on.set(m.o, [...on.get(m.o) ?? [], m]);
+  for (const [o, by] of on) {
+    const r = rowOf.get(o); markedRows.push(r);
+    r.style.boxShadow = by.map((m, i) => `inset ${4 * (i + 1)}px 0 ${m.color}`).join();
+    r.title = `${by.map(m => m.name).join(' and ')} ${by.length > 1 ? 'have' : 'has'} this selected. ${ROW_TIP}`;
+  }
 }
 function markListSelection() {
   for (const r of $('items').querySelectorAll('.sel')) r.classList.remove('sel');
@@ -5207,7 +5423,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
-window.__v = {get together() { return together; }, skinPass, glarePass, GLARE, GAME_DAY_GLASS, set glareAll(v) { GLARE_ALL = v; applyLighting(); }, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, GAME_ROOM_AMB, setRoomAmb: (on, vamb = on) => { GAME_ROOM_AMB_ON = on; GAME_VAMB_ON = vamb; applyLighting(); }, composer, get shadows() { return shadows; }, get lampShadows() { return lampShadows; }, drawLampShadows, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
+window.__v = {get together() { return together; }, markItem, marks, skinPass, glarePass, GLARE, GAME_DAY_GLASS, set glareAll(v) { GLARE_ALL = v; applyLighting(); }, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, GAME_ROOM_AMB, setRoomAmb: (on, vamb = on) => { GAME_ROOM_AMB_ON = on; GAME_VAMB_ON = vamb; applyLighting(); }, composer, get shadows() { return shadows; }, get lampShadows() { return lampShadows; }, drawLampShadows, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
   prepareView, charaLook, boot, toggleLit, gameLights, glowMats, SHAFT, shaftInView, shaftList, windowMasks, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
   // For testing (the rig calls it before a picture): out of idle, and the AO's 64 frames averaged in the next frame.
   wake() { lastInput = performance.now(); aoPass.burst = 64; },
@@ -5927,6 +6143,7 @@ async function prepareView(spares = []) {
       jobs.push(compileBoth(scene, scene), compilePasses(scene, scene));  // (the passes': else built one by one in the frames below)
       for (const g of spares) jobs.push(compileBoth(g.scene, scene), compilePasses(g.scene, scene));
     });
+    compileMarks();
     await settled(Promise.all([...jobs, shaderWait(() => count() === 0)]));
     t1 = performance.now(); n1 = renderer.info.programs.length;
     // A frame of each, drawn behind the screen, of the whole house: the passes' materials are made for what they draw
@@ -6045,13 +6262,14 @@ function drawViewNow(idle) {
   const skin = lit && !!chara.root?.visible && SSS_KERNEL.ready;  // the skin blur runs in the composer, so it draws with the character in view
   const composed = skin || aoPass.enabled || glarePass.enabled;  // and the ambient occlusion and the glare
   const shafts = shaftsFound(), softShafts = shafts && composed && !aoPass.enabled;  // (their depth: see drawShafts)
+  const marked = marksFound();  // what friends have selected, in view: its outline is laid over the finished picture
   // The effects' soft edges read the house's depth: with SSAO on, the AO pass's (half size, the opaque meshes with their
   // cut-outs, as softPass draws it), drawn before the effects whenever anything moved, and for a character's sway too
   // (SHAFT_OUT.softAO, ShaftPass); else softPass draws it, a second drawing of the whole house.
   const fx = fxOn && vfxMats.size && fxInView(), aoDepth = aoPass.enabled;
-  if ((fx && !aoDepth) || softShafts) softPass(softShafts); else if (fx) softView();
+  if (((fx || marked) && !aoDepth) || softShafts) softPass(softShafts || marked); else if (fx) softView();
   SOFT.sceneDepth.value = aoDepth ? aoPass.depthTexture : softTarget.depthTexture;
-  SHAFT_OUT.on.value = shafts && composed ? 1 : 0; SHAFT_OUT.softAO = !!fx && aoDepth;
+  SHAFT_OUT.on.value = shafts && composed ? 1 : 0; SHAFT_OUT.softAO = !!fx && aoDepth; MARK_OUT.on.value = marked && composed ? 1 : 0;
   if (composed) {
     skinPass.enabled = sssMix.enabled = skin;
     GAME_AO.on = aoPass.enabled ? 1 : 0; CHARA_MASK.value = 0; aoPass.steps = aoPass.stepsFor(idle);
@@ -6060,8 +6278,9 @@ function drawViewNow(idle) {
   } else {
     renderer.render(scene, cam);
     if (shafts) shaftsOnScreen();
+    if (marked) marksOnScreen();
   }
-  SHAFT_OUT.on.value = 0; SHAFT_OUT.softAO = false;
+  SHAFT_OUT.on.value = 0; SHAFT_OUT.softAO = false; MARK_OUT.on.value = 0;
 }
 
 
@@ -6195,7 +6414,6 @@ function inView(p) {
   _viewS.center.copy(p); _viewS.center.y += 0.9; _viewS.radius = 1.2;
   return _view.intersectsSphere(_viewS);
 }
-const _bb = new THREE.Box3();
 together = createTogether({THREE, $, scene, meta, family, charaSpec, charaChanged: () => charaChanged(), transformOf, houseSnap, houseDiff, housePatch,
   get objs() { return objs; }, get cur() { return cur; }, get sel() { return sel; }, get game() { return game; },
   get gameVersion() { return $('gameVer').textContent; }, get opening() { return opening > 0; },
@@ -6223,15 +6441,7 @@ together = createTogether({THREE, $, scene, meta, family, charaSpec, charaChange
   setHouse: snap => { houseRestore(snap); fillHousePanel(); reloadShell(); markEdited(); },
   isDragging: o => !!dragState && !!sel && family(sel).includes(o),
   buildCharacter, releaseCharacter, pose: myPose, goTo: goToFriend, inView, shown: root => !!root.userData.shown,
-  /** What's drawn of an item: not a window's light shaft or an effect. */
-  boundsOf: (o, box) => {
-    box.makeEmpty(); o.updateMatrixWorld(true);
-    const add = m => { if (m.isMesh && !m.userData.shaft && !m.userData.vfx) { m.geometry.boundingBox ?? m.geometry.computeBoundingBox(); box.union(_bb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); } };
-    o.traverseVisible(add);
-    if (box.isEmpty()) o.traverse(m => { if (m.userData.waitShown) add(m); });  // (hidden until its shaders are ready: as it will be)
-    if (box.isEmpty()) box.setFromObject(o);
-    return box;
-  },
+  markItem,
   wake: () => { lastInput = performance.now(); }});
 // Hosting with friends here: closing the page ends it for them, so it asks first (as unsaved changes do).
 addEventListener('beforeunload', e => { if (together.hosting) { e.preventDefault(); e.returnValue = ''; } });

@@ -2,8 +2,8 @@
 // One of you hosts the house you have open and sends the others an invite link; whoever opens it gets the same house
 // and from then on every change on either side shows on the other: items placed, moved, turned, dyed, deleted, their
 // wallpaper and effect switch, and the house itself (style, size, fixtures). Walking, you see each other's character
-// run around with a name over its head; editing, the name floats where the other's view is, and a box in their colour
-// with their name shows what they have selected. The host opening another house takes everyone there.
+// run around with a name over its head; editing, the name floats where the other's view is, and a line in their
+// colour with their name shows what they have selected. The host opening another house takes everyone there.
 //
 // No server of ours: the browsers talk directly (WebRTC). To find each other they swap a short "how to reach me" note,
 // through PeerJS's free public server, or, if that's down or blocked, as codes you copy and paste to each other.
@@ -67,7 +67,7 @@ export function createTogether(api) {
     held: new Set(),     // item ids you were dragging at the last look: let go, they're sent as they are
     next: 0,
     queue: Promise.resolve(),  // the house's messages, one at a time (a new item's model loads before the next)
-    people: new Map(),   // person id -> {name, color, host, hello, link, avatar, next, mark, box, boxLabel, sel, pose, track}
+    people: new Map(),   // person id -> {name, color, host, hello, link, avatar, next, mark, selLabel, sel, pose, track}
     timer: 0, poseTimer: 0, sentSel: undefined, sentPose: '', poseAt: 0,
     failed: '',       // a guest's join that didn't work: why (the panel offers to try again)
     lost: 0,          // a dropped guest: trying to get back in until then (ms)
@@ -467,7 +467,7 @@ export function createTogether(api) {
   }
   function person(id, link) {
     let p = s.people.get(id);
-    if (!p) { p = {id, link, name: '', color: freeColor(), host: false, avatar: null, next: null, mark: null, box: null, boxLabel: null, hello: null, sel: null, pose: null, track: []}; s.people.set(id, p); }
+    if (!p) { p = {id, link, name: '', color: freeColor(), host: false, avatar: null, next: null, mark: null, selLabel: null, hello: null, sel: null, pose: null, track: []}; s.people.set(id, p); }
     return p;
   }
   const freeColor = () => COLORS.find((c, i) => i && c !== me.color && ![...s.people.values()].some(p => p.color === c)) || COLORS[1 + s.people.size % (COLORS.length - 1)];
@@ -475,8 +475,8 @@ export function createTogether(api) {
     const p = s.people.get(id); if (!p) return;
     p.gone = true;
     removeAvatar(p.avatar); removeAvatar(p.next); p.avatar = p.next = null;
-    removeSprite(p.mark); removeSprite(p.boxLabel);
-    if (p.box) { api.scene.remove(p.box); p.box.geometry.dispose(); p.box.material.dispose(); }
+    api.markItem(id, null);
+    removeSprite(p.mark); removeSprite(p.selLabel);
     if (s.warnFrom === id) { s.warn = ''; s.warnFrom = null; }
     s.people.delete(id); render(); api.wake();
   }
@@ -486,7 +486,7 @@ export function createTogether(api) {
     a.mixer.stopAllAction(); a.mixer.uncacheRoot(a.root);
     api.releaseCharacter(a);  // its bones' texture, and its look's textures once nobody wears it
   }
-  function removeSprite(sp) { if (!sp) return; sp.removeFromParent(); sp.material.map.dispose(); sp.material.dispose(); }
+  function removeSprite(sp) { if (!sp) return; sp.removeFromParent(); sp.material.map.dispose(); sp.material.dispose(); sp.userData.off?.dispose(); }
   function broadcast(m, except = null) { for (const L of s.links) if (L !== except) L.send(m); }
 
   /** Out of the session. `note`: said under the Together button too, while the panel is closed; `bad`: as a problem. */
@@ -896,31 +896,15 @@ export function createTogether(api) {
     s.gen = m.g ?? 0; s.had = true; startSharing();
   }
 
-  // ---------- what the others have selected: a box in their colour, their name over it ----------
+  // ---------- what the others have selected: a line round it in their colour (the page's markItem), their name over it ----------
   function showSel(p) {
     const o = p.sel ? s.byUid.get(p.sel) : null;
-    if (!o || !api.objs.includes(o)) { hide(p.box); hide(p.boxLabel); return; }
-    if (!p.box) {
-      p.box = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color(p.color)); p.box.material.depthTest = false; p.box.renderOrder = 10;
-      p.box.userData.avatar = true;  // (hidden until its shader is ready: see compileAdded)
-      api.scene.add(p.box);
-    }
-    if (!p.boxLabel) { p.boxLabel = nameLabel(nameOf(p), p.color, 0.026); p.boxLabel.userData.avatar = true; api.scene.add(p.boxLabel); }
-    p.box.userData.of = o; p.box.userData.at = null; p.box.visible = p.boxLabel.visible = true; fitBox(p);
+    if (!o || !api.objs.includes(o)) return api.markItem(p.id, null);
+    if (!p.selLabel) { p.selLabel = nameLabel(nameOf(p), p.color, 0.026); p.selLabel.userData.avatar = true; api.scene.add(p.selLabel); }
+    api.markItem(p.id, o, p.color, nameOf(p), p.selLabel);
   }
   /** Hidden (and kept so: not shown by the page once its shader is ready, see compileAdded). */
   function hide(x) { if (x) { x.visible = false; delete x.userData.waitShown; } }
-  /** The box around what's drawn of it (not a window's light shaft or an effect, which reach far into the room); measured
-   *  again only when it moves, or its model changed (a new wallpaper, say). */
-  function fitBox(p) {
-    const o = p.box.userData.of;
-    o.updateMatrixWorld();
-    const at = o.matrixWorld.elements.join() + o.children.map(c => c.id).join(), was = p.box.userData.at;
-    if (was === at) return;
-    p.box.userData.at = at;
-    api.boundsOf(o, p.box.box);
-    if (p.boxLabel) { p.box.box.getCenter(p.boxLabel.position); p.boxLabel.position.y = p.box.box.max.y + 0.15; }
-  }
 
   // ---------- their characters, and where they look from ----------
   function ensureAvatar(p) {
@@ -955,8 +939,7 @@ export function createTogether(api) {
   function relabel(p) {
     for (const a of [p.avatar, p.next]) if (a) { removeSprite(a.label); a.label = nameLabel(nameOf(p), p.color); a.label.position.y = 1.85; a.root.add(a.label); }
     if (p.mark) { removeSprite(p.mark); p.mark = null; }
-    if (p.boxLabel) { removeSprite(p.boxLabel); p.boxLabel = null; }
-    if (p.box) p.box.material.color.set(p.color);
+    if (p.selLabel) { api.markItem(p.id, null); removeSprite(p.selLabel); p.selLabel = null; }
     showWhere(p); showSel(p);
   }
   /** Walking: their character; flying: their name where their view is. */
@@ -1017,7 +1000,6 @@ export function createTogether(api) {
   function step(dt) {
     moving = false;
     for (const p of s.people.values()) {
-      if (p.box?.visible && p.box.userData.of) fitBox(p);
       if (p.next && api.shown(p.next.root)) { removeAvatar(p.avatar); p.avatar = p.next; p.next = null; showWhere(p); }
       if (!p.pose?.f) continue;
       const at = trackAt(p);
@@ -1068,6 +1050,8 @@ export function createTogether(api) {
     /** A guest in the host's house (or getting back in): not one still joining, or whose join failed. */
     get inHouse() { return s.role === 'guest' && (s.synced || !!s.lost || s.had); },
     noteAgain,
+    /** Everyone's names in the picture now (the page keeps its outlines off them). */
+    plates: () => [...s.people.values()].flatMap(p => [p.selLabel, p.mark, p.avatar?.label]).filter(x => x?.visible && x.parent?.visible),
     /** Started with an invite: joined while the loading screen is up, the friend's house opened behind it. True once
      *  it's open; false if the join failed or took longer than `ms` (the house may still come later). */
     joinAtStart(ms) {
@@ -1087,5 +1071,5 @@ export function createTogether(api) {
     debug: () => ({role: s.role, synced: s.synced, gen: s.gen, links: s.links.length, items: s.known.size, ghosts: s.ghosts.size, pending: s.pending.size,
       lost: !!s.lost, failed: s.failed, color: me.color, room: s.room,
       people: [...s.people.values()].map(p => ({name: p.name, color: p.color, host: p.host, avatar: !!p.avatar, look: p.avatar?.key?.length, next: !!p.next, shown: !!p.avatar?.root.visible,
-        at: p.avatar?.root.position.toArray().map(v => +v.toFixed(2)), anim: p.pose?.a, walking: !!p.pose?.f, mark: !!p.mark?.visible, sel: p.sel, box: !!p.box?.visible}))})};
+        at: p.avatar?.root.position.toArray().map(v => +v.toFixed(2)), anim: p.pose?.a, walking: !!p.pose?.f, mark: !!p.mark?.visible, sel: p.sel, marked: !!p.selLabel?.visible}))})};
 }

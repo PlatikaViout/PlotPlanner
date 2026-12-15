@@ -67,8 +67,8 @@ cached in the browser for that game version; after a game patch the cache starts
 |---|---|
 | ![The editor: a living room with the House, Lighting and placed-item panels](docs/editor.png) | ![Preview: the Everkeep Platform Bed alone on a plain stage, dyed Ruby Red, with its name and size](docs/preview.png) |
 | The editor, with the game's lighting | Preview, with Ruby Red tried on |
-| ![Together, as the host sees it: the sofa Moon is moving in the middle, her friend Sun beside it with her name over her head, the armchair Sun has selected outlined in Sun's blue, and the Together panel listing who is here](docs/together-host.png) | ![Together, as the friend sees it in her own browser: the armchair Sun is moving in the middle, and Moon beside the sofa she has selected, outlined in Moon's gold](docs/together-friend.png) |
-| Together: Moon moves the sofa, her friend Sun the armchair | The same in Sun's browser |
+| ![Together, as the host sees it: Moon beside the floor cushion she is moving, her friend Sun opposite with her name over her head, the cushion Sun has selected outlined in Sun's blue, and the Together panel listing who is here](docs/together-host.png) | ![Together, as the friend sees it in her own browser: Sun beside the cushion she is moving, and Moon opposite with hers outlined in Moon's gold](docs/together-friend.png) |
+| Together: Moon and her friend Sun each move a cushion | The same moment in Sun's browser |
 
 ## Controls
 

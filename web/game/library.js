@@ -49,17 +49,24 @@ export class GameLibrary {
       const v = stain.row(rid);
       if (v[STAIN_NAME]) stains.push({id: rid, name: v[STAIN_NAME], color: v[STAIN_COLOR].toString(16).padStart(6, '0')});
     }
-    const furniture = []; let skipped = 0;
+    // Each row's scene file is read for its default dye: thousands of small reads, 32 at a time (one after another,
+    // a first visit spent most of its start here), kept in the sheets' order.
+    const rows = [];
     for (const [name, kcol, ccol, icol, outdoor] of SOURCES) {
       const s = await sheet(this.repo, name);
-      for (const rid of s.rows.keys()) {
-        const v = s.row(rid), key = v[kcol], iid = v[icol], path = furnitureSgb(key, outdoor);
-        if (!iid || !item.has(iid) || !await this.repo.exists(path)) { skipped++; continue; }
-        const it = item.row(iid), ds = defaultStain(await this.repo.read(path));
-        furniture.push({item: iid, name: it[ITEM_NAME], icon: it[ITEM_ICON], outdoor, housingRow: rid, category: v[ccol],
-                        modelKey: key, sgb: path, defaultStain: ds || null});
-      }
+      for (const rid of s.rows.keys()) rows.push([s.row(rid), rid, kcol, ccol, icol, outdoor]);
     }
+    const out = new Array(rows.length);
+    let next = 0;
+    const one = async ([v, rid, kcol, ccol, icol, outdoor]) => {
+      const key = v[kcol], iid = v[icol], path = furnitureSgb(key, outdoor);
+      if (!iid || !item.has(iid) || !await this.repo.exists(path)) return null;
+      const it = item.row(iid), ds = defaultStain(await this.repo.read(path));
+      return {item: iid, name: it[ITEM_NAME], icon: it[ITEM_ICON], outdoor, housingRow: rid, category: v[ccol],
+              modelKey: key, sgb: path, defaultStain: ds || null};
+    };
+    await Promise.all(Array.from({length: 32}, async () => { while (next < rows.length) { const i = next++; out[i] = await one(rows[i]); } }));
+    const furniture = out.filter(Boolean), skipped = rows.length - furniture.length;
     this.log(`${furniture.length} items, ${skipped} rows skipped`);
     return {gameVersion: await this.version(), generated: new Date().toISOString().slice(0, 19), stains, furniture};
   }
@@ -92,11 +99,11 @@ export class GameLibrary {
   }
 
   /** The .glb of a housing item, optionally with a wallpaper/flooring applied, or null. */
-  async model(itemId, materialItem = null) {
+  async model(itemId, materialItem = null, textureSize = this.textureSize) {
     const keys = await this.keys();
     if (!keys.has(itemId)) return null;
     const [key, outdoor] = keys.get(itemId);
-    const b = new GlbBuilder(this.repo, {swaps: await this.swaps(materialItem), encodeImage: this.encodeImage, images: this.images, textureSize: this.textureSize});
+    const b = new GlbBuilder(this.repo, {swaps: await this.swaps(materialItem), encodeImage: this.encodeImage, images: this.images, textureSize});
     const glb = b.write(await b.nodeFor(furnitureSgb(key, outdoor)));
     for (const w of b.warnings) this.log(`  ${itemId}: ${w}`);
     return glb;
@@ -110,10 +117,10 @@ export class GameLibrary {
   }
 
   /** The .glb of a house interior. Only houseSize, interiorFixture and the door/window are used. */
-  async shell(save) {
+  async shell(save, textureSize = this.textureSize) {
     const spec = {houseSize: save.houseSize, interiorFixture: save.interiorFixture ?? [],
                   exteriorFixture: (save.exteriorFixture ?? []).filter(f => f.type === 'Window' || f.type === 'Door')};
-    const {glb, warnings, log} = await buildShell(this.repo, spec, {encodeImage: this.encodeImage, images: this.images, textureSize: this.textureSize});
+    const {glb, warnings, log} = await buildShell(this.repo, spec, {encodeImage: this.encodeImage, images: this.images, textureSize});
     this.log(log); for (const w of warnings) this.log('  ' + w);
     return glb;
   }

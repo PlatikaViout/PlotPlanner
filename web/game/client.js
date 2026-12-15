@@ -1,26 +1,44 @@
 // The page's side of the importer: talks to worker.js, and remembers the game folder between visits where the
 // browser allows it (a directory handle kept in IndexedDB; Chrome and Edge).
 
+// Several workers: on a first visit every model, the house, the characters and the item list are built from the game
+// files, and one worker built them one after another (147 models: 11 s). Each request goes to one worker picked by what
+// it asks for, so the same model asked twice meets its first build there (worker.js's inflight); the folder and the
+// texture detail go to all of them.
+const WORKERS = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+const BROADCAST = new Set(['init', 'textureSize']);
+const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
+
 export class GameClient {
   constructor() {
-    this.worker = new Worker(new URL('./worker.js', import.meta.url), {type: 'module'});
     this.pending = new Map(); this.next = 1;
-    this.worker.onmessage = ({data}) => {
-      if (data.log !== undefined) return console.debug('[game]', data.log);
-      const p = this.pending.get(data.id);
-      if (!p) return;
-      this.pending.delete(data.id);
-      data.error === undefined ? p.resolve(data.result) : p.reject(new Error(data.error));
-    };
-    this.worker.onerror = e => {
-      const err = new Error(`the game reader stopped: ${e.message || 'worker error'}`);
-      for (const p of this.pending.values()) p.reject(err);
-      this.pending.clear();
-    };
+    this.workers = Array.from({length: WORKERS}, () => {
+      const w = new Worker(new URL('./worker.js', import.meta.url), {type: 'module'});
+      w.onmessage = ({data}) => {
+        if (data.log !== undefined) return console.debug('[game]', data.log);
+        const p = this.pending.get(data.id);
+        if (!p) return;
+        this.pending.delete(data.id);
+        data.error === undefined ? p.resolve(data.result) : p.reject(new Error(data.error));
+      };
+      w.onerror = e => {
+        const err = new Error(`the game reader stopped: ${e.message || 'worker error'}`);
+        for (const p of this.pending.values()) p.reject(err);
+        this.pending.clear();
+      };
+      return w;
+    });
+  }
+  /** One request to one worker. The item list and the house options (thousands of small reads) always go to the
+   *  first, which keeps their sheets; anything else by its arguments. */
+  callOn(w, op, args) {
+    const id = this.next++;
+    return new Promise((resolve, reject) => { this.pending.set(id, {resolve, reject}); w.postMessage({id, op, args}); });
   }
   call(op, ...args) {
-    const id = this.next++;
-    return new Promise((resolve, reject) => { this.pending.set(id, {resolve, reject}); this.worker.postMessage({id, op, args}); });
+    if (BROADCAST.has(op)) return Promise.all(this.workers.map(w => this.callOn(w, op, args))).then(r => r[0]);
+    const i = op === 'catalog' || op === 'fixtures' ? 0 : hash(op + JSON.stringify(args)) % this.workers.length;
+    return this.callOn(this.workers[i], op, args);
   }
   /** Start reading a game folder (a source, see folder.js); resolves to {version}. */
   async init(source) { this.info = await this.call('init', source); return this.info; }
@@ -42,7 +60,7 @@ export class GameClient {
   textureSize(size) { return this.call('textureSize', size); }
   /** ArrayBuffer (.glb) of a player character, skinned and animated: {race, face, hair, tail, colors} (chara.js). */
   character(spec) { return this.call('character', spec); }
-  close() { this.worker.terminate(); }
+  close() { for (const w of this.workers) w.terminate(); }
 }
 
 export const canKeepFolder = typeof window !== 'undefined' && 'showDirectoryPicker' in window;

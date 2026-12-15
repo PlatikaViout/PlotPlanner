@@ -45,7 +45,9 @@ function cached(key, type, make) {
 }
 const enc = new TextEncoder(), dec = new TextDecoder();
 // Models built with more texture detail are kept apart; standard ones keep their old names.
-const detail = () => lib.textureSize === 512 ? '' : `-t${lib.textureSize}`;
+// The size is taken when a request arrives and passed down: read after the build's first waits, a change of texture detail
+// meanwhile (broadcast to every worker) built one size and stored it under the other's name, for good.
+const detail = (size = lib.textureSize) => size === 512 ? '' : `-t${size}`;
 async function cachedJson(key, make) {
   const b = await cached(key, 'application/json', async () => enc.encode(JSON.stringify(await make())));
   return JSON.parse(dec.decode(b));
@@ -76,7 +78,8 @@ const OPS = {
   /** Texture detail for what is built from now on: 512 (standard) or 4096 (the game's own sizes), see GlbBuilder. */
   textureSize(size) { lib.textureSize = size === 4096 ? 4096 : 512; },
   model(itemId, materialItem) {
-    return cached(`model/${itemId}-${materialItem || 0}${detail()}.glb`, 'model/gltf-binary', () => lib.model(itemId, materialItem || null));
+    const size = lib.textureSize;
+    return cached(`model/${itemId}-${materialItem || 0}${detail(size)}.glb`, 'model/gltf-binary', () => lib.model(itemId, materialItem || null, size));
   },
   async character(spec) {
     return cached(`character/${CHARA_FORMAT}-${await digest(spec)}.glb`, 'model/gltf-binary', () => lib.character(spec));
@@ -123,10 +126,11 @@ const OPS = {
     return {w, h, data: new Uint8Array(b, 8, w * h)};
   },
   async shell(spec) {
+    const size = lib.textureSize;
     // v: bump when the shells change but the furniture doesn't (2: apartments, which were built as a medium house).
     const key = {v: 2, houseSize: spec.houseSize, interiorFixture: spec.interiorFixture ?? [],
                  exteriorFixture: (spec.exteriorFixture ?? []).filter(f => f.type === 'Window' || f.type === 'Door')};
-    return cached(`shell/${await digest(key)}${detail()}.glb`, 'model/gltf-binary', () => lib.shell(key));
+    return cached(`shell/${await digest(key)}${detail(size)}.glb`, 'model/gltf-binary', () => lib.shell(key, size));
   },
 };
 

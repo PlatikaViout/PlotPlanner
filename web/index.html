@@ -76,6 +76,26 @@ canvas{display:block}
 #gameDlg code{color:var(--bs-body-color);word-break:break-word}
 #gameDlg .btn-primary{--bs-btn-bg:var(--accent);--bs-btn-border-color:var(--accent);--bs-btn-color:var(--accent-ink);--bs-btn-hover-bg:var(--accent-hover);--bs-btn-hover-border-color:var(--accent-hover);--bs-btn-hover-color:var(--accent-ink)}
 #gameDlg .btn-tool{border-color:var(--line)}
+/* The loading screen: everything a house needs, loaded and prepared before you're let in (boot, below). */
+#boot{position:fixed;inset:0;background:#17181b;display:flex;align-items:center;justify-content:center;z-index:9;transition:opacity .3s}
+#boot.out{opacity:0;pointer-events:none}
+#boot .box{width:min(820px,calc(100vw - 2rem));background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);padding:1.3rem 1.5rem 1.4rem;display:flex;gap:1.6rem}
+#boot .main{flex:1;min-width:0}
+#boot .brand{font-weight:700;letter-spacing:.02em;color:var(--accent);font-size:1.05rem}
+#bootTitle{color:var(--bs-secondary-color);margin:.1rem 0 1rem}
+#bootSteps{list-style:none;padding:0;margin:0 0 1rem}
+#bootSteps li{display:flex;align-items:center;gap:.6rem;padding:.28rem 0;color:var(--bs-secondary-color)}
+#bootSteps li.run,#bootSteps li.done{color:var(--bs-body-color)}
+#bootSteps li .ic{width:1.1rem;text-align:center;color:var(--line)} #bootSteps li.done .ic{color:var(--accent)}
+#bootSteps li.run .ic::before{content:'';display:inline-block;width:.8rem;height:.8rem;border:.14em solid var(--accent);border-right-color:transparent;border-radius:50%;animation:spinner-border .75s linear infinite}
+#bootSteps li .what{flex:1} #bootSteps li .n{font-variant-numeric:tabular-nums;font-size:.8rem}
+#boot .bar{height:4px;background:var(--chrome-2)} #bootBar{height:100%;width:0;background:var(--accent);transition:width .25s}
+#bootNote{font-size:.78rem;color:var(--bs-secondary-color);margin-top:.7rem;min-height:1.1em}
+#bootGfx{width:280px;flex:none;border-left:1px solid var(--line);padding-left:1.4rem}
+#bootGfx h6{font-size:.85rem;font-weight:600;margin:0 0 .55rem} #bootGfx h6 i{color:var(--accent);width:1.2em;margin-right:.3rem;text-align:center}
+#bootGfx .set-label{font-size:.78rem;color:var(--bs-secondary-color);margin:.6rem 0 .3rem} #bootGfx h6+.set-label{margin-top:0}
+#bootGfx .later{font-size:.75rem;color:var(--bs-secondary-color);margin-top:.8rem}
+@media (max-width:760px){#boot .box{flex-direction:column} #bootGfx{width:auto;border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:1rem}}
 #settings{position:fixed;top:calc(var(--top) + 4px);right:.5rem;width:300px;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);
   padding:.7rem .8rem .8rem;z-index:8;box-shadow:0 8px 24px #0008}
 #together{position:fixed;top:calc(var(--top) + 4px);right:.5rem;width:300px;background:var(--chrome);border:1px solid var(--line);border-top:3px solid var(--accent);
@@ -212,6 +232,17 @@ canvas{display:block}
 <div id="togStat" class="small text-body-secondary mt-2"></div></div>
 <div id="drop">Drop a MakePlace save to open it</div>
 <div id="busy" hidden role="status" aria-live="polite"><span class="spinner-border"></span><span id="busyText"></span></div>
+<div id="boot"><div class="box"><div class="main"><div class="brand">PlotPlanner</div><div id="bootTitle">Getting everything ready</div>
+<ul id="bootSteps"></ul><div class="bar"><div id="bootBar"></div></div><div id="bootNote"></div></div>
+<div id="bootGfx" hidden><div class="later">You can change these any time in Settings.</div></div></div></div>
+<script>// A start that fails before it begins (no WebGL, the libraries out of reach): said on the loading screen, not left blank.
+const bootFailed = why => {
+  const steps = document.getElementById('bootSteps'), note = document.getElementById('bootNote');
+  if (steps && note && !steps.children.length) note.textContent = `Couldn't start: ${why}. Reload the page to try again.`;
+};
+for (const type of ['error', 'unhandledrejection']) addEventListener(type, e => { const err = e.reason ?? e.error; bootFailed(err?.message ?? e.message ?? err); });
+// A library (three.js from unpkg.com, say) out of reach: its error fires at the page's script element, seen only on the way down.
+addEventListener('error', e => { if (e.target instanceof HTMLScriptElement) bootFailed(`a part of the page couldn't be loaded (${e.target.src || 'the page script'})`); }, true);</script>
 <div id="gameDlg" hidden><div class="box">
 <h5 class="mb-3">Choose your game folder</h5>
 <p class="mb-2">PlotPlanner gets the furniture and house models, textures and item list from your own Final Fantasy XIV installation. Select the folder named <b>game</b> inside it, for example:</p>
@@ -226,6 +257,7 @@ canvas{display:block}
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {clone as cloneSkinned} from 'three/addons/utils/SkeletonUtils.js';
 import {GameClient, canKeepFolder, savedFolder, saveFolder, store} from './game/client.js';
 import {gameDirFromHandle, sourceFromFileList} from './game/folder.js';
 import {curveAt} from './game/avfx.js';
@@ -316,9 +348,70 @@ function busyStart(text) {
   };
 }
 function showBusy() {
-  $('busy').hidden = !busyJobs.length;
+  $('busy').hidden = !busyJobs.length || boot.on;  // the loading screen says it all
   if (busyJobs.length) $('busyText').textContent = busyJobs.at(-1).text;
 }
+// The loading screen: once at the start (the game folder, the item list, the house, the characters, every lighting's
+// shaders, the textures) and again whenever another house opens. Behind it everything a later switch, the first walk
+// or a friend joining would otherwise have built on the spot is built and drawn once (prepareView), so after it
+// nothing waits. Its steps are [key, label, weight]; each runs with a count (done of total) or a text, then is done.
+// At the start it shows the Graphics settings beside the steps (moved there from Settings while it shows).
+const boot = {
+  on: true, startup: false, rows: new Map(), gfxHome: null,
+  seq: 0,
+  /** Shows it with these steps; returns its number, for close. */
+  open(title, steps, gfx = false) {
+    $('bootTitle').textContent = title; $('bootSteps').textContent = ''; this.rows.clear();
+    for (const [key, label, weight = 1] of steps) {
+      const li = document.createElement('li');
+      li.innerHTML = '<span class="ic"><i class="fa-regular fa-circle"></i></span><span class="what"></span><span class="n"></span>';
+      li.querySelector('.what').textContent = label;
+      $('bootSteps').append(li); this.rows.set(key, {li, weight, f: 0});
+    }
+    this.note(''); this.bar(); this.gfx(gfx);
+    clearTimeout(this.hiding); $('boot').hidden = false; $('boot').classList.remove('out'); this.on = true; showBusy();
+    this.inert(true);
+    return ++this.seq;
+  },
+  step(key, state, done, total) {
+    const r = this.rows.get(key); if (!r) return;
+    if (r.li.className !== state) {
+      r.li.className = state;
+      r.li.querySelector('.ic').innerHTML = state === 'done' ? '<i class="fa-solid fa-check"></i>' : state === 'run' ? '' : '<i class="fa-regular fa-circle"></i>';
+    }
+    const n = r.li.querySelector('.n');
+    if (state === 'done') { r.f = 1; n.textContent = ''; }
+    else if (typeof done === 'string') n.textContent = done;
+    else if (total) { r.f = Math.min(done / total, 1); n.textContent = `${done} of ${total}`; }
+    else n.textContent = '';
+    this.bar();
+  },
+  bar() { let w = 0, f = 0; for (const r of this.rows.values()) { w += r.weight; f += r.weight * r.f; } $('bootBar').style.width = `${w ? 100 * f / w : 0}%`; },
+  note(text) { $('bootNote').textContent = text; },
+  /** The page behind it out of reach: Tab took the focus to its hidden buttons (Preview left the screen up for good). */
+  inert(on) {
+    for (const el of document.body.children) if (el.id !== 'boot' && el.id !== 'gameDlg' && el.tagName !== 'SCRIPT') el.inert = on;
+    if (on && document.activeElement && !$('boot').contains(document.activeElement)) document.activeElement.blur?.();
+  },
+  /** The Graphics settings: into the screen, or back into Settings. */
+  gfx(show) {
+    const pane = document.querySelector('.set-pane[data-pane="gfx"]');
+    if (show && !this.gfxHome) {
+      this.gfxHome = [pane.parentNode, pane.nextSibling];
+      $('bootGfx').prepend(pane); pane.hidden = false; $('bootGfx').hidden = false;
+    } else if (!show && this.gfxHome) {
+      this.gfxHome[0].insertBefore(pane, this.gfxHome[1]); this.gfxHome = null; $('bootGfx').hidden = true;
+      setTab(localStorage.getItem('setTab') ?? 'general');
+    }
+  },
+  /** Lets the page in, if `n` is the latest open's number (another house opened meanwhile keeps it). */
+  close(n) {
+    if (!this.on || !n || n !== this.seq) return;
+    this.on = false; this.gfx(false); showBusy(); lastInput = performance.now();  // drawn at once, not at the idle rate
+    this.inert(false);
+    $('boot').classList.add('out'); this.hiding = setTimeout(() => { $('boot').hidden = true; }, 350);
+  },
+};
 const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);  // sharper than 2× costs a lot and shows little
 document.body.appendChild(renderer.domElement);
@@ -1638,8 +1731,10 @@ THREE.ShaderChunk.lights_fragment_maps = THREE.ShaderChunk.lights_fragment_maps.
 }
 const pmrem = new THREE.PMREMGenerator(renderer);
 const neutralEnv = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-let roomEnv = null, envSeq = 0;
-async function setEnvMap(path) {
+let roomEnv = null, envSeq = 0, envJob = Promise.resolve();
+/** The room's reflections (part of every lit shader: the loading screen waits for them, envJob). */
+function setEnvMap(path) { return envJob = setEnvMapNow(path).catch(e => console.warn('reflections', e)); }
+async function setEnvMapNow(path) {
   const seq = ++envSeq;
   roomEnv?.dispose(); roomEnv = null; applyLighting();
   if (!path || !game) return;
@@ -2508,11 +2603,11 @@ function applyDye(obj, dye) {
 
 // ---------- The game folder: where every model, texture and icon comes from ----------
 // The importer (game/*.js) runs in a worker and reads the user's own game install; nothing comes from a server.
-let game = null, gameSource = null;
+let game = null, gameSource = null, tablesJob = Promise.resolve();  // tablesJob: the skin blur's kernel (prepareView draws it)
 async function startGame(source, label) {
   const g = new GameClient();
-  try { const {version} = await g.init(source); await g.textureSize(texSize); game?.close(); game = g;
-    g.tables().then(t => { setAttenuation(t.attenuation); setSssKernel(t.sssKernel); }).catch(e => console.warn('the game\'s light falloff table', e)); gameSource = [source, label]; $('gameVer').textContent = version; $('gameVer').title = `Folder: ${label}`; }
+  try { const {version} = await g.init(source); let sent; do await g.textureSize(sent = texSize); while (sent !== texSize); game?.close(); game = g;
+    tablesJob = g.tables().then(t => { setAttenuation(t.attenuation); setSssKernel(t.sssKernel); }).catch(e => console.warn('the game\'s light falloff table', e)); gameSource = [source, label]; $('gameVer').textContent = version; $('gameVer').title = `Folder: ${label}`; }
   catch (e) { g.close(); throw e; }
 }
 /** Ask for the game folder until one works (or reuse last visit's, where the browser allows). */
@@ -2659,10 +2754,14 @@ function fillSlots(root) {
     }
   });
 }
+/** Each texture a model's meshes draw with, as they are sent (texQueue). (A shaft's are in its uniforms.) */
+function eachModelTexture(root, f) {
+  root.traverse(m => { if (m.isMesh) for (const mat of [m.material].flat()) for (const v of [...Object.values(mat), ...(m.userData.shaft ? [mat.uniforms.streaks.value, mat.uniforms.dust.value] : [])]) if (v?.isTexture) f(v); });
+}
 const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
   vfxMeshes(g.scene); shaftMeshes(g.scene); waterMeshes(g.scene); sharpen(g.scene); planeLights(g.scene); gameGamma(g.scene); fillSlots(g.scene);
-  // (A shaft's textures are in its uniforms.)
-  g.scene.traverse(m => { if (m.isMesh) for (const mat of [m.material].flat()) for (const v of [...Object.values(mat), ...(m.userData.shaft ? [mat.uniforms.streaks.value, mat.uniforms.dust.value] : [])]) if (v?.isTexture) texQueue.add(v); });
+  // Queued to be sent, marked with the texture detail change it was read after (the start drops the other size's).
+  eachModelTexture(g.scene, t => { t.userData.texGen = texChanges; texQueue.add(t); });
   // Candles and lamps whose model says so (the model header's LightShadowDisabled, see build.js) cast no shadow from the
   // house's lights, as in game, where a lamp's shadow starts inside its own shade.
   g.scene.traverse(m => { if (m.isMesh) { m.receiveShadow = !m.userData.vfx && !m.userData.shaft; m.castShadow = m.receiveShadow && !m.userData.lightShadowDisabled; } });
@@ -3090,7 +3189,7 @@ function sharpen(obj, changed = false) {
   obj.traverse(m => {
     if (!m.isMesh) return;
     for (const mat of [m.material].flat()) for (const t of m.userData.shaft ? [mat.uniforms.streaks.value, mat.uniforms.dust.value] : MAP_SLOTS.map(k => mat[k])) {
-      if (t && t.anisotropy !== a) { t.anisotropy = a; if (changed) t.needsUpdate = true; }
+      if (t && t.anisotropy !== a) { t.anisotropy = a; if (changed) { t.needsUpdate = true; texQueue.add(t); } }  // sent again a few at a time (texStep)
     }
   });
 }
@@ -3120,7 +3219,16 @@ let catalog = null;  // itemId -> {name, category, defaultColor}
 let catalogList = [];  // indoor housing items, by name: the Catalog tab
 let stainList = [];    // the game's dyes (Stain sheet): {id, name, color}
 let minFloatOverride = new Map();  // itemId -> metres, MakePlace's exceptions to the default (minfloat.json)
-async function loadCatalog() {
+/** The item list (the game's catalog and the floating items' list): read once, every caller waiting for the same. */
+let catalogJob = null;
+function loadCatalog() {
+  if (!catalogJob) {
+    boot.step('list', 'run');
+    catalogJob = loadCatalogNow().then(() => boot.step('list', 'done'), e => { catalogJob = null; throw e; });
+  }
+  return catalogJob;
+}
+async function loadCatalogNow() {
   const [c, mf] = await Promise.all([game.catalog(), fetch('minfloat.json').then(r => r.json())]);
   minFloatOverride = new Map(Object.entries(mf.items).map(([k, v]) => [+k, v]));
   const stains = new Map(c.stains.map(s => [s.id, s.color]));
@@ -3181,14 +3289,24 @@ const meta = new WeakMap();  // item object -> {entry (its JSON in the save), li
 
 async function openSave(save, name) {
   if (edited && !confirm('Discard unsaved changes?')) return false;
+  // The item preview's stage draws instead of the house, and the house's items wait for it to close (compileAdded):
+  // behind the loading screen, which covers the preview's close button, they waited for good.
+  if (pv.on) closePreview();
+  // Behind the loading screen (the start's, or its own), and everything prepared before it goes (prepareView). An
+  // open that another one replaced leaves the screen to that one.
+  const screen = boot.startup ? 0 : boot.open('Opening the house', [['list', 'Item list'], ['house', 'House', 4], ['chara', 'Your character'], ['shaders', 'Lighting', 3], ['tex', 'Textures', 2]]);
+  const mine = () => screen ? screen === boot.seq : boot.startup, step = (...a) => { if (mine()) boot.step(...a); };
+  if (catalog) step('list', 'done');
   const job = busyStart('Loading the house…');
   try {
     const r = await openSaveNow(save, name, job);
+    step('house', 'done');
     // The character comes with the house (its shaders too, see compileAdded): loaded on the first walk, it froze
     // the page for seconds.
-    if (game) await loadCharacter();
+    if (game) { if (screen) step('chara', 'run'); await loadCharacter(); if (screen) step('chara', 'done'); }
+    if (screen && mine() && r !== false) { await prepareView(); await sendTextures(); }
     return r;
-  } finally { job(); }
+  } finally { job(); boot.close(screen); }
 }
 async function openSaveNow(save, name, job) {
   if (!joining) draftOff = false;  // a house of your own again
@@ -3200,6 +3318,7 @@ async function openSaveNow(save, name, job) {
   resetWindowMasks();  // the new house's windows ask for theirs again (from the worker's cache)
   // Locations are in metres × interiorScale (older saves use 100, i.e. centimetres; newer ones 1).
   cur = {save, name, own: false, handle: null, unit: 1 / (save.interiorScale || 1)}; updateTitle(); $('pick').textContent = 'Click an item to select it.';
+  const shellReq = requestShell(save);  // the room: it needs no item list
   if (!catalog) { $('stat').textContent = 'Loading the item list…'; await loadCatalog(); }
   const items = saveItems(save.interiorFurniture);
   const urls = [...new Set(items.map(modelKey))];
@@ -3207,9 +3326,9 @@ async function openSaveNow(save, name, job) {
   const status = () => {
     $('stat').textContent = done < urls.length ? `Loading models ${done}/${urls.length}…` : `${objs.length} items, ${urls.length} different models`;
     job(done < urls.length ? `Loading models ${done} of ${urls.length}…` : 'Building the house…');
+    if (seq === openSeq) boot.step('house', 'run', ...(done < urls.length ? [done, urls.length] : ['the room']));
   };
   status();
-  const shellReq = requestShell(save);
   await Promise.all(urls.map(u => proto(u).then(p => { done++; status(); if (p && seq === openSeq) compileModel(p); })));
   if (seq !== openSeq) return;  // another save was opened meanwhile
 
@@ -3415,7 +3534,7 @@ function openFailed(name, e) {
   $('stat').textContent = `Couldn't open ${name}: ${e.message}` + (at ? ` (at ${at})` : '');
 }
 async function openLocal(f) {
-  if (!game) return;  // still asking for the game folder
+  if (!game || boot.on) return;  // still asking for the game folder, or loading (a house dropped on the screen)
   try { await openSave(JSON.parse(await f.text()), f.name); }
   catch (e) { openFailed(f.name, e); }
 }
@@ -3587,6 +3706,7 @@ const TURN_RATE = 2 * Math.PI / 3;  // rad/s (120°/s), A and D in Standard: by 
 const _mf = new THREE.Vector3(), _mr = new THREE.Vector3();
 addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+  if (boot.on) return;  // the loading screen covers the page: its shortcuts too (walking, undoing, deleting...)
   if (pv.on) return previewKey(e);
   if (e.code === 'KeyP' && !e.repeat && !e.ctrlKey && !e.metaKey) return togglePreview();
   if (e.ctrlKey || e.metaKey) {  // editor shortcuts; don't let Ctrl+S/D also fly the camera
@@ -3847,6 +3967,69 @@ function prepCharacter(root) {
   maskCharacter(root);
   root.traverse(o => { if (o.isMesh && o.material?.isMeshStandardMaterial) { o.material.defines = {...o.material.defines, CHARA_FILL: ''}; o.material.needsUpdate = true; } });  // the camera light
 }
+// The looks: two races in two outfits, four in all (CHARAS × OUTFITS). Each is read and prepared once (charaLook), and
+// every character shown, yours or a friend's, is a copy of it (cloneSkinned: the same materials, textures and shaders),
+// so a friend in a look already here costs nothing; built for each, a friend's character was 85 MB of textures more
+// and its shaders built while drawing. All four are read behind the loading screen and their shaders built for every
+// lighting (prepareView); those nobody wears are then let go (releaseLooks), their shaders kept, and read again from
+// the browser's cache when a friend wears one: only its textures are sent then, before it is shown (compileAdded).
+const charaLooks = new Map();  // the spec's JSON -> a promise of the prepared glTF ({scene, animations, textures, used})
+function charaLook(spec) {
+  const key = JSON.stringify(spec);
+  let p = charaLooks.get(key);
+  if (!p) {
+    charaLooks.set(key, p = (async () => {
+      const gltf = await parseGlb(await game.character(spec));
+      if (!gltf) throw new Error('no character');
+      await faceDecals(gltf);
+      gltf.parser = null;  // (it holds the .glb's data and copies of its images: only faceDecals needed it)
+      prepCharacter(gltf.scene);
+      // Its textures go to the graphics card only once it is worn (useLook): a look nobody wears never takes any room.
+      gltf.textures = new Set();
+      gltf.scene.traverse(o => { if (o.isMesh) for (const m of [o.material].flat()) for (const v of [...Object.values(m), m.userData.decalMap]) if (v?.isTexture && !v.userData.neutral) gltf.textures.add(v); });
+      for (const t of gltf.textures) texQueue.delete(t);
+      return gltf;
+    })());
+    p.catch(() => { if (charaLooks.get(key) === p) charaLooks.delete(key); });
+  }
+  return p;
+}
+/** A character in `gltf`'s look: {root, mixer, actions}. */
+function useLook(gltf) {
+  gltf.used = true;
+  for (const t of gltf.textures) texQueue.add(t);  // sent before it is shown (compileAdded); those sent already cost nothing
+  const root = cloneSkinned(gltf.scene), mixer = new THREE.AnimationMixer(root), actions = {};
+  sharpen(root, true);  // the texture filtering as set now (the look was read before it may have changed; its textures are shared)
+  for (const clip of gltf.animations) actions[clip.name] = mixer.clipAction(clip);
+  for (const name of ['jumpAir', 'jumpLand', 'blink']) {  // played once; a long fall holds the last frame
+    const a = actions[name];
+    if (a) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
+  }
+  const air = actions.jumpAir;
+  if (air) air.timeScale = air.getClip().duration / (2 * JUMP / GRAVITY);  // the arc in the jump's time
+  return {root, mixer, actions};
+}
+/** Every look, read behind the loading screen (on a first visit built at the same time, by the game reader's workers):
+ *  the ones nobody wears yet, for prepareView to build their shaders. */
+async function preloadLooks() {
+  const specs = [];
+  for (const c in CHARAS) for (const o in OUTFITS) specs.push({...CHARAS[c], gear: OUTFITS[o]});
+  let done = 0;
+  boot.step('chara', 'run', 0, specs.length);
+  const looks = await Promise.all(specs.map(sp => charaLook(sp).catch(e => { console.warn('character', e); return null; })
+    .finally(() => boot.step('chara', 'run', ++done, specs.length))));
+  boot.step('chara', 'done');
+  return looks.filter(g => g && !g.used);
+}
+/** The looks nobody wears, let go once their shaders are built (not disposed: their shaders stay). */
+function releaseLooks(list) {
+  for (const [key, p] of charaLooks) p.then(g => {
+    if (!list.includes(g) || g.used || charaLooks.get(key) !== p) return;
+    charaLooks.delete(key);
+    for (const t of g.textures) { texQueue.delete(t); t.dispose(); if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap) t.image.close(); }
+    g.scene.traverse(o => { if (o.isMesh) o.geometry.dispose(); if (o.isSkinnedMesh) o.skeleton.dispose(); });  // (drawn once in prepareView)
+  }, () => {});
+}
 function loadCharacter() {
   if (chara.loading || !game) return chara.loading;
   const t0 = performance.now(), spec = charaSpec(), key = JSON.stringify(spec);
@@ -3854,29 +4037,18 @@ function loadCharacter() {
   const before = $('stat').textContent;  // the house's summary comes back when the character is ready
   $('stat').textContent = 'Loading your character…';
   const job = busyStart('Loading your character…');
-  chara.loading = (async () => {
-    const buf = await game.character(spec);
-    const t1 = performance.now();
-    const gltf = await parseGlb(buf);
-    if (key !== JSON.stringify(charaSpec())) { chara.loading = null; return; }  // changed while loading: built again when shown
-    await faceDecals(gltf);
-    prepCharacter(gltf.scene);
-    chara.root = gltf.scene; chara.mixer = new THREE.AnimationMixer(gltf.scene); chara.actions = {}; chara.cur = null;
-    for (const clip of gltf.animations) chara.actions[clip.name] = chara.mixer.clipAction(clip);
-    for (const name of ['jumpAir', 'jumpLand', 'blink']) {  // played once; a long fall holds the last frame
-      const a = chara.actions[name];
-      if (a) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
-    }
-    const air = chara.actions.jumpAir;
-    if (air) air.timeScale = air.getClip().duration / (2 * JUMP / GRAVITY);  // the arc in the jump's time
-    scene.add(chara.root); showCharacter();
+  const me = chara.loading = (async () => {
+    const gltf = await charaLook(spec);
+    if (chara.loading !== me || key !== JSON.stringify(charaSpec())) { if (chara.loading === me) chara.loading = null; return; }  // changed while loading (built again when shown), or another load took over
+    const c = useLook(gltf);
+    chara.root = c.root; chara.mixer = c.mixer; chara.actions = c.actions; chara.cur = null;
+    scene.add(chara.root); showCharacter();  // shown once its shaders and textures are ready (compileAdded)
     compileCharaShadow().catch(() => {});
-    const msg = `Character ready in ${((performance.now() - t0) / 1000).toFixed(1)} s (${((t1 - t0) / 1000).toFixed(1)} s building or from cache, ${(buf.byteLength / 1e6).toFixed(1)} MB).`;
-    console.info(msg);
+    console.info(`Character ready in ${((performance.now() - t0) / 1000).toFixed(1)} s.`);
     if ($('stat').textContent === 'Loading your character…') $('stat').textContent = before;
-  })().catch(e => { chara.loading = null; $('stat').textContent = `Couldn't load the character: ${e.message}`; console.error(e); });
-  chara.loading.finally(() => job());
-  return chara.loading;
+  })().catch(e => { if (chara.loading === me) chara.loading = null; $('stat').textContent = `Couldn't load the character: ${e.message}`; console.error(e); });
+  me.finally(() => job());
+  return me;
 }
 // The characters are Glamourer designs as the game holds them (customize bytes; the same in LightDump's screenshots of
 // them), their colours the game's palette for those bytes (Glamourer's own colour values match). The default: Moon, a
@@ -4917,6 +5089,7 @@ async function rebuildItem(o) {
   const n = makeItem(p, entry);  // registers its own lights and glow
   o.clear();
   while (n.children.length) o.add(n.children[0]);
+  compileQueue.add(o);  // its new parts: hidden until their shaders and textures are ready, as an added item's
   addColliders(o); refreshColliders(o); applyLighting();
   if (sel === o) { showSettle(); showDye(); showMaterial(); }
 }
@@ -4924,14 +5097,14 @@ $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
 window.__v = {get together() { return together; }, skinPass, glarePass, GLARE, GAME_DAY_GLASS, set glareAll(v) { GLARE_ALL = v; applyLighting(); }, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, GAME_ROOM_AMB, setRoomAmb: (on, vamb = on) => { GAME_ROOM_AMB_ON = on; GAME_VAMB_ON = vamb; applyLighting(); }, composer, get shadows() { return shadows; }, get lampShadows() { return lampShadows; }, drawLampShadows, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
-  toggleLit, gameLights, glowMats, SHAFT, shaftInView, shaftList, windowMasks, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
+  prepareView, charaLook, boot, toggleLit, gameLights, glowMats, SHAFT, shaftInView, shaftList, windowMasks, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
   // For testing (the rig calls it before a picture): out of idle, and the AO's 64 frames averaged in the next frame.
   wake() { lastInput = performance.now(); aoPass.burst = 64; },
   // For testing: a fresh game reader (new code in game/*.js, no page reload) and your character built again from it.
   async rebuildCharacter() {
     await startGame(...gameSource);
     for (const name of await caches.keys()) { const c = await caches.open(name); for (const r of await c.keys()) if (r.url.includes('/character/')) await c.delete(r); }
-    chara.key = null; charaChanged(); await loadCharacter(); return chara.key;
+    charaLooks.clear(); chara.key = null; charaChanged(); await loadCharacter(); return chara.key;
   }};
 applyLighting();
 const clock = new THREE.Clock();
@@ -4986,11 +5159,13 @@ for (const [size, label, tip] of TEX_SIZES) {
 const markTex = () => { for (const b of $('texSizes').children) b.classList.toggle('on', +b.dataset.size === texSize); };
 markTex();
 /** New texture detail: the house and every item are built again (from the cache if they were built so before). */
+let texJob = Promise.resolve(), texChanges = 0;  // the last change's job (every worker told, the models built so far forgotten); how many so far
 async function setTexSize(size) {
-  if (size === texSize || !game) return;
-  texSize = size; localStorage.setItem('texSize', size); markTex();
-  await game.textureSize(size);
-  protos.clear();
+  if (size === texSize) return;
+  texSize = size; texChanges++; localStorage.setItem('texSize', size); markTex();
+  if (!game) return;  // picked on the loading screen before the game folder was read: read with it (startGame)
+  await (texJob = game.textureSize(size).then(() => protos.clear()));
+  if (boot.startup) return;  // picked while the start's house loads: built again once it is in (the start, below)
   $('texStat').textContent = 'Building the textures again…';
   const job = busyStart('Building the textures again…');
   await Promise.all([reloadShell(), ...objs.map(o => rebuildItem(o))]).finally(() => job());
@@ -5266,7 +5441,7 @@ function drawLampShadows(most = LAMP_SHADOW_TILES) {
 // for many seconds after a house loaded or Lighting was switched on (each lamp has its own code in every shader).
 // So when that changes, the shaders are compiled with the browser's parallel compile (compileAsync) and the view
 // keeps its last picture until they are ready; a save that is still loading lamp by lamp is waited out first.
-const warm = {sig: null, pending: null, since: 0, busy: false};
+const warm = {sig: null, pending: null, since: 0, busy: false, checked: null};
 // The only three.js lights left are the shadow lamps (always SHADOW_POINTS: stand-ins fill up), so the shaders
 // never change while a house is open.
 const spareRoot = new THREE.Group(); spareRoot.position.set(0, -1e4, 0); scene.add(spareRoot);
@@ -5382,13 +5557,11 @@ function lightingShape() {
 // Items added after that (a house still loading, placing furniture) bring materials the lighting was never
 // prepared for; drawn as they are, the frame that first shows one (or the first shadow drawing, which sees the
 // whole house) waited for their shaders. So added items' shaders are built in the background as soon as they come.
-/** Build `o`'s shaders in the background for each target the loop draws into (drawTargets): the screen, and the
- *  composer (a render target: no tone mapping, linear colour, so every material needs a second shader for it). Built
- *  only when walking started, the composer's froze the page for seconds. (three.js builds for whichever target is
- *  set, so it is set around the call.) Its job ends when all of them are ready: three.js's waits only for each
- *  material's latest shader, the last target's, and the screen's could still be compiling when the loop drew with
- *  them (switching SSAO off, which needs them, ended 'Preparing the lighting' at once and froze the next frame). */
-function compileBoth(o, lights) {
+/** The shaders drawing `o` takes for each target the loop draws into (drawTargets): the screen, and the composer (a
+ *  render target: no tone mapping, linear colour, so every material needs a second shader for it). Those missing are
+ *  started (the graphics driver builds them in the background). (three.js builds for whichever target is set, so it is
+ *  set around the call.) */
+function programsFor(o, lights) {
   const used = new Set();
   try {
     for (const t of drawTargets()) {
@@ -5402,11 +5575,71 @@ function compileBoth(o, lights) {
       }
     }
   } finally { renderer.setRenderTarget(null); }
+  return used;
+}
+/** Build `o`'s shaders in the background (programsFor). Built only when walking started, the composer's froze the
+ *  page for seconds. Its job ends when all of them are ready: three.js's waits only for each material's latest shader,
+ *  the last target's, and the screen's could still be compiling when the loop drew with them (switching SSAO off,
+ *  which needs them, ended 'Preparing the lighting' at once and froze the next frame). */
+function compileBoth(o, lights) {
   // The shaders these calls draw with that are still compiling (started here or before): not every one compiling, as
   // compileModel's for a lighting since changed, which nothing draws; nor one deleted meanwhile (a selected item's
   // highlight copy, deselected), which never reads as ready.
+  const fresh = [...programsFor(o, lights)].filter(p => p.isReady?.() === false), live = p => (renderer.info.programs ?? []).includes(p);
+  return shaderWait(() => fresh.every(p => !live(p) || p.isReady()));
+}
+// Every lighting the settings switch between has shaders of its own (three.js builds a material's shader for the lights
+// it is drawn with, the tone mapping and the target): Flat (the sun and the sky's fill), Game with the lamps' shadows
+// (the room's probe and SHADOW_POINTS shadowed lamps) and Game without them (the probe alone), each drawn through the
+// composer, and with SSAO off onto the screen as well. Time of day, glare, shafts, the levels and the tone change no
+// shader. The first switch to each built them all, behind 'Preparing the lighting…' and a held picture (about 25 for
+// this house; 4 s on a first visit, 2 s even from the browser's shader cache). Now all of them are built behind the
+// loading screen (prepareView) and for everything added later (compileAdded, compileModel), so a switch waits for
+// nothing (shadersReady).
+/** The lightings, as {lit, shadows, ao}: shadows only matter lit. */
+function lightSets() {
+  const out = [];
+  for (const l of [false, true]) for (const sh of l ? [true, false] : [shadowsOn]) for (const ao of [true, false]) out.push({lit: l, shadows: sh, ao});
+  return out;
+}
+/** Run `f` with the lighting set to `v` (lightSets): its lights, tone mapping and targets, then the user's again. */
+function withLighting(v, f) {
+  const was = {lit, shadows: shadowsOn, ao: aoPass.enabled};
+  if (v.lit === was.lit && v.shadows === was.shadows && v.ao === was.ao) return f();
+  const put = x => { lit = x.lit; shadowsOn = x.shadows; aoPass.enabled = x.ao; applyLighting(); shadowsStep(performance.now()); };
+  const dirty = shadows.dirty;
+  put(v);
+  try { return f(); } finally { put(was); shadows.dirty = dirty; }  // the same lamps cast again: their maps hold
+}
+/** The passes' own shaders for `o`: the AO's normals and the soft pass's depth, each made for the meshes it draws (a
+ *  cut-out's for its texture). three.js makes those when first drawn, under the lighting of that moment (an unlit
+ *  material's shader still counts the lights, and keeps the first one it got): a friend in a look read afresh drew
+ *  new ones in the frame that first showed her. So built with the rest, as the passes draw (their targets, no shadow
+ *  maps). Started now; resolves once they are ready. */
+function compilePasses(o, lights) {
+  const used = new Set(), sm = renderer.shadowMap.enabled, swapped = [];
+  renderer.shadowMap.enabled = false;
+  try {
+    for (const [pick, target] of [[m => aoPass.normalFor(m), aoPass.normalRenderTarget], [softDepthFor, softTarget]]) {
+      o.traverse(m => { if (m.isMesh && !Array.isArray(m.material) && !m.material.transparent && m.material.depthWrite && !m.userData.vfx) { swapped.push([m, m.material]); m.material = pick(m.material); } });
+      // Only those meshes (what the passes leave out would get shaders for their targets too): three.js's compile
+      // needs no more of a scene than this.
+      const only = {traverse: f => { for (const [m] of swapped) f(m); }, traverseVisible() {}};
+      try {
+        renderer.setRenderTarget(target);
+        for (const mat of renderer.compile(only, cam, lights)) { const p = renderer.properties.get(mat).currentProgram; if (p) used.add(p); }
+      } finally { for (const [m, mat] of swapped.splice(0)) m.material = mat; }
+    }
+  } finally { renderer.shadowMap.enabled = sm; renderer.setRenderTarget(null); }
   const fresh = [...used].filter(p => p.isReady?.() === false), live = p => (renderer.info.programs ?? []).includes(p);
   return shaderWait(() => fresh.every(p => !live(p) || p.isReady()));
+}
+/** `o`'s shaders for every lighting, in the background: {now: the current lighting's job (the passes' too), all: every
+ *  one's}. */
+function compileSets(o, lights) {
+  const now = Promise.all([compileBoth(o, lights), compilePasses(o, lights)]), jobs = [now];
+  for (const v of lightSets()) jobs.push(withLighting(v, () => compileBoth(o, lights)));  // the current one again: nothing new
+  return {now, all: Promise.all(jobs)};
 }
 /** Resolves once `test()` holds, checked every 20 ms on one timer shared by every wait for shaders: three.js's
  *  compileAsync polls on a timer of its own per call (10 ms), and so did settled(), two for each of 416 items placed. */
@@ -5431,9 +5664,6 @@ function shaderWaitTick() {
  *  the screen only with SSAO off. Both were built whatever SSAO was: with it on (the default) half the shaders were
  *  never drawn, and unlit with SSAO on the composer's were left to build in the frame that first drew them. */
 const drawTargets = () => [...(aoPass.enabled ? [] : [null]), ...(lit || aoPass.enabled ? [composer.readBuffer] : [])];
-/** Draw the house once with the character, into one pixel, out of sight, after each background build: a shader's
- *  first use still cost the frame that made it (the graphics driver finishes it then, and three.js reads its log),
- *  and walking began with a stutter. */
 /** Every shader built so far has finished compiling (the graphics driver builds them in the background). */
 const shadersDone = () => (renderer.info.programs ?? []).every(p => p.isReady?.() !== false);
 /** A background build's end: `job`, or, since three.js's never settles if a material is thrown away meanwhile (an item
@@ -5444,6 +5674,18 @@ function settled(job) {
   const t0 = performance.now();
   return Promise.race([job, shaderWait(() => performance.now() - t0 > 1000 && shadersDone())]);
 }
+/** The textures `objs` draw with, once none of them still waits to be sent to the graphics card (texQueue): shown
+ *  before that, the first frame sent the rest itself (a character's 43, 85 MB: a hitch). */
+function texturesSent(objs) {
+  const tex = new Set();
+  for (const o of objs) o.traverse(m => { if (m.material) for (const mat of [m.material].flat()) for (const v of [...Object.values(mat), mat.userData?.decalMap]) if (v?.isTexture) tex.add(v); });
+  const want = [...tex].filter(t => texQueue.has(t));  // to the front: the queue goes in order, and these are wanted now
+  if (want.length) { const rest = [...texQueue].filter(t => !tex.has(t)); texQueue.clear(); for (const t of [...want, ...rest]) texQueue.add(t); }
+  return shaderWait(() => ![...tex].some(t => texQueue.has(t)));
+}
+/** Draw the house once with the character, into one pixel, out of sight, after each background build: a shader's
+ *  first use still cost the frame that made it (the graphics driver finishes it then, and three.js reads its log),
+ *  and walking began with a stutter. */
 let firstDrawTimer = 0;
 function firstDrawSoon() { clearTimeout(firstDrawTimer); firstDrawTimer = setTimeout(firstDraw, 400); }  // once the burst settles
 function firstDraw() {
@@ -5472,16 +5714,19 @@ function firstDraw() {
 }
 const compileQueue = new Set();
 for (const parent of [root, scene]) parent.addEventListener('childadded', e => compileQueue.add(e.child));
+let compiling = 0;  // compileAdded's batches still building (prepareView waits for them)
 function compileAdded() {
   if (!compileQueue.size || warm.busy) return;
   const list = [...compileQueue].filter(o => o.parent), set = new Set(list); compileQueue.clear();
   if (!list.length) return;
   // A furniture item stays hidden until its shaders are ready: drawn at once, the frame waited for them, and while a
   // house was opening the page froze for many seconds.
-  // The house shell's meshes too, but not its ceiling lights: they shape every shader. And the character: its skinned
-  // materials took 13 s to build in the frame it first showed, and the browser all but hung.
+  // The house shell's meshes too, but not its ceiling lights: they shape every shader. And the characters, yours and
+  // your friends': their skinned materials took 13 s to build in the frame one first showed, and the browser all but
+  // hung. They are shown once their textures are sent too (texturesSent).
   const hidden = [];
-  for (const o of list) if (o.userData.isItem || o === shell || o === chara.root) o.traverse(m => { if ((m.isMesh || m.isPoints) && m.visible && !m.userData.vfx) { m.visible = false; hidden.push(m); } });
+  // (Marked: a copy made meanwhile, Ctrl+D say, copies the mark with the hidden state, and is shown by its own batch.)
+  for (const o of list) if (o.userData.isItem || o.userData.avatar || o === shell || o === chara.root) o.traverse(m => { if ((m.isMesh || m.isPoints || m.isSprite) && (m.visible || m.userData.waitShown) && !m.userData.vfx) { m.visible = false; m.userData.waitShown = true; hidden.push(m); } });
   // three.js counts the lights of both the scene and what it builds for, and these are in the scene already: their
   // lamps would count twice (6 shadow lamps instead of 3), which builds shaders that are never used. The lights are
   // gathered when the call starts, so for that moment they leave the scene (quietly: no events, their parents kept)
@@ -5491,33 +5736,50 @@ function compileAdded() {
   for (const kids of was.keys()) { was.set(kids, [...kids]); kids.splice(0, kids.length, ...kids.filter(o => !set.has(o))); }
   holder.children.push(...list);
   let job;
-  try { job = compileBoth(holder, scene); }
-  catch (e) { job = Promise.reject(e); }  // shown anyway (a lost graphics context, say): hidden, the house stayed hidden
+  try { job = compileSets(holder, scene); }  // every lighting: the current one first (shown with it), the rest after
+  catch (e) { job = {now: Promise.reject(e), all: Promise.resolve()}; }  // shown anyway (a lost graphics context, say): hidden, the house stayed hidden
   finally { for (const [kids, before] of was) kids.splice(0, kids.length, ...before); }
-  settled(job).catch(e => console.warn(e)).finally(() => {
-    for (const m of hidden) m.visible = true;
+  compiling++;
+  const shown = settled(job.now).catch(e => console.warn(e)).then(() => texturesSent(hidden)).finally(() => {
+    for (const m of hidden) { m.visible = true; delete m.userData.waitShown; }
     if (hidden.length) shadows.dirty = true;  // their shadows: the shadow maps were drawn without them
     firstDrawSoon();
   });
+  Promise.all([shown, settled(job.all).catch(() => {})]).finally(() => { compiling--; });
 }
 /** A model's shaders, started as soon as it arrives while a house opens: its items are placed only once every model is
  *  in, and their shaders were all started then, so on a first visit (nothing in the browser's shader cache) the
  *  graphics driver now builds them while the rest still load. On a copy with the dye materials its items get (applyDye
  *  replaces every dyeable material), its own lights hidden (counted, they would build shaders for more lamps than the
- *  room has). Only while the lighting is settled; compileAdded builds whatever is left once the items are placed. */
+ *  room has). For every lighting (lightSets). Only while the lighting is settled; compileAdded builds whatever is
+ *  left once the items are placed. */
+const modelBatch = new THREE.Group();  // compileModel's copies, built together (each lighting switched once a batch)
 function compileModel(p) {
   if (warm.busy || warm.sig === null || lightingShape() !== warm.sig) return;
   try {  // only a head start: whatever goes wrong here must not stop the house opening
     const t = p.clone(true); applyDye(t, null);
     t.traverse(l => { if (l.isLight) l.visible = false; });
-    for (const target of drawTargets()) { renderer.setRenderTarget(target); renderer.compile(t, cam, scene); }
-  } catch (e) { console.warn(e); } finally { renderer.setRenderTarget(null); }
+    modelBatch.children.push(t);  // quietly: not its parent (the model is shared)
+    if (modelBatch.children.length === 1) setTimeout(compileModels, 100);
+  } catch (e) { console.warn(e); }
+}
+function compileModels() {
+  const list = modelBatch.children.splice(0);
+  if (warm.busy || lightingShape() !== warm.sig) return;
+  const g = new THREE.Group(); g.children.push(...list);
+  try { for (const v of lightSets()) withLighting(v, () => programsFor(g, scene)); } catch (e) { console.warn(e); }
 }
 function shadersReady(now) {
   if (warm.busy) return false;
   const shape = lightingShape();
   if (shape === warm.sig) return true;
   if (warm.sig === null) { warm.sig = shape; return true; }  // the very first frames: nothing to keep showing yet
+  // A lighting built before (every one the settings reach is, behind the loading screen and for every item added):
+  // drawn at once. Before, even switching back held the picture for 250 ms and the pill came up.
+  if (shape !== warm.checked) {
+    warm.checked = shape;
+    if ([...programsFor(scene, scene)].every(p => p.isReady?.() !== false)) { warm.sig = shape; return true; }
+  }
   if (shape !== warm.pending) { warm.pending = shape; warm.since = now; }
   if (now - warm.since < 250) return false;  // still changing
   warm.busy = true; const job = busyStart('Preparing the lighting…');
@@ -5530,6 +5792,73 @@ function shadersReady(now) {
     console.info(`Lighting shaders ready in ${((performance.now() - t0) / 1000).toFixed(1)} s (lights: ${shape})`);
   });
   return false;
+}
+// ---------- Behind the loading screen: everything built and drawn once ----------
+/** Every lighting's shaders for everything in the house and every character (`spares`: the looks nobody wears, as
+ *  charaLook gives them), then one real frame of each lighting through every pass the loop may take, with the
+ *  characters in it (the spares too, their textures let go after: releaseLooks): the ambient occlusion's normals, the effects' depth, the lamps' shadow maps and tiles, the skin
+ *  blur, the glare, the output's tone curve. Those passes' shaders, and the materials they swap in (a character's
+ *  skinned normals: 2.7-3.6 s held in the first walk frame on a first visit), are built only by drawing. */
+async function prepareView(spares = []) {
+  const count = () => { const ps = renderer.info.programs, n = ps.filter(p => p.isReady?.() === false).length; boot.step('shaders', 'run', ps.length - n, ps.length); return n; };
+  count();
+  await Promise.all([envJob, tablesJob]);  // the room's reflections shape every shader; the skin blur's kernel
+  // compileAdded's batches, shown (their meshes were hidden till then), and any 'Preparing the lighting…' (the room's
+  // reflections arriving may start one).
+  await shaderWait(() => { count(); return !warm.busy && compiling === 0 && !compileQueue.size; });
+  warm.busy = true;
+  const t0 = performance.now(), n0 = renderer.info.programs.length;
+  let t1 = t0, n1 = n0;
+  try {
+    const jobs = [];
+    for (const v of lightSets()) withLighting(v, () => {
+      jobs.push(compileBoth(scene, scene), compilePasses(scene, scene));  // (the passes': else built one by one in the frames below)
+      for (const g of spares) jobs.push(compileBoth(g.scene, scene), compilePasses(g.scene, scene));
+    });
+    await settled(Promise.all([...jobs, shaderWait(() => count() === 0)]));
+    t1 = performance.now(); n1 = renderer.info.programs.length;
+    // A frame of each, drawn behind the screen, of the whole house: the passes' materials are made for what they draw
+    // (a two-sided cut-out's depth and normals, say), and what the camera didn't see built them on the first walk.
+    const vis = chara.root?.visible, culled = [], extra = spares.map(g => g.scene);
+    if (chara.root) chara.root.visible = true;
+    scene.children.push(...extra);  // quietly (no event: compileAdded), and only for these frames
+    scene.traverse(o => { if (o.frustumCulled && (o.isMesh || o.isPoints || o.isSprite)) { o.frustumCulled = false; culled.push(o); } });
+    try {
+      for (const v of lightSets()) withLighting(v, () => {
+        lampsStep(); lampShadowsStep(performance.now());
+        if (lampShadows.tiles.size) drawLampShadows(LAMP_SHADOW_TILES);
+        renderer.shadowMap.needsUpdate = true; aoPass.valid = false;
+        const g = glarePass.enabled; glarePass.enabled = true;  // its pass, even with nothing glaring now
+        try { drawView(false); softPass(true); } finally { glarePass.enabled = g; }
+      });
+    } finally {
+      if (chara.root) chara.root.visible = vis;
+      for (const o of culled) o.frustumCulled = true;
+      for (const o of extra) { const i = scene.children.indexOf(o); if (i >= 0) scene.children.splice(i, 1); }
+      // The lamps that cast only in those frames give back their shadow maps (64 MB each: kept, Flat or no shadows held
+      // 256 MB for nothing). Their shaders stay; a switch makes the maps again.
+      for (const l of gameLights) if (!l.castShadow && l.shadow?.map) { l.shadow.map.dispose(); l.shadow.map = null; }
+    }
+  } catch (e) { console.warn('preparing the view', e); }
+  finally {
+    warm.busy = false; warm.sig = warm.checked = lightingShape();
+    aoPass.valid = false; shadows.dirty = true; lampShadows.dirty = true;  // drawn again for the lighting in use
+  }
+  boot.step('shaders', 'done');
+  console.info(`Every lighting prepared in ${((performance.now() - t0) / 1000).toFixed(1)} s: shaders ${n0} -> ${n1} (built ${((t1 - t0) / 1000).toFixed(1)} s), then drawn once each (${((performance.now() - t1) / 1000).toFixed(1)} s, ${renderer.info.programs.length - n1} more)`);
+}
+/** The textures still to be sent to the graphics card (texQueue), sent behind the loading screen at full speed. */
+async function sendTextures() {
+  sharpen(scene, true);  // texture filtering switched on the screen while parts were still on their way: sent again here
+  let total = texQueue.size, left = total;
+  if (!total) { boot.step('tex', 'done'); return; }
+  while (texQueue.size) {
+    if (texQueue.size > left) total += texQueue.size - left;  // queued again meanwhile (filtering switched): counted on
+    texStep(24); left = texQueue.size;
+    boot.step('tex', 'run', total - left, total);
+    await new Promise(r => requestAnimationFrame(r));
+  }
+  boot.step('tex', 'done');
 }
 $('autoRes').checked = res.auto;
 $('autoRes').onchange = e => { res.auto = e.target.checked; localStorage.setItem('autoRes', res.auto ? '1' : '0'); if (!res.auto && res.i) setRes(0); };
@@ -5550,7 +5879,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
   requestAnimationFrame(loop);
   const now = performance.now();
   rafTick(now);
-  if (texQueue.size) texStep(busy(now) ? 2 : 6);  // every animation frame, idle too: it's a few seconds' work once
+  if (texQueue.size) texStep(boot.on ? 12 : busy(now) ? 2 : 6);  // every animation frame, idle too: it's a few seconds' work once
   const idle = !busy(now);
   if (idle) {
     if (now - lastIdleFrame < (effectsNear(now) ? 66 : IDLE_STEP)) return;
@@ -5567,7 +5896,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
     fps.frames = 0; fps.since = now;
   }
   const dt = Math.min(clock.getDelta(), 0.05);
-  resStep(now, !idle && !busyJobs.length && !warm.busy && !document.hidden && !(aoPass.enabled && aoPass.settled && !pv.on));  // a settled AO's frame (last frame's) is no measure
+  resStep(now, !boot.on && !idle && !busyJobs.length && !warm.busy && !document.hidden && !(aoPass.enabled && aoPass.settled && !pv.on));  // a settled AO's frame (last frame's) is no measure
   if (pv.on) {
     const a = innerWidth / innerHeight;
     if (pv.cam.aspect !== a) { pv.cam.aspect = a; pv.cam.updateProjectionMatrix(); }
@@ -5586,7 +5915,13 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
   lampShadowsStep(now); lampsStep(); shadowsStep(now);
   if (!shadersReady(now)) return;
   compileAdded();
+  if (boot.on) return;  // nothing to see behind the loading screen (prepareView draws what needs drawing)
   frameNo++;
+  drawView(idle);
+})();
+/** One frame of the view, through whichever passes the settings and the scene call for (the loop's, and prepareView's
+ *  for each lighting behind the loading screen). */
+function drawView(idle) {
   charaShadowStep();
   const skin = lit && !!chara.root?.visible && SSS_KERNEL.ready;  // the skin blur runs in the composer, so it draws with the character in view
   const composed = skin || aoPass.enabled || glarePass.enabled;  // and the ambient occlusion and the glare
@@ -5603,7 +5938,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
     if (shafts) shaftsOnScreen();
   }
   SHAFT_OUT.on.value = 0;
-})();
+}
 
 
 // ---------- Together (together.js): what it needs from the editor ----------
@@ -5638,13 +5973,10 @@ function removeSharedItem(o) { if (sel && family(o).includes(sel)) select(null);
 /** A friend's character: its own copy, with its own animations. */
 async function buildCharacter(spec) {
   if (!game) return null;
-  const gltf = await parseGlb(await game.character(spec || charaSpec()));
+  const gltf = await charaLook(spec || charaSpec()).catch(e => { console.warn('character', e); return null; });
   if (!gltf) return null;
-  prepCharacter(gltf.scene);
-  const root = gltf.scene, mixer = new THREE.AnimationMixer(root), actions = {};
-  for (const clip of gltf.animations) actions[clip.name] = mixer.clipAction(clip);
-  for (const n of ['jumpAir', 'jumpLand', 'blink']) { const a = actions[n]; if (a) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; } }
-  if (actions.jumpAir) actions.jumpAir.timeScale = actions.jumpAir.getClip().duration / (2 * JUMP / GRAVITY);
+  const {root, mixer, actions} = useLook(gltf);
+  root.userData.avatar = true;  // hidden until its shaders and textures are ready (compileAdded)
   let now = null;
   const play = name => {
     if (now === name || !actions[name]) return;
@@ -5658,6 +5990,7 @@ together = createTogether({THREE, $, scene, meta, family, charaSpec, charaChange
   get objs() { return objs; }, get cur() { return cur; }, get sel() { return sel; }, get game() { return game; },
   get gameVersion() { return $('gameVer').textContent; }, get player() { return player; }, get chara() { return chara; },
   get walking() { return walking; },
+  starting: () => boot.startup,  // an invite pasted meanwhile waits for the start to finish (it checks then)
   flushTransforms: () => { for (const o of dirty) if (meta.has(o)) writeTransform(o); },
   // Your own unsaved work is kept (written now, then left alone) rather than asked about: it comes back on a reload.
   openSave, joinSave: async (save, name) => {
@@ -5670,9 +6003,47 @@ together = createTogether({THREE, $, scene, meta, family, charaSpec, charaChange
   isDragging: o => !!dragState && sel && family(sel).includes(o),
   buildCharacter, wake: () => { lastInput = performance.now(); }});
 // Start with an empty house; the user opens their own save (Open or drag & drop) or starts designing.
-await connectGame();
-if (draftOff) { joining = true; try { await newDesign(true); } finally { joining = false; } }  // invited: your unsaved work waits for later
-else if (!await restoreDraft()) await newDesign(true);
+// The start, behind the loading screen (its Graphics settings beside it): the game folder; then at once the item list,
+// every character's look and the house (the last one's or your unsaved work); then every lighting's shaders, built and
+// drawn once (prepareView), and the textures sent. After it nothing waits: no lighting, setting, walk or friend builds
+// a shader or freezes a frame.
+boot.startup = true;
+const startScreen = boot.open('Getting everything ready', [['game', 'Game folder'], ['list', 'Item list', 2], ['house', 'House', 4], ['chara', 'Characters', 2], ['shaders', 'Lighting', 4], ['tex', 'Textures', 2]], true);
+try {
+  boot.step('game', 'run');
+  await connectGame();
+  boot.step('game', 'done');
+  const t0 = performance.now();
+  let builtAt = texChanges;  // texture detail as the game was told (startGame); a change after it builds the house again
+  // A first visit builds everything from the game's files (and the graphics driver its shaders): a minute or less, once.
+  setTimeout(() => { if (boot.startup) boot.note('The first start builds everything from your game files; after that it takes a few seconds.'); }, 5000);
+  loadCatalog().catch(() => {});  // (the house waits for it, and says if it failed)
+  const looks = preloadLooks();
+  if (draftOff) { joining = true; try { await newDesign(true); } finally { joining = false; } }  // invited: your unsaved work waits for later
+  else if (!await restoreDraft()) await newDesign(true);
+  const spares = await looks;
+  // Texture detail picked on the loading screen (any time before it goes): the house built again at it. Counted, not
+  // compared: picked there and back while the house loaded, the items placed in between were built at the other size.
+  const rebuild = async () => {
+    if (texChanges === builtAt) return;
+    while (texChanges !== builtAt) {
+      builtAt = texChanges; boot.step('tex', 'run', 'building them again');
+      await texJob;  // the models built at the other size forgotten first
+      await Promise.all([reloadShell(), ...objs.map(o => rebuildItem(o))]);
+    }
+    // The other size's models are gone: their textures, queued as they were read, aren't sent behind the screen.
+    const used = new Set(); eachModelTexture(scene, t => used.add(t));
+    for (const t of texQueue) if (t.userData.texGen < builtAt && !used.has(t)) texQueue.delete(t);
+  };
+  await rebuild();
+  await prepareView(spares);
+  releaseLooks(spares);
+  await sendTextures();
+  while (texChanges !== builtAt) { await rebuild(); await prepareView(); await sendTextures(); }  // (no wait before the screen goes)
+  console.info(`Ready in ${((performance.now() - t0) / 1000).toFixed(1)} s after the game folder.`);
+} catch (e) {
+  console.error(e); $('stat').textContent = `Something went wrong while loading: ${e.message}`;
+} finally { boot.startup = false; boot.close(startScreen); }
 if (cur.isNew && !objs.length && !edited) $('stat').textContent = 'Open a MakePlace save or start a new house.';
 together.checkInvite();
 window.__ready = true;

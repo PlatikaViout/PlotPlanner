@@ -437,7 +437,7 @@ export function createTogether(api) {
     $('togJoinCode').value = room; show(true);
     join(room);
   }
-  addEventListener('hashchange', checkInvite);
+  addEventListener('hashchange', () => { if (!api.starting?.()) checkInvite(); });  // (the page's start checks when it is done)
 
   return {step, busy, checkInvite, get active() { return !!s.role; }, get role() { return s.role; },
     /** Your character changed: the others build it again. */

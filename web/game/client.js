@@ -55,6 +55,9 @@ export class GameClient {
   model(itemId, materialItem = 0) { return this.call('model', itemId, materialItem); }
   /** ArrayBuffer (.glb) of the house interior for {houseSize, interiorFixture, exteriorFixture}. */
   shell(spec) { return this.call('shell', spec); }
+  /** ArrayBuffer of floats, nine to a triangle (none: nothing in the way), or null if it isn't a housing item: what a
+   *  character walks on and bumps into, of an item (its id) or a house (what shell() takes). See collision.js. */
+  collision(of) { return this.call('collision', of); }
   /** ArrayBuffer: the room's reflection cubemap, a u32 face size then six RGBA faces (+x, -x, +y, -y, +z, -z). */
   envMap(path) { return this.call('envMap', path); }
   /** The game renderer's lookup tables: {attenuation: Uint8Array(256), sssKernel: Uint8Array} (worker.js tables). */

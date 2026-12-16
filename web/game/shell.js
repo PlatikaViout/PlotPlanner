@@ -114,27 +114,35 @@ class ShellBuilder extends GlbBuilder {
   }
 }
 
-/** The house interior for a MakePlace save (houseSize + interiorFixture, door/window): {glb, log, warnings}. */
-export async function buildShell(repo, save, opts = {}) {
+/** What the interior level of a MakePlace save places, with the save's own lamps, door and windows put in: {list: as
+ *  parts() gives them, data: the level file, lgb: its path, district, fixtures}. */
+export async function shellParts(repo, save) {
   const district = save.interiorFixture.find(f => f.type === 'District')?.name ?? 'Mist';
   const size = SIZES[save.houseSize] ?? '2';
   let lgb = `bg/${DISTRICTS[district] ?? DISTRICTS.Mist}${size}/level/bg.lgb`;
   if (!await repo.exists(lgb)) lgb = `bg/${DISTRICTS.Mist}${size}/level/bg.lgb`;  // the Minimalist styles have no apartment
   const fixtures = await fixtureKeys(repo, save), ext = await exteriorParts(repo, save);
-  const b = new ShellBuilder(repo, fixtures, opts), kids = [], data = await repo.read(lgb);
-  for (let {path: p, t, r, s} of parts(data)) {
+  const list = [], data = await repo.read(lgb);
+  for (const part of parts(data)) {
+    let p = part.path;
     if (SKIP.some(x => p.includes(x))) continue;
     if (p.includes('/lmp/')) {  // ceiling lamp: swap for the floor's chosen light fixture
-      const lvl = t[1] < 0 ? 'Basement' : t[1] < 7 ? 'Ground Floor' : 'Upper Floor';
+      const lvl = part.t[1] < 0 ? 'Basement' : part.t[1] < 7 ? 'Ground Floor' : 'Upper Floor';
       const k = fixtures.get(`${lvl}|Light`);
       if (k !== undefined) {
         const alt = `bgcommon/hou/dyna/lmp/lp/${k4(k)}/asset/lmp_s0_m${k4(k)}.sgb`;
         if (await repo.exists(alt)) p = alt;
       }
     }
-    p = await swapExterior(repo, p, ext);
-    kids.push(await b.nodeFor(p, t, r, s));
+    list.push({...part, path: await swapExterior(repo, p, ext)});
   }
+  return {list, data, lgb, district, fixtures};
+}
+
+/** The house interior for a MakePlace save (houseSize + interiorFixture, door/window): {glb, log, warnings}. */
+export async function buildShell(repo, save, opts = {}) {
+  const {list, data, lgb, district, fixtures} = await shellParts(repo, save), b = new ShellBuilder(repo, fixtures, opts), kids = [];
+  for (const {path, t, r, s} of list) kids.push(await b.nodeFor(path, t, r, s));
   const root = {name: 'shell', children: kids};
   // The level's environment probe: the game's ambient ("bounce") light for the interior.
   const envs = envLocations(data);

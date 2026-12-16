@@ -57,8 +57,9 @@ cached in the browser for that game version; after a game patch the cache starts
   items onto the floor or flat against a wall as MakePlace does. Items on a table move with it. Exact positions can be
   typed in. Undo, redo, duplicate.
 - **Walk through the house.** Walk mode, first or third person as a Miqo'te or an Au Ra built from the game, or as
-  [your own character](#your-own-character), with the game's Standard or Legacy movement, autorun, collision, gravity
-  and doors that open as you come near. Your character looks at the item you select.
+  [your own character](#your-own-character), with the game's Standard or Legacy movement, autorun, gravity and doors
+  that open as you come near. You bump into what stops you in the game, stairs are as smooth as there, and banners let
+  you through. Your character looks at the item you select.
 - **Together.** Edit one house with friends, each in their own browser with their own game folder: send an invite link
   and they're in. You see each other walk around, with name tags, or fly around as a minion (a Gaelikitten or a
   Starbird), and what the others have selected is outlined in their colour. A short drop of the connection mends
@@ -152,6 +153,7 @@ furniture and houses into glTF models, in web workers. The editor itself (`web/i
 
 - `client.js`, `worker.js`, `folder.js`: talking to the workers, caching, and the game folder as the browser hands it over.
 - `library.js`, `build.js`, `shell.js`, `encode.js`: what the editor asks for, the glTF builder, the house interior, image encoding.
+- `collision.js`: what a character walks on and bumps into, the game's own shapes.
 - `chara.js`, `appearance.js`, `havok.js`, `gear.js`, `dye.js`: the characters (body, face, hair, gear, skeleton and
   animations) and the minions, appearance settings, the gear there is and what worn pieces hide, and dyes.
 - `sqpack.js`, `excel.js`, `mdl.js`, `sgb.js`, `avfx.js`, `textures.js`: game file formats.

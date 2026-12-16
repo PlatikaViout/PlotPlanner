@@ -13,6 +13,7 @@ import {decodeTex} from './textures.js';
 const FORMAT = 49;  // bump when the builder's output changes, so old cached files are not used
 const PREFIX = 'plot-planner-game/';
 const CHARA_FORMAT = 55;  // bump when chara.js output changes (characters only, the furniture cache stays)
+const COLLISION_FORMAT = 1;  // bump when collision.js output changes
 let lib = null, store = null, version = null;
 const inflight = new Map();  // cache key -> Promise, so the same model asked for twice is built once
 
@@ -79,6 +80,11 @@ async function digest(obj) {
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(JSON.stringify(obj))));
   return [...h.subarray(0, 12)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
+
+/** What a house's shell is built from, and kept by. v: bump when the shells change but the furniture doesn't (2: apartments,
+ *  which were built as a medium house). */
+const shellKey = spec => ({v: 2, houseSize: spec.houseSize, interiorFixture: spec.interiorFixture ?? [],
+                           exteriorFixture: (spec.exteriorFixture ?? []).filter(f => f.type === 'Window' || f.type === 'Door')});
 
 const OPS = {
   /** Use the game folder `source` (see folder.js): {version}, or an error saying what is wrong with it. */
@@ -156,11 +162,13 @@ const OPS = {
     return {w, h, data: new Uint8Array(b, 8, w * h)};
   },
   async shell(spec) {
-    const size = lib.textureSize;
-    // v: bump when the shells change but the furniture doesn't (2: apartments, which were built as a medium house).
-    const key = {v: 2, houseSize: spec.houseSize, interiorFixture: spec.interiorFixture ?? [],
-                 exteriorFixture: (spec.exteriorFixture ?? []).filter(f => f.type === 'Window' || f.type === 'Door')};
+    const size = lib.textureSize, key = shellKey(spec);
     return cached(`shell/${await digest(key)}${detail(size)}.glb`, 'model/gltf-binary', () => lib.shell(key, size));
+  },
+  /** What a character walks on and bumps into (collision.js): an item's (by its id) or a house's (by its spec, as shell). */
+  async collision(of) {
+    const key = typeof of === 'object' && shellKey(of);
+    return cached(`collision/${COLLISION_FORMAT}-${key ? await digest(key) : of}.bin`, 'application/octet-stream', () => key ? lib.shellCollision(key) : lib.collision(of));
   },
 };
 

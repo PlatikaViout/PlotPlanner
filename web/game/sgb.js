@@ -6,7 +6,8 @@ const latin1 = new TextDecoder('latin1');
 const dv = d => new DataView(d.buffer, d.byteOffset, d.byteLength);
 const floats = (v, o, n) => Array.from({length: n}, (_, i) => v.getFloat32(o + i * 4, true));
 
-/** [{path, t, r, s}] for every model/group/effect path in the file, with its transform if an instance points at it. */
+/** [{path, t, r, s}] for every model/group/effect path in the file, with its transform if an instance points at it (`at`:
+ *  where in the file that instance is). */
 export function parts(data) {
   const v = dv(data), text = latin1.decode(data), out = [];
   for (const m of text.matchAll(/[a-z0-9_/]+\.(mdl|sgb|avfx)\0/g)) {
@@ -16,7 +17,7 @@ export function parts(data) {
       if (TYPES[v.getUint32(p, true)] !== kind) continue;
       if (p + 52 <= data.length && p + v.getUint32(p + 48, true) === s) {
         const f = floats(v, p + 12, 9);
-        out.push({path, id: v.getUint32(p + 4, true), t: f.slice(0, 3), r: f.slice(3, 6), s: f.slice(6, 9)});
+        out.push({path, at: p, id: v.getUint32(p + 4, true), t: f.slice(0, 3), r: f.slice(3, 6), s: f.slice(6, 9)});
         found = true;
       }
     }

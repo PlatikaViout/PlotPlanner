@@ -226,6 +226,25 @@ These are layer files listing instanced objects. We don't parse the full layer s
 - The game's own open trigger and motion are in the file too (a type-57/58 box of about 1 × 1.5 × 1.2 m, an action block with 1000, 150, 0.5, …), not decoded. The viewer opens a door 90° (or by its width) over 0.5 s when the player is within about 1.8 m across and 1.6 m in front or behind, away from the player.
 - The house shell's own doors (e.g. `sgho_w1i0_0a_door1.sgb`, the entrance `…_ci_dor….sgb`) are single static models with no sounds: they don't open in game either.
 
+**Collision** (`collision.js`): what a character walks on and bumps into is not the model but a shape of its own, named by the BG model instance (type 1), in furniture scenes and house levels alike:
+
+| Offset | Field |
+|---|---|
+| +52 | i32 path offset of the collision file (`….pcb`), from the instance |
+| +56 | u32 kind: 0 none, 1 a `.pcb` file, 2 a plain shape |
+| +60, +64 | u32 mask, u32 value: the surface's material is `(the triangle's & ~mask) \| value` |
+| +76 | i32 offset of the plain shape, from the instance (may point back, to one shared with another instance) |
+
+- **Plain shape**, 80 bytes: i32 −1, u32 material, u32 mask, u32 0, u32 shape (1 box, 3 upright cylinder; no others in furniture or houses), then 15 f32: translation, rotation, scale, and the model's bounds (min, max). The shape fills the bounds, then is scaled, turned and moved (a cylinder is as wide as the bounds in x), then placed with the instance. The scale cuts it down to what matters: the Riviera Chair's is 0.41 high, its seat; the Cedar Tree's 0.06 wide, its trunk.
+- **`.pcb`**: header u32 0, u32 version (1), u32 child nodes, u32 triangles; then a tree of nodes. A node: u64, i32 child 1, i32 child 2 (offsets from the node, 0 none), f32 min[3], max[3], u16 packed vertices, u16 triangles, u16 raw vertices, u16; then the raw vertices (f32 × 3), the packed ones (u16 × 3 across the node's bounds), and the triangles, 12 bytes each: u8 × 3 vertex numbers (raw ones first), u8, u64 material. All 708 indoor furniture files and every house file read to their end (up to 14 bytes of padding) with the count in the header, except `r1i2_m_f1_rom0000.pcb`, whose header counts one triangle too many.
+- Of 1,573 indoor furniture scenes (with the ones nested in them) 725 have none (banners, lamps, most things on a wall: you walk through), 603 files, 127 plain shapes, 118 a mix over their parts.
+- **Stairs are ramps** in it, over the edges of the steps: the houses' at about 35° (40° in the small Minimalist ones), the Wooden Steps, the Factory Staircase and the Flagstone Steps at 45°, the Wooden Spiral Staircase at 14 to 30°. The Wooden Staircase Bookshelf has real steps.
+- **Material**, low byte the kind of surface (the footstep's sound), above it flags. What we take from where they are set:
+  - 0x2000 stops characters. A house's floors have 0x17000, its walls 0x107000, furniture mostly 0x2000, the districts' own windows 0x5000 (no 0x2000: they don't stop anyone; those of most exterior wall sets and private rooms do).
+  - 0x800 is a water surface (bathtubs, ponds, fountains, the sea): waded through, with a floor of its own under it.
+  - 0x4000 is what the game's mouse raycasts ask for (FFXIVClientStructs), 0x1000 probably the camera; we use neither. 0x400 isn't known.
+- A door's leaves have none (kind 0). What closes a doorway is a box in the scene (layer type 57, material 0x2400), which we don't read: doors open as you come.
+
 ## 6. MDL (model), after rebuilding
 
 - At 0x44: vertex declarations, `declCount × 136 bytes`. Each holds up to 17 elements of 8 bytes: `stream, offset, type, usage, usageIndex, pad[3]`. Stream 0xFF ends the list.
@@ -428,7 +447,7 @@ The importer builds everything on demand from the installed game, in a web worke
 
 1. If the browser console shows build errors or names look wrong, a sheet's columns probably moved. Fix the column constants in `web/game/library.js`, `shell.js` and, for the characters' gear, `gear.js`, and update sections 3 and 12.
 2. If items go missing, check the SGB heuristic (section 5) and the asset paths (section 4).
-3. If you change what the builders output, bump `FORMAT` in `web/game/worker.js` so old caches aren't reused. It drops everything, so for characters alone bump `CHARA_FORMAT` instead, for the house shells alone `v` in `shell`, for the house options the number in `fixtures-3.json`, for the list of gear the one in `gear-3.json`. The built-in characters, the minions and the last 24 characters made are kept, the others deleted.
+3. If you change what the builders output, bump `FORMAT` in `web/game/worker.js` so old caches aren't reused. It drops everything, so for characters alone bump `CHARA_FORMAT` instead, for the house shells alone `v` in `shell`, for the house options the number in `fixtures-3.json`, for the list of gear the one in `gear-3.json`, for the collision `COLLISION_FORMAT`. The built-in characters, the minions and the last 24 characters made are kept, the others deleted.
 
 ## 12. Characters: skeletons, animations, bodies, gear
 

@@ -8,6 +8,7 @@ import {buildShell, fixtureOptions} from './shell.js';
 import {decodeTex} from './textures.js';
 import {buildCharacter, buildMinion} from './chara.js';
 import {gearList} from './gear.js';
+import {itemCollision, shellCollision} from './collision.js';
 
 // Column indices verified by hand (see docs/FORMATS.md, "Excel sheets"). Re-check after big patches.
 const HF_MODEL_KEY = 0, HF_CATEGORY = 1, HF_ITEM = 7;   // HousingFurniture
@@ -112,6 +113,10 @@ export class GameLibrary {
     for (const w of b.warnings) this.log(`  ${itemId}: ${w}`);
     return glb;
   }
+
+  /** What a character walks on and bumps into: a housing item's (null if it isn't one) or a house's, see collision.js. */
+  async collision(itemId) { const k = (await this.keys()).get(itemId); return k ? itemCollision(this.repo, ...k) : null; }
+  shellCollision(spec) { return shellCollision(this.repo, spec); }
 
   /** The images of a character built before (its .glb): the next one with the same face, hair or gear takes them. */
   addImages(glb) { for (const [key, image] of glbImages(glb)) if (!this.images.has(key)) this.images.set(key, Promise.resolve(image)); }

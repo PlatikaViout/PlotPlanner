@@ -4631,17 +4631,17 @@ const DEFAULT_CHARA = {customize: [4, 1, 1, 0, 8, 4, 195, 0, 3, 3, 0, 0, 8, 174,
 // Casual below; her hat hidden; of her accessories only a Dated Silver Ring shows, which isn't drawn).
 const AURA_CHARA = {customize: [6, 1, 1, 0, 11, 1, 8, 0, 73, 3, 39, 0, 25, 36, 0, 3, 131, 0, 1, 128, 172, 0, 4, 0, 4, 172]};
 const CHARAS = {miqote: DEFAULT_CHARA, aura: AURA_CHARA};
-// Ready-made outfits: [item, first dye, second dye] per piece (what a character can't wear, the pyjamas' ribbon on a man,
-// is left out); `men`: another one for men. Pyjamas: Moon's own. Casual: the Au Ra's (White Moonfire Happi, Street
-// Handwear dyed 6, Neo-Ishgardian Bottoms of Healing dyed 102, Calfskin Rider's Shoes dyed 101).
+// Ready-made outfits: [item, first dye, second dye] per piece (what a character can't wear is left out); `men`: another one
+// for men. Pyjamas: Moon's own, for men the Cactuar Pajamas (hers have painted nails and short drawers). Casual: the Au
+// Ra's (White Moonfire Happi, Street Handwear dyed 6, Neo-Ishgardian Bottoms of Healing dyed 102, Calfskin Rider's Shoes
+// dyed 101). Hoodie: Oversized Plain Hooded Tunic over Street trousers and shoes. School: the Collegiate set. Beach:
+// Summer's Flame, for men Summer Sunset. A saved pick of one that is gone: the character's own outfit.
 const OUTFITS = {
-  pyjamas: {name: 'Pyjamas', gear: DEFAULT_CHARA.gear},
+  pyjamas: {name: 'Pyjamas', gear: DEFAULT_CHARA.gear, men: [[40409], [40410], [40411]]},
   casual: {name: 'Casual', gear: [[27947], [36828, 6], [29455, 102], [32802, 101]]},
-  varsity: {name: 'Varsity', gear: [[36837], [36838], [36842], [36840]], men: [[36837], [36838], [36839], [36840]]},
-  beach: {name: 'Beach', gear: [[30750], [30751], [30752], [30753], [30754]], men: [[36833], [36834], [36835], [36836]]},  // Summer's Flame; Summer Sunset
-  festival: {name: 'Summer festival', gear: [[2971], [39512]], men: [[2967], [39512]]},  // yukata and geta
-  formal: {name: 'Formal', gear: [[47261], [47262]], men: [[47258], [47259], [47260]]},  // Summertide Formal
-  starlight: {name: 'Starlight', gear: [[9272], [9273], [3640], [9274], [9275]]},
+  hoodie: {name: 'Hoodie', gear: [[52613], [36829], [36830]]},
+  school: {name: 'School', gear: [[32809], [32810], [32811]], men: [[32806], [32807], [32808]]},
+  beach: {name: 'Beach', gear: [[30750], [30751], [30752], [30753], [30754]], men: [[36833], [36834], [36835], [36836]]},
   housemaid: {name: 'Housemaid', menName: 'Butler', gear: [[14972], [14973], [14974], [14975], [14976]], men: [[14977], [14978], [14979], [14980], [14981]]},
 };
 const OWN_OUTFIT = {miqote: 'pyjamas', aura: 'casual'};

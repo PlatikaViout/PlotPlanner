@@ -2261,6 +2261,13 @@ for (const id of ['standard', 'physical']) THREE.ShaderLib[id].uniforms.lamps = 
   THREE.ShaderChunk.normal_fragment_begin = THREE.ShaderChunk.normal_fragment_begin.replace(sig,
     `#if defined( USE_ALPHATEST ) && defined( STANDARD ) && ! defined( CHARA_FILL )\n\tfloat faceDirection = 1.0;\n#else\n\t${sig}\n#endif`);
 }
+// A vertex may have no normal of its own (0 0 0: where a leaf card meets its twig). three.js makes it NaN, which blackens
+// every triangle it belongs to; left at none, the other corners' count, as in the game (normalized per pixel).
+{
+  const sig = 'vNormal = normalize( transformedNormal );';
+  if (!THREE.ShaderChunk.normal_vertex.includes(sig)) console.warn('three.js normal chunk changed: leaves without normals turn black');
+  THREE.ShaderChunk.normal_vertex = THREE.ShaderChunk.normal_vertex.replace(sig, 'vNormal = transformedNormal / max( length( transformedNormal ), 1e-6 );');
+}
 // The character's shadows (charaShadowStep), on everything lit: the character itself and the room around it. Its
 // light is matched by place; the point is pushed 12 mm out along the normal, so surfaces at a grazing angle to the
 // light don't shadow themselves. A soft edge (25 taps), and nothing outside the map's view.

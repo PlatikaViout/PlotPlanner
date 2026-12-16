@@ -28,7 +28,12 @@ folder (Ctrl+H shows it in the folder window, Ctrl+L lets you type the path). Pi
 the `game` folder works too.
 
 - Chrome and Edge remember the folder. Later visits only ask for permission again.
+- Chrome and Edge refuse every folder inside `C:\Program Files (x86)` and `C:\Program Files`, and on Linux inside
+  `~/.local/share` ("Can't open this folder"). If your game is there, choose the folder with **Open a refused folder**
+  instead, again on each visit.
 - Firefox can't keep folder access, so it asks for the folder on every visit.
+- Firefox, and **Open a refused folder** in Chrome and Edge, ask whether to upload the files. Choose **Upload**:
+  that is only the browser's wording, the files are read on your computer and never leave it.
 
 The first start prepares everything behind a loading screen (the item list, the house, the characters, the lighting),
 which can take up to a minute; later starts take a few seconds. The Graphics settings are on that screen too, to turn

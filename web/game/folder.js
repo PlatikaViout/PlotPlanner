@@ -1,6 +1,7 @@
 // The game folder, as the browser hands it over: a directory handle (File System Access API: Chrome, Edge; it
 // can be kept in IndexedDB and reused on the next visit) or the files of an <input webkitdirectory> (every other
-// browser; picked again each visit). Either way the files stay on the user's computer and are only read.
+// browser, and Chrome and Edge for a folder their own picker refuses; picked again each visit). Either way the files
+// stay on the user's computer and are only read.
 //
 // A "source" is {handle} or {files: Map(relPath -> File)}, with paths relative to the game folder (the one holding
 // ffxivgame.ver and sqpack/). Both kinds can be posted to a worker.

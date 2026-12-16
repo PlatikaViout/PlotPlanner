@@ -347,9 +347,10 @@ addEventListener('error', e => { if (e.target instanceof HTMLScriptElement) boot
 <li>Steam: <code>steamapps\common\FINAL FANTASY XIV Online\game</code></li>
 <li>Linux (XIVLauncher): <code>/home/<i>you</i>/.xlcore/ffxiv/game</code> (a hidden folder: press Ctrl+H in the folder window to show it, or Ctrl+L to type the path)</li></ul>
 <p class="small text-body-secondary mb-0">The game files are only read, never changed, and never leave your computer. Models built from them are cached in your browser, so later visits load faster.</p>
-<p id="gameKeep" class="small text-body-secondary mb-0" hidden>Your browser will ask for permission to view the folder.</p>
+<p id="gameKeep" class="small text-body-secondary mt-2 mb-0" hidden>Your browser will ask for permission to view the folder. If the browser says it can't open the folder, choose the folder with <b>Open a refused folder</b> instead, again on each visit. Chrome and Edge refuse every folder inside <code>C:\Program Files (x86)</code> and <code>C:\Program Files</code>. When the browser then asks whether to upload the files, choose <b>Upload</b>: the files still never leave your computer.</p>
+<p id="gameUpload" class="small text-body-secondary mt-2 mb-0" hidden>When the browser asks whether to upload the files, choose <b>Upload</b>: the files still never leave your computer.</p>
 <div id="gameErr" class="alert alert-danger py-2 small mt-3 mb-0" hidden></div>
-<div class="d-flex gap-2 mt-3"><button id="gamePick" class="btn btn-primary"><i class="fa-regular fa-folder-open me-1"></i>Choose folder</button><button id="gameAgain" class="btn btn-tool" hidden>Use the last folder</button></div>
+<div class="d-flex gap-2 mt-3"><button id="gamePick" class="btn btn-primary"><i class="fa-regular fa-folder-open me-1"></i>Choose folder</button><button id="gameRefused" class="btn btn-tool" title="When the browser says it can't open the folder you chose, choose the folder with this button instead. The browser forgets the folder after each visit." hidden>Open a refused folder</button><button id="gameAgain" class="btn btn-tool" hidden>Use the last folder</button></div>
 <input id="gameFiles" type="file" webkitdirectory hidden></div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -2988,19 +2989,24 @@ async function connectGame() {
   }
   $('gameAgain').hidden = !saved;
   $('gameInvite').hidden = !/#join=[a-z0-9]/.test(location.hash);
-  $('gameKeep').hidden = !canKeepFolder;
+  $('gameKeep').hidden = $('gameRefused').hidden = !canKeepFolder; $('gameUpload').hidden = canKeepFolder;
   dlg.hidden = false;
   return new Promise(done => {
     const attempt = async fn => {
-      err.hidden = true; $('gamePick').disabled = $('gameAgain').disabled = true;
+      const off = on => { for (const id of ['gamePick', 'gameRefused', 'gameAgain']) $(id).disabled = on; };
+      err.hidden = true; off(true);
       try { await fn(); dlg.hidden = true; done(); }
       catch (e) { if (e.name !== 'AbortError') { err.textContent = e.message; err.hidden = false; } }
-      finally { $('gamePick').disabled = $('gameAgain').disabled = false; }
+      finally { off(false); }
     };
     $('gameAgain').onclick = () => attempt(async () => {
       if (await saved.requestPermission({mode: 'read'}) !== 'granted') throw new Error('Permission to read the folder was not given.');
       await startGame({handle: saved}, saved.name);
     });
+    // Chromium's folder picker refuses system folders and all inside them, Program Files included, where the game is
+    // installed unless told otherwise ("Can't open this folder"; to the page, the same as cancelled). Its <input
+    // webkitdirectory> doesn't.
+    $('gameRefused').onclick = () => $('gameFiles').click();
     $('gamePick').onclick = () => {
       if (!canKeepFolder) return $('gameFiles').click();
       attempt(async () => {
@@ -3015,6 +3021,7 @@ async function connectGame() {
       const src = sourceFromFileList($('gameFiles').files); $('gameFiles').value = '';
       if (!src) throw new Error('That folder is not the game folder. Select the folder named game inside your installation.');
       await startGame({files: src.files}, src.name);
+      if (canKeepFolder) await saveFolder(null);   // else the next visit would start with an older folder, as "the last"
     });
   });
 }

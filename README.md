@@ -48,9 +48,9 @@ cached in the browser for that game version; after a game patch the cache starts
   game's ambient occlusion. Dyes, and wallpaper and flooring on partitions. Fireplaces and candles burn and waterfalls
   run (a Settings switch turns the effects off). A warmth slider matches the light to how it looks on your screen in
   game.
-- **Placing like in game.** Move and rotate with arrows, snap to the house's grid, and settle items onto the floor
-  or flat against a wall as MakePlace does. Items on a table move with it. Exact positions can be typed in.
-  Undo, redo, duplicate.
+- **Placing like in game.** Move items with arrows and turn them with a ring, snap to the house's grid, and settle
+  items onto the floor or flat against a wall as MakePlace does. Items on a table move with it. Exact positions can be
+  typed in. Undo, redo, duplicate.
 - **Walk through the house.** Walk mode, first or third person as a Miqo'te or an Au Ra built from the game, or as
   [your own character](#your-own-character), with the game's Standard or Legacy movement, autorun, collision, gravity
   and doors that open as you come near. Your character looks at the item you select.

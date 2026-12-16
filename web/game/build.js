@@ -62,6 +62,15 @@ const QUAD = {pos: new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -
   nrm: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), col: new Uint8Array(16).fill(255),
   uv: [0, 1, 2, 3].map(() => new Float32Array([-0.5, 0.5, 0.5, 0.5, 0.5, -0.5, -0.5, -0.5])), idx: new Uint16Array([0, 1, 2, 0, 2, 3])};  // turning the way its normal faces, like the effect models' own meshes
 
+/** The images in a .glb whose builder was `named`, encoded: [their key (see _texture), {bytes, mime}] each. */
+export function* glbImages(glb) {
+  const v = new DataView(glb), len = v.getUint32(12, true), {images, bufferViews} = JSON.parse(new TextDecoder().decode(new Uint8Array(glb, 20, len)));
+  for (const {bufferView, mimeType, extras} of images ?? []) {
+    const {byteOffset, byteLength} = bufferViews[bufferView];
+    if (extras?.key) yield [extras.key, {bytes: new Uint8Array(glb, 28 + len + byteOffset, byteLength), mime: mimeType}];
+  }
+}
+
 export class GlbBuilder {
   /** `images`: a Map shared between builders (key -> Promise of encoded image or null), so a texture used by many
    *  models is decoded and encoded once. */
@@ -198,7 +207,7 @@ export class GlbBuilder {
     if (enc) {
       const off = this._append(enc.bytes);
       this.views.push({buffer: 0, byteOffset: off, byteLength: enc.bytes.length});
-      this.images.push({bufferView: this.views.length - 1, mimeType: enc.mime});
+      this.images.push({bufferView: this.views.length - 1, mimeType: enc.mime, ...this.named && {extras: {key}}});
       this.textures.push({source: this.images.length - 1, sampler: 0});
       ti = this.textures.length - 1;
     }

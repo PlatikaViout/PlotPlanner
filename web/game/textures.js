@@ -108,45 +108,44 @@ const WEIGHTS = {2: W2, 3: W3, 4: W4};
 const MODES = [[3, 4, 0, 0, 4, 0, 1, 0, 3, 0], [2, 6, 0, 0, 6, 0, 0, 1, 3, 0], [3, 6, 0, 0, 5, 0, 0, 0, 2, 0], [2, 6, 0, 0, 7, 0, 1, 0, 2, 0],
   [1, 0, 2, 1, 5, 6, 0, 0, 2, 3], [1, 0, 2, 0, 7, 8, 0, 0, 2, 2], [1, 0, 0, 0, 7, 7, 1, 0, 4, 0], [2, 6, 0, 0, 5, 5, 1, 0, 2, 0]];
 
+// Scratch of bc7Block: the block's four words (and a 0 after them), its end points (red, green, blue, alpha each), their
+// lowest bits, and each pixel's two indices.
+const words = new Uint32Array(5), ends = new Int32Array(24), low = new Int32Array(6), idx1 = new Uint8Array(16), idx2 = new Uint8Array(16);
+let bit = 0;
+/** The block's next `n` bits (at most 8), the lowest first. */
+function get(n) {
+  const w = bit >> 5, s = bit & 31;
+  bit += n;
+  return (s + n > 32 ? words[w] >>> s | words[w + 1] << 32 - s : words[w] >>> s) & (1 << n) - 1;
+}
 function bc7Block(s, o, px) {
-  let lo = 0n, hi = 0n;
-  for (let i = 7; i >= 0; i--) { lo = lo << 8n | BigInt(s[o + i]); hi = hi << 8n | BigInt(s[o + 8 + i]); }
-  const blk = lo | hi << 64n;
-  let pos = 0;
-  const get = n => { const v = Number(blk >> BigInt(pos) & ((1n << BigInt(n)) - 1n)); pos += n; return v; };
+  for (let i = 0; i < 4; i++) words[i] = s[o + i * 4] | s[o + i * 4 + 1] << 8 | s[o + i * 4 + 2] << 16 | s[o + i * 4 + 3] << 24;
+  bit = 0;
   let mode = 0;
   while (mode < 8 && !get(1)) mode++;
   if (mode === 8) { px.fill(0); return; }
   const [ns, pb, rb, isb, cb, ab, epb, spb, ib, ib2] = MODES[mode];
-  const part = get(pb), rot = get(rb), isel = get(isb);
-  const ep = [];  // [endpoint][channel]
-  for (let i = 0; i < ns * 2; i++) ep.push([0, 0, 0, 255]);
-  for (let c = 0; c < 3; c++) for (let i = 0; i < ns * 2; i++) ep[i][c] = get(cb);
-  if (ab) for (let i = 0; i < ns * 2; i++) ep[i][3] = get(ab);
-  const pbits = [];
-  if (epb) for (let i = 0; i < ns * 2; i++) pbits.push(get(1));
-  if (spb) for (let i = 0; i < ns; i++) { const b = get(1); pbits.push(b, b); }
-  for (let i = 0; i < ns * 2; i++) for (let c = 0; c < 4; c++) {
-    if (c === 3 && !ab) continue;
-    let bits = c === 3 ? ab : cb, v = ep[i][c];
-    if (pbits.length) { v = v << 1 | pbits[i]; bits++; }
-    ep[i][c] = (v << (8 - bits)) | (v >> (2 * bits - 8));
+  const part = get(pb), rot = get(rb), isel = get(isb), n = ns * 2;
+  for (let c = 0; c < 3; c++) for (let i = 0; i < n; i++) ends[i * 4 + c] = get(cb);
+  for (let i = 0; i < n; i++) ends[i * 4 + 3] = ab ? get(ab) : 255;
+  if (epb) for (let i = 0; i < n; i++) low[i] = get(1);
+  if (spb) for (let i = 0; i < ns; i++) low[i * 2] = low[i * 2 + 1] = get(1);
+  const plus = epb || spb ? 1 : 0;
+  for (let i = 0; i < n; i++) for (let c = ab ? 3 : 2; c >= 0; c--) {
+    const bits = (c === 3 ? ab : cb) + plus, v = plus ? ends[i * 4 + c] << 1 | low[i] : ends[i * 4 + c];
+    ends[i * 4 + c] = v << 8 - bits | v >> 2 * bits - 8;
   }
-  const subset = i => ns === 1 ? 0 : ns === 2 ? (P2[part] >> i) & 1 : (P3[part] >>> (2 * i)) & 3;
-  const anchor = (i, sub) => i === 0 || (ns === 2 && sub === 1 && i === A2[part]) ||
-    (ns === 3 && ((sub === 1 && i === A3a[part]) || (sub === 2 && i === A3b[part])));
-  const idx1 = [], idx2 = [];
-  for (let i = 0; i < 16; i++) { const sub = subset(i); idx1.push(get(anchor(i, sub) ? ib - 1 : ib)); }
-  if (ib2) for (let i = 0; i < 16; i++) idx2.push(get(i === 0 ? ib2 - 1 : ib2));
+  const subsets = ns === 2 ? P2[part] : ns === 3 ? P3[part] : 0, a2 = ns === 2 ? A2[part] : ns === 3 ? A3a[part] : 0, a3 = ns === 3 ? A3b[part] : 0;  // (an anchor's highest bit isn't stored; pixel 0 always is one)
+  for (let i = 0; i < 16; i++) idx1[i] = get(i === 0 || i === a2 || i === a3 ? ib - 1 : ib);
+  if (ib2) for (let i = 0; i < 16; i++) idx2[i] = get(i === 0 ? ib2 - 1 : ib2);
+  const [ci, ai] = !ib2 ? [idx1, idx1] : isel ? [idx2, idx1] : [idx1, idx2], cw = WEIGHTS[isel ? ib2 : ib], aw = WEIGHTS[ib2 && !isel ? ib2 : ib];
   for (let i = 0; i < 16; i++) {
-    const sub = subset(i), e0 = ep[sub * 2], e1 = ep[sub * 2 + 1];
-    let ci = idx1[i], ai = idx1[i], cw = WEIGHTS[ib], aw = WEIGHTS[ib];
-    if (ib2) { if (isel) { ci = idx2[i]; cw = WEIGHTS[ib2]; } else { ai = idx2[i]; aw = WEIGHTS[ib2]; } }
-    for (let c = 0; c < 4; c++) {
-      const w = c === 3 ? aw[ai] : cw[ci];
-      px[i * 4 + c] = ((64 - w) * e0[c] + w * e1[c] + 32) >> 6;
-    }
-    if (rot) { const t = px[i * 4 + 3]; px[i * 4 + 3] = px[i * 4 + rot - 1]; px[i * 4 + rot - 1] = t; }
+    const e = (ns === 2 ? subsets >> i & 1 : subsets >>> 2 * i & 3) * 8, w = cw[ci[i]], a = aw[ai[i]], q = i * 4;
+    px[q] = (64 - w) * ends[e] + w * ends[e + 4] + 32 >> 6;
+    px[q + 1] = (64 - w) * ends[e + 1] + w * ends[e + 5] + 32 >> 6;
+    px[q + 2] = (64 - w) * ends[e + 2] + w * ends[e + 6] + 32 >> 6;
+    px[q + 3] = (64 - a) * ends[e + 3] + a * ends[e + 7] + 32 >> 6;
+    if (rot) { const t = px[q + 3]; px[q + 3] = px[q + rot - 1]; px[q + rot - 1] = t; }
   }
 }
 
@@ -182,25 +181,22 @@ export function decodeTex(data, maxSize = 512, slice = 0) {
   if (surf + sliceBytes > data.length) throw new Error(`texture slice ${slice} is missing`);
   const out = new Uint8Array(w * h * 4);
   if (f[0] === -1) {
+    const grey = f[1] === 'L';
     for (let i = 0, s = surf; i < w * h; i++, s++) {
       const c = data[s];
-      if (f[1] === 'L') out.set([c, c, c, 255], i * 4); else out.set([255, 255, 255, c], i * 4);
+      out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = grey ? c : 255; out[i * 4 + 3] = grey ? 255 : c;
     }
   } else if (f[0] < 0) {
     for (let i = 0, s = surf; i < w * h; i++, s += 4) {
       out[i * 4] = data[s + 2]; out[i * 4 + 1] = data[s + 1]; out[i * 4 + 2] = data[s]; out[i * 4 + 3] = f[1] ? data[s + 3] : 255;
     }
   } else {
-    const [size, block] = f, bw = Math.ceil(w / 4), bh = Math.ceil(h / 4), px = new Uint8Array(64);
+    // (Whole pixels are copied, as 32-bit values.)
+    const [size, block] = f, bw = Math.ceil(w / 4), bh = Math.ceil(h / 4), px = new Uint8Array(64), from = new Uint32Array(px.buffer), to = new Uint32Array(out.buffer);
     for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
       block(data, surf + (by * bw + bx) * size, px);
-      for (let y = 0; y < 4; y++) {
-        const yy = by * 4 + y; if (yy >= h) break;
-        for (let x = 0; x < 4; x++) {
-          const xx = bx * 4 + x; if (xx >= w) break;
-          out.set(px.subarray((y * 4 + x) * 4, (y * 4 + x) * 4 + 4), (yy * w + xx) * 4);
-        }
-      }
+      const nx = Math.min(4, w - bx * 4), ny = Math.min(4, h - by * 4);
+      for (let y = 0; y < ny; y++) for (let x = 0, at = (by * 4 + y) * w + bx * 4; x < nx; x++) to[at + x] = from[y * 4 + x];
     }
   }
   return shrink({width: w, height: h, data: out}, maxSize);
@@ -219,6 +215,15 @@ export function resize(img, nw, nh) {
   const {width: w, height: h, data: d} = img;
   if (nw === w && nh === h) return img;
   const out = new Uint8Array(nw * nh * 4), sx = w / nw, sy = h / nh, acc = new Float64Array(4);
+  if (Number.isInteger(sx) && Number.isInteger(sy)) {  // whole pixels only: the same mean, without the shares
+    for (let y = 0, o = 0; y < nh; y++) for (let x = 0; x < nw; x++, o += 4) {
+      let r = 0, g = 0, b = 0, a = 0;
+      for (let yy = y * sy; yy < (y + 1) * sy; yy++) for (let i = (yy * w + x * sx) * 4, end = i + sx * 4; i < end; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; a += d[i + 3]; }
+      const n = sx * sy;
+      out[o] = Math.round(r / n); out[o + 1] = Math.round(g / n); out[o + 2] = Math.round(b / n); out[o + 3] = Math.round(a / n);
+    }
+    return {width: nw, height: nh, data: out};
+  }
   for (let y = 0; y < nh; y++) {
     const y0 = y * sy, y1 = y0 + sy;
     for (let x = 0; x < nw; x++) {

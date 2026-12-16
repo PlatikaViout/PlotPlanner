@@ -3,7 +3,7 @@
 
 import {sheet} from './excel.js';
 import {furnitureSgb, defaultStain} from './sgb.js';
-import {GlbBuilder, WALL_SLOT, FLOOR_SLOT} from './build.js';
+import {GlbBuilder, glbImages, WALL_SLOT, FLOOR_SLOT} from './build.js';
 import {buildShell, fixtureOptions} from './shell.js';
 import {decodeTex} from './textures.js';
 import {buildCharacter, buildMinion} from './chara.js';
@@ -112,6 +112,9 @@ export class GameLibrary {
     for (const w of b.warnings) this.log(`  ${itemId}: ${w}`);
     return glb;
   }
+
+  /** The images of a character built before (its .glb): the next one with the same face, hair or gear takes them. */
+  addImages(glb) { for (const [key, image] of glbImages(glb)) if (!this.images.has(key)) this.images.set(key, Promise.resolve(image)); }
 
   /** The .glb of a player character, or of a minion (skinned, with their animations): see chara.js for `spec`. */
   async character(spec) {

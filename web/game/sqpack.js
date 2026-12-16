@@ -17,11 +17,16 @@ export function pathHash(s) {
   return c >>> 0;
 }
 
-/** Raw deflate, as the game's blocks are stored. */
-async function inflate(bytes) {
-  const s = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(s).arrayBuffer());
+/** `bytes` through a CompressionStream or DecompressionStream. (Written and read by hand: a Blob as its source and a Response
+ *  at its end go through the browser's main process, for each of a texture's hundred blocks.) */
+export async function through(stream, bytes) {
+  const to = stream.writable.getWriter(), from = stream.readable.getReader(), out = [];
+  to.write(bytes).catch(() => {}); to.close().catch(() => {});  // (what fails there fails the read too)
+  for (let r; !(r = await from.read()).done;) out.push(r.value);
+  return Repo._concat(out);
 }
+/** Raw deflate, as the game's blocks are stored. */
+const inflate = bytes => through(new DecompressionStream('deflate-raw'), bytes);
 
 const hex2 = n => n.toString(16).padStart(2, '0');
 
@@ -78,9 +83,9 @@ export class Repo {
     if (data === undefined) throw new Error(`not in the game: ${path}`);
     const dat = await this.getFile(`${base}.dat${(data >>> 1) & 7}`);
     const offset = (data & ~0xF) * 8;  // may pass 2^31: plain arithmetic, not bit ops
-    const head = new DataView(await dat.slice(offset, offset + 0x18).arrayBuffer());
-    const hsize = head.getUint32(0, true), type = head.getUint32(4, true), usize = head.getUint32(8, true);
-    const header = new DataView(await dat.slice(offset, offset + hsize).arrayBuffer());
+    let header = new DataView(await dat.slice(offset, offset + 0x400).arrayBuffer());  // (nearly every header fits)
+    const hsize = header.getUint32(0, true), type = header.getUint32(4, true), usize = header.getUint32(8, true);
+    if (hsize > header.byteLength) header = new DataView(await dat.slice(offset, offset + hsize).arrayBuffer());
     const at = offset + hsize;  // the blocks start here
     if (type === 2) return this._standard(dat, at, header, usize);
     if (type === 3) return this._model(dat, at, header);
@@ -88,9 +93,10 @@ export class Repo {
     throw new Error(`file type ${type} for ${path}`);
   }
 
-  /** Read `size` bytes at `pos` in one go and unpack the blocks starting at `offsets` (relative to `pos`), in order. */
-  static async _blocks(dat, pos, size, offsets) {
-    const buf = new Uint8Array(await dat.slice(pos, pos + size).arrayBuffer());
+  static async _bytes(dat, pos, size) { return new Uint8Array(await dat.slice(pos, pos + size).arrayBuffer()); }
+
+  /** Unpack the blocks starting at `offsets` in `buf`, in order. */
+  static _blocks(buf, offsets) {
     const v = new DataView(buf.buffer);
     return Promise.all(offsets.map(o => {
       const csize = v.getUint32(o + 8, true), usize = v.getUint32(o + 12, true), hs = 16;  // block header: size, 0, csize, usize
@@ -112,7 +118,7 @@ export class Repo {
       const o = h.getUint32(0x18 + i * 8, true), cs = h.getUint16(0x18 + i * 8 + 4, true);
       offs.push(o); end = Math.max(end, o + cs);
     }
-    return Repo._concat(await Repo._blocks(dat, at, end, offs), usize);
+    return Repo._concat(await Repo._blocks(await Repo._bytes(dat, at, end), offs), usize);
   }
 
   async _texture(dat, at, h, allLods = false) {
@@ -126,9 +132,8 @@ export class Repo {
       for (let b = 0; b < bcnt; b++) { offs.push(pos); pos += h.getUint16(bstart + (bofs + b) * 2, true); }
       end = Math.max(end, coff + csize, pos);
     }
-    const texHeader = new Uint8Array(await dat.slice(at, at + lod(0)[0]).arrayBuffer());  // the .tex header, stored raw
-    const blocks = await Repo._blocks(dat, at, end, offs);
-    return Repo._concat([texHeader, ...blocks]);
+    const buf = await Repo._bytes(dat, at, end);
+    return Repo._concat([buf.subarray(0, lod(0)[0]), ...await Repo._blocks(buf, offs)]);  // the .tex header first, stored raw
   }
 
   async _model(dat, at, h) {
@@ -138,13 +143,15 @@ export class Repo {
     arr(4, 11); const csizes = arr(4, 11), offs = arr(4, 11), bidx = arr(2, 11), bnum = arr(2, 11);
     const [vdecl, nmat] = arr(2, 2), [nlod, ibstream, edge] = arr(1, 4);
     const bsizes = arr(2, bnum.reduce((a, b) => a + b, 0));
-    const section = async i => {
-      if (!bnum[i]) return new Uint8Array(0);
-      const rel = []; let pos = 0;
-      for (let b = bidx[i]; b < bidx[i] + bnum[i]; b++) { rel.push(pos); pos += bsizes[b]; }
-      return Repo._concat(await Repo._blocks(dat, at + offs[i], Math.max(pos, csizes[i]), rel));
-    };
-    const secs = await Promise.all(Array.from({length: 11}, (_, i) => section(i)));
+    let end = 0;
+    const rel = bnum.map((n, i) => {  // where each section's blocks start
+      const out = []; let pos = offs[i];
+      for (let b = bidx[i]; b < bidx[i] + n; b++) { out.push(pos); pos += bsizes[b]; }
+      if (n) end = Math.max(end, pos, offs[i] + csizes[i]);
+      return out;
+    });
+    const buf = await Repo._bytes(dat, at, end);
+    const secs = await Promise.all(rel.map(async r => Repo._concat(await Repo._blocks(buf, r))));
     const [stack, runtime] = secs;
     const base = 0x44 + stack.length + runtime.length, body = [];
     const vo = [], io = [], vs = [], is = [];

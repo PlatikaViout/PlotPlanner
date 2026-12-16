@@ -4,6 +4,8 @@
 // PNGs are written here rather than by a canvas: a canvas keeps colours premultiplied by alpha, which turns the
 // colour under transparent pixels black, and texture filtering then shows dark fringes around cut-out leaves.
 
+import {through} from './sqpack.js';
+
 const CRC = new Uint32Array(256).map((_, n) => {
   let c = n;
   for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
@@ -22,10 +24,7 @@ function chunk(type, data) {
   v.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
   return out;
 }
-async function zlib(bytes) {
-  const s = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'));
-  return new Uint8Array(await new Response(s).arrayBuffer());
-}
+const zlib = bytes => through(new CompressionStream('deflate'), bytes);
 
 /** RGBA -> PNG bytes, each row with the "Sub" filter (left-neighbour differences: smaller files). */
 export async function png({width, height, data}) {
@@ -44,12 +43,13 @@ export async function png({width, height, data}) {
   return out;
 }
 
-/** RGBA -> JPEG bytes (alpha dropped, as PIL's convert("RGB")). */
+/** RGBA -> JPEG bytes (alpha dropped, as PIL's convert("RGB")). The canvas stays in memory: one on the graphics card has
+ *  to be read back first. */
 export async function jpeg({width, height, data}) {
   const px = new Uint8ClampedArray(data);
   for (let i = 3; i < px.length; i += 4) px[i] = 255;
   const c = new OffscreenCanvas(width, height);
-  c.getContext('2d').putImageData(new ImageData(px, width, height), 0, 0);
+  c.getContext('2d', {willReadFrequently: true}).putImageData(new ImageData(px, width, height), 0, 0);
   return new Uint8Array(await (await c.convertToBlob({type: 'image/jpeg', quality: 0.85})).arrayBuffer());
 }
 

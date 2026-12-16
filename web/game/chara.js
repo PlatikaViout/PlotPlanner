@@ -187,7 +187,25 @@ const shown = (attributes, features, imcMask = 0x3FF, off = []) => attributes.ev
   const m = /^atr_[a-z]v_([a-j])$/.exec(a);
   return !m || !!(imcMask >> (m[1].charCodeAt(0) - 97) & 1);
 });
-const toSrgb = c => Math.round(255 * Math.min(1, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
+const srgbOf = c => Math.round(255 * Math.min(1, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
+// srgbOf without a power per pixel channel (a third of a character's build): the least value that gives each of 0-255, and
+// for each 4096th from 0 to 1 the one it gives.
+const SRGB_FROM = Float64Array.from({length: 257}, (_, k) => {
+  if (k === 0 || k === 256) return k ? Infinity : 0;
+  let a = 0, b = 1;  // srgbOf(a) < k <= srgbOf(b), down to neighbouring doubles
+  for (let m = 0.5; m > a && m < b; m = (a + b) / 2) if (srgbOf(m) < k) a = m; else b = m;
+  return b;
+});
+const SRGB_AT = Uint8Array.from({length: 4096}, (_, i) => srgbOf(i / 4096));
+/** A linear value (1 and over: 1) as an sRGB byte. */
+function toSrgb(c) {
+  if (c >= 1) return 255;
+  if (!(c >= 0)) return srgbOf(c);
+  let k = SRGB_AT[c * 4096 | 0];
+  while (c >= SRGB_FROM[k + 1]) k++;
+  return k;
+}
+const mix = (a, b, t) => a + (b - a) * t;
 const luma = c => 0.29891 * c[0] + 0.58661 * c[1] + 0.11448 * c[2];  // the game's weights (its shaders use these)
 const squared = c => c.slice(0, 3).map(x => x * x);
 // iris.shpk's material values: the white of the eye's colour (squared in the shader) and how far it takes on the skin
@@ -251,7 +269,7 @@ function enlarged({width, height, data}, w, h) {
 const sheerSeen = new WeakMap();  // by repo: how each model's materials are seen through (seeThrough), once measured
 
 class CharaBuilder extends GlbBuilder {
-  constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; this.shapes = []; this.boneScale = new Map(); this.boneMove = new Map(); this.sized = new Map(); this.headTop = -Infinity; }
+  constructor(repo, opts, colors, features) { super(repo, opts); this.colors = colors; this.features = features; this.named = true; this.shapes = []; this.boneScale = new Map(); this.boneMove = new Map(); this.sized = new Map(); this.headTop = -Infinity; }
 
   /** The skin tile's layer as its average (red, green, blue, alpha, 0-1): the game tiles it 20 times over a face and
    *  100 over a body (on the second UV set), and layer 63, the one skin uses, is flat to within 1-2%, so its average
@@ -546,39 +564,42 @@ class CharaBuilder extends GlbBuilder {
         const opacity = (cut || sheer) && norm ? (id ? await fit(norm, w, h) : s) : null;
         const mk = mask ?? shineMap ? await fit(mask ?? shineMap, w, h) : null;
         const out = new Uint8Array(s.length), orm = new Uint8Array(s.length), spec = new Uint8Array(s.length);
-        const emit = glow > 0 ? new Uint8Array(s.length) : null, last = F.length - 1;
+        const emit = glow > 0 ? new Uint8Array(s.length) : null, last = F.length - 1, f0 = [0, 0, 0];
         for (let i = 0; i < s.length; i += 4) {
           let ia, ib, t;
           if (id) { const p = Math.min(last >> 1, Math.round(s[i] / 17)); ia = 2 * p + 1; ib = 2 * p; t = s[i + 1] / 255; }
           else { const x = s[i + 3] / 255 * last, k = Math.floor(x); ia = k; ib = Math.min(last, k + 1); t = x - k; }
-          const fa = F[ia], fb = F[ib], at = k => fa[k] + (fb[k] - fa[k]) * t, tile = k => tiles[ia][k] + (tiles[ib][k] - tiles[ia][k]) * t;
+          const fa = F[ia], fb = F[ib], ta = tiles[ia], tb = tiles[ib];  // value k here: mix(fa[k], fb[k], t)
           const m0 = mk ? mk[i] / 255 : 1, m1 = mk ? mk[i + 1] / 255 : 1, m2 = mk ? mk[i + 2] / 255 : 1;
-          // F0 = f0(c) x shine head-on, shine at grazing angles; `lit` the colour's share.
-          let rough, shine, f0, lit = tile(1);
+          // F0 = f0 x shine head-on, shine at grazing angles; `lit` the colour's share.
+          let rough, shine, lit = mix(ta[1], tb[1], t);
           if (legacy) {
             // characterlegacy.shpk: a Phong highlight, (R.L)^gloss x strength x mask red squared, its F0 the row's shine colour x
             // mask green squared, with no 0.04 and the colour not darkened for it. As GGX: the roughness and scale that fit its
             // lobe best (gloss 1-100, seen at 18 to 66 degrees).
-            const gloss = Math.max(0.2, table.wide ? at(3) : at(7)), strength = table.wide ? at(7) : at(3);
+            const g = table.wide ? 3 : 7, gloss = Math.max(0.2, mix(fa[g], fb[g], t)), strength = mix(fa[10 - g], fb[10 - g], t);
             rough = (0.4 / (gloss + 0.85)) ** 0.25;
-            shine = strength * (tinted ? 1 : m0 * m0) * tile(2) * 1.75 / (gloss + 0.75);
-            f0 = c => at(4 + c) * (tinted ? (mk[i + c] / 255) ** 2 : m1 * m1);
+            shine = strength * (tinted ? 1 : m0 * m0) * mix(ta[2], tb[2], t) * 1.75 / (gloss + 0.75);
+            for (let c = 0; c < 3; c++) f0[c] = mix(fa[4 + c], fb[4 + c], t) * (tinted ? (mk[i + c] / 255) ** 2 : m1 * m1);
             if (!old) lit *= m2 * m2;
           } else {
             // character.shpk: GGX, its F0 lerp(0.04, colour, metal), and everything it shines x the row's shine colour x
             // mask red squared (above 1 on metallic dyes: their silver is 0.04 x 4.4).
-            const h = at(16), metal = Math.min(1, Math.max(0, at(18))), fx = fa[24];
-            rough = softLight(h < 0.5 ? 2 * h * m1 : m1 + (2 * h - 1) * (1 - m1), tile(0));
+            const h = mix(fa[16], fb[16], t), metal = Math.min(1, Math.max(0, mix(fa[18], fb[18], t))), fx = fa[24];
+            rough = softLight(h < 0.5 ? 2 * h * m1 : m1 + (2 * h - 1) * (1 - m1), mix(ta[0], tb[0], t));
             if (fx === 0 || fx === 7 || fx === 10 || fx === 12 || fx >= 17) lit *= m2 * m2;
-            const k = m0 * m0 * tile(2), full = lit, colour = c => Math.max(0, at(c)) * full * (dif ? (dif[i + c] / 255) ** 2 : 1);
-            shine = Math.min(1, k * Math.max(at(4), at(5), at(6)));
-            f0 = c => shine > 0 ? (0.04 + (colour(c) - 0.04) * metal) * at(4 + c) * k / shine : 0;
-            lit *= (1 - metal) * at(11);
+            const k = m0 * m0 * mix(ta[2], tb[2], t);
+            shine = Math.min(1, k * Math.max(mix(fa[4], fb[4], t), mix(fa[5], fb[5], t), mix(fa[6], fb[6], t)));
+            for (let c = 0; c < 3; c++) {
+              const colour = Math.max(0, mix(fa[c], fb[c], t)) * lit * (dif ? (dif[i + c] / 255) ** 2 : 1);
+              f0[c] = shine > 0 ? (0.04 + (colour - 0.04) * metal) * mix(fa[4 + c], fb[4 + c], t) * k / shine : 0;
+            }
+            lit *= (1 - metal) * mix(fa[11], fb[11], t);
           }
           for (let c = 0; c < 3; c++) {
-            out[i + c] = toSrgb(Math.max(0, at(c)) * lit * (dif ? (dif[i + c] / 255) ** 2 : 1));
-            spec[i + c] = toSrgb(Math.max(0, f0(c)));
-            if (emit) emit[i + c] = toSrgb(Math.max(0, at(8 + c)) / glow);
+            out[i + c] = toSrgb(Math.max(0, mix(fa[c], fb[c], t)) * lit * (dif ? (dif[i + c] / 255) ** 2 : 1));
+            spec[i + c] = toSrgb(Math.max(0, f0[c]));
+            if (emit) emit[i + c] = toSrgb(Math.max(0, mix(fa[8 + c], fb[8 + c], t)) / glow);
           }
           orm[i] = 255; orm[i + 1] = Math.round(255 * Math.max(0.04, rough)); orm[i + 2] = 0;
           out[i + 3] = !opacity ? 255 : alphaOf ? Math.round(255 * alphaOf(opacity[i + 2])) : opacity[i + 2];
@@ -587,7 +608,7 @@ class CharaBuilder extends GlbBuilder {
             for (let c = 0; c < 3; c++) out[i + c] = toSrgb(srgb(out[i + c] / 255) * cloth / al);
             out[i + 3] = Math.round(255 * al);
           }
-          if (glass) glassPixel(out, i, [0, 1, 2].map(c => Math.max(0, at(c) * at(11))));
+          if (glass) glassPixel(out, i, [0, 1, 2].map(c => Math.max(0, mix(fa[c], fb[c], t) * mix(fa[11], fb[11], t))));
           orm[i + 3] = 255; spec[i + 3] = Math.round(255 * Math.min(1, Math.max(0, shine)));
           if (emit) emit[i + 3] = 255;
         }

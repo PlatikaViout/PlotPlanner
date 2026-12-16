@@ -12,7 +12,7 @@ import {decodeTex} from './textures.js';
 
 const FORMAT = 49;  // bump when the builder's output changes, so old cached files are not used
 const PREFIX = 'plot-planner-game/';
-const CHARA_FORMAT = 54;  // bump when chara.js output changes (characters only, the furniture cache stays)
+const CHARA_FORMAT = 55;  // bump when chara.js output changes (characters only, the furniture cache stays)
 let lib = null, store = null, version = null;
 const inflight = new Map();  // cache key -> Promise, so the same model asked for twice is built once
 
@@ -27,11 +27,12 @@ async function openStore() {
   } catch (e) { log(`no cache: ${e.message}`); return null; }  // private windows may refuse
 }
 
+const urlOf = key => `${self.location.origin}/${PREFIX}${key}`;
 /** The cached bytes for `key` (ArrayBuffer, or null for "nothing there"), else make(), store and return it (`marks`: more
  *  headers to store it with). */
 function cached(key, type, make, marks = {}) {
   if (inflight.has(key)) return inflight.get(key);
-  const url = `${self.location.origin}/${PREFIX}${key}`;
+  const url = urlOf(key);
   const p = (async () => {
     const hit = store && await store.match(url);
     if (hit) return hit.headers.get('x-none') ? null : hit.arrayBuffer();
@@ -43,6 +44,15 @@ function cached(key, type, make, marks = {}) {
   inflight.set(key, p);
   p.finally(() => inflight.delete(key));
   return p;
+}
+/** By who they are (their settings, without the gear): the character last shown straight from the cache. It holds the
+ *  pictures of the face, hair, skin and gear, encoded: the next outfit takes them from there, instead of making them all
+ *  again (the first one after a start that built nothing). */
+const shown = new Map();
+async function usePictures(who) {
+  const key = shown.get(who); shown.delete(who);
+  if (!key) return;
+  try { const hit = await store?.match(urlOf(key)); if (hit) lib.addImages(await hit.arrayBuffer()); } catch (e) { log(`cache: ${e.message}`); }  // (then they're made)
 }
 /** The characters kept: those every start needs, and the last made (about 10 MB each, and every outfit tried on is one). */
 const KEPT_CHARACTERS = 24;
@@ -98,10 +108,10 @@ const OPS = {
   /** A character's .glb (see buildCharacter) or a minion's; `keep`: every start needs it (trimCharacters). */
   async character(spec, keep) {
     // (The minions by name: an older library, still in the browser's cache, would leave a character under the digest.)
+    const key = `character/${CHARA_FORMAT}-${spec.minion ? `minion-${spec.minion}` : await digest(spec)}.glb`, who = JSON.stringify({...spec, gear: null});
     let made = false;
-    const glb = await cached(`character/${CHARA_FORMAT}-${spec.minion ? `minion-${spec.minion}` : await digest(spec)}.glb`, 'model/gltf-binary', () => { made = true; return lib.character(spec); },
-      keep ? {'x-keep': '1'} : {});
-    if (made) trimCharacters();
+    const glb = await cached(key, 'model/gltf-binary', async () => { made = true; await usePictures(who); return lib.character(spec); }, keep ? {'x-keep': '1'} : {});
+    if (made) trimCharacters(); else shown.set(who, key);
     return glb;
   },
   /** The room's reflection cubemap (an EnvLocation .tex): six RGBA faces of `size`², one after the other

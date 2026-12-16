@@ -146,7 +146,7 @@ canvas{display:block}
 .set-note{font-size:.75rem;color:var(--bs-secondary-color);margin-top:.4rem} .set-note:empty{display:none} .set-note:first-child{margin-top:0}
 .set-note summary,#litOn,#lightMore{color:var(--accent);text-decoration:none} .set-note summary:hover,#litOn:hover,#lightMore:hover{text-decoration:underline}
 .set-note summary{width:fit-content} #litOn{font-size:inherit;vertical-align:baseline} .set-note ol{padding-left:1.1rem;margin:.35rem 0} .set-note b{font-weight:600;color:var(--bs-body-color)}
-.set-pane label:has(.form-range){display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%;font-size:.8rem} .set-pane .form-range{flex:1} .set-pane label:has(.form-range)>span{flex:none;width:6.2rem}
+.set-pane label:has(.form-range){display:flex;align-items:center;gap:.6rem;color:var(--bs-secondary-color);width:100%;font-size:.8rem} .set-pane .form-range{flex:1} .set-pane label:has(.form-range)>span{flex:none;width:6.2rem} #resScaleV{flex:none;width:2.6rem;text-align:right}
 #lightReset{margin-top:.6rem}
 /* The characters: their list gives way first, then the whole tab scrolls. */
 #setBody:has([data-pane="chara"]:not([hidden])){display:flex;flex-direction:column;padding-bottom:0} .set-pane[data-pane="chara"]>:last-child{padding-bottom:.8rem}
@@ -273,7 +273,9 @@ canvas{display:block}
 <div class="set-note">In Together, friends see your minion while you fly.</div></div>
 <div class="set-pane" role="tabpanel" aria-label="Graphics" data-pane="gfx" hidden><h6><i class="fa-solid fa-gauge-high"></i>Frame rate limit</h6>
 <div id="fpsCaps" class="btn-group w-100" role="group" aria-label="Frame rate limit" title="Fewer frames per second keep the computer cooler and quieter"></div>
-<div class="form-check form-switch small"><input id="autoRes" class="form-check-input" type="checkbox"><label class="form-check-label" for="autoRes" title="When the graphics card can't keep up with the frame rate limit, the 3D view is drawn at a lower resolution (down to half), and back up when there's room. Menus and text stay sharp.">Dynamic resolution</label></div>
+<h6><i class="fa-solid fa-expand"></i>3D resolution scaling</h6>
+<label title="The 3D view is drawn at this share of the screen's width and height, then enlarged and sharpened with AMD FSR, as in the game. Lower is faster."><input id="resScale" class="form-range" type="range" min="50" max="100" step="1" value="100" aria-label="3D resolution scaling"><b id="resScaleV"></b></label>
+<div class="form-check form-switch small"><input id="autoRes" class="form-check-input" type="checkbox"><label class="form-check-label" for="autoRes" title="When the graphics card can't keep up with the frame rate limit, the 3D view's resolution goes down by itself from the setting above (to 50% at the lowest), and back up to it when there's room. Menus and text stay sharp.">Dynamic resolution</label></div>
 <h6><i class="fa-regular fa-image"></i>Textures</h6>
 <div id="texSizes" class="btn-group w-100" role="group" aria-label="Texture size"></div>
 <div class="form-check form-switch small"><input id="texSharp" class="form-check-input" type="checkbox"><label class="form-check-label" for="texSharp" title="Floors and walls stretching away from you stay crisp into the distance instead of blurring. Costs a little speed on a slower graphics card.">Anisotropic filtering</label></div>
@@ -368,6 +370,7 @@ import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {SMAAPass} from 'three/addons/postprocessing/SMAAPass.js';
+import {Fsr} from './fsr.js';
 import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {Pass, FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
@@ -568,7 +571,19 @@ cam.position.set(18, 22, 18);
 // Lit mode with the character in view renders through the composer, for the skin blur. Its buffer is multisampled
 // (4×): drawn through it, the house lost the anti-aliasing the canvas has otherwise. (No ambient occlusion: the
 // lights' real shadows do that job, the character's included; ambient occlusion, as the game's SSAO, is a setting below.)
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, samples: 4}));
+// (Nothing reads its buffers' depth: not resolved. Its sizes are whole pixels: sizeView.)
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, samples: 4, resolveDepthBuffer: false}));
+composer.setPixelRatio(1);
+// The canvas is always the screen's full size. Below 100 % (viewScale) the house is drawn smaller, then enlarged and
+// sharpened by AMD FSR 1 (fsr.js), as the game does: after the edge smoothing, before whatever is laid on top.
+const fsr = new Fsr(), viewPx = new THREE.Vector2();  // viewPx: the size the house is drawn at, in pixels
+let viewScale = 1;
+function sizeView() {
+  const {x, y} = renderer.getDrawingBufferSize(viewPx);
+  viewPx.set(Math.max(1, Math.floor(x * viewScale + 0.5)), Math.max(1, Math.floor(y * viewScale + 0.5)));  // the game's rounding
+  composer.setSize(viewPx.x, viewPx.y); fsr.setSize(viewPx.x, viewPx.y, viewScale);
+  GAME_AO.lod = Math.max(Math.log2(viewScale), -0.5);  // (no more than half a level: beyond it, fine grain shimmers in motion)
+}
 composer.addPass(new RenderPass(scene, cam));
 // Ambient occlusion (the game's SSAO, on for characters and rooms alike): soft shade where things meet, under the
 // chin, between arm and body, where furniture stands on the floor. The game's own GTAO (GAME_GTAO_FRAG, below) in
@@ -1216,7 +1231,11 @@ composer.insertPass(aoPass, 0);
 // house's .amb, .envb and lgb don't). 0.4 is the game's, read from its memory (2026-12-13, `/lightdump extra ring`: the
 // frame's binding of the 772-float4 table, one zone in this house, byte 244 = 0.4 in every copy). The earlier fit
 // against the six reference shots had landed near it (0.5: ΔE kitchen_aura 5.64 at 1, 3.82 at 0.5, 3.71 at 0).
-const GAME_AO = {map: aoPass.hist[0].texture, on: 0, zone: 0.4, px: GAME_AO_PX};  // on only while the composer draws (this frame's AO)
+const GAME_AO = {map: aoPass.hist[0].texture, on: 0, zone: 0.4, px: GAME_AO_PX, lod: 0};  // on only while the composer draws (this frame's AO)
+// lod: below 100 % the materials' textures are read as sharp as at full size, at 60 and 50 % nearly (a mip bias: sizeView),
+// as the game's samplers do, so FSR has their detail to work with. WebGL2 has it only inside the shader: this include is
+// the last before main(), so it reaches the material's own texture reads and not the shadows' above it.
+THREE.ShaderChunk.clipping_planes_pars_fragment += '\n#ifdef STANDARD\n#undef texture2D\n#define texture2D( s, uv ) texture( s, uv, gameAO.lod )\n#endif\n';
 // The AO mask of the material being drawn (its glb extras: g_SSAOMask, and g_MultiSSAOMask for the second layer of a
 // two-layer material; see game/build.js), 1 where it has none (characters, the editor's own). One uniform shared by
 // every material, set from each material just before it draws (onBeforeRender): three.js uploads a material's
@@ -1256,7 +1275,7 @@ THREE.MeshStandardMaterial.prototype.onBeforeRender = function () {
   GAME_MAT.mask = this.userData.ssaoMask ?? 1; GAME_MAT.multi = this.userData.ssaoMaskMulti ?? GAME_MAT.mask;
   const g = !GLOW_NOW.off && GLOW_NOW.get(this); GAME_MAT.glare = g ? g.glare : 0; GAME_MAT.day = g ? g.day : NO_DAY;
 };
-THREE.ShaderChunk.lights_pars_begin += '\n#ifdef STANDARD\nstruct GameAO { sampler2D map; float on; float zone; vec2 px; };\nuniform GameAO gameAO;\nstruct GameMat { float mask; float multi; float glare; vec3 day; };\nuniform GameMat gameMat;\nstruct GameRoomAmb { vec3 c; float on; float vamb; };\nuniform GameRoomAmb gameRoomAmb;\n#endif\n';
+THREE.ShaderChunk.lights_pars_begin += '\n#ifdef STANDARD\nstruct GameAO { sampler2D map; float on; float zone; vec2 px; float lod; };\nuniform GameAO gameAO;\nstruct GameMat { float mask; float multi; float glare; vec3 day; };\nuniform GameMat gameMat;\nstruct GameRoomAmb { vec3 c; float on; float vamb; };\nuniform GameRoomAmb gameRoomAmb;\n#endif\n';
 // gameOcc: the AO at this pixel, read once at the top of lights_fragment_begin (GAME_OCC_LIGHTS). Shaders built
 // before that patch (the stand-in reflections' room, pmrem below) have none.
 THREE.ShaderChunk.aomap_fragment += `
@@ -1929,9 +1948,14 @@ composer.insertPass(new MarkPass(), composer.passes.indexOf(aoPass) + 2);
 composer.addPass(outputPass);
 // Edge smoothing on the finished picture as well: multisampling smooths only the edges of triangles, so cut-out
 // edges (hair, tails, lace, leaves) stayed jagged. (Alpha to coverage, the other way, speckled the game's hair.)
-composer.addPass(new SMAAPass(innerWidth, innerHeight));
-addEventListener('resize', () => { cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });
-composer.setSize(innerWidth, innerHeight);
+composer.addPass(new class extends SMAAPass {
+  render(r, write, read) {
+    if (viewScale === 1) return super.render(r, write, read);
+    this.renderToScreen = false; super.render(r, fsr.low, read); fsr.draw(r, fsr.low);
+  }
+}(1, 1));
+addEventListener('resize', () => { cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight); sizeView(); });
+sizeView();
 
 // ---------- Free-fly camera (default mode): WASD + drag to look, no collision ----------
 const fly = {
@@ -3290,7 +3314,7 @@ function fxDrawn() { fxDrawnAt = frameNo; }
 const fxInView = () => frameNo - fxDrawnAt <= 2;
 /** The view the soft edges' depth is read with (softPass draws it; with SSAO on, the AO pass's is read instead). */
 function softView() {
-  const size = renderer.getDrawingBufferSize(SOFT.viewSize.value);
+  const size = SOFT.viewSize.value.copy(viewPx);
   SOFT.camNear.value = cam.near; SOFT.camFar.value = cam.far;
   return size;
 }
@@ -6348,11 +6372,12 @@ const fps = {frames: 0, since: performance.now(), cap: +(localStorage.getItem('f
 // text stay sharp) when frames come in clearly slower than the frame rate limit (or the screen's refresh rate, if
 // that is lower), and back up after a while with room to spare. A step up that turns out too slow isn't tried
 // again for a minute. Loading, preparing the lighting and idle drawing don't count. Settings can turn it off.
-const BASE_PR = Math.min(devicePixelRatio, 2), RES_STEPS = [1, 0.85, 0.7, 0.6, 0.5];
-const res = {auto: localStorage.getItem('autoRes') !== '0', i: 0, last: 0, sum: 0, n: 0, from: 0, calm: 0, upAt: 0, noUpUntil: 0, raf: 1e9, prevRaf: 0};
+const RES_STEPS = [1, 0.85, 0.7, 0.6, 0.5];
+const res = {auto: localStorage.getItem('autoRes') !== '0', max: Math.min(Math.max(+(localStorage.getItem('resScale') ?? 100) || 100, 50), 100) / 100, i: 0, last: 0, sum: 0, n: 0, from: 0, calm: 0, upAt: 0, noUpUntil: 0, raf: 1e9, prevRaf: 0};
+const resSteps = () => [res.max, ...RES_STEPS.filter(s => s < res.max - 0.04)];  // from Settings' 3D Resolution Scaling down
 function setRes(i) {
-  res.i = i; const pr = BASE_PR * RES_STEPS[i];
-  renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight); composer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight);
+  res.i = i; viewScale = resSteps()[i]; sizeView();
+  res.last = res.sum = res.n = res.from = 0;  // frames of the old size say nothing about the new one
 }
 function rafTick(now) {  // the screen's refresh interval: the shortest time between animation frames lately
   if (res.prevRaf) res.raf = Math.min(res.raf * 1.002, now - res.prevRaf);
@@ -6369,7 +6394,7 @@ function resStep(now, counts) {
   if (now - res.from < 1500 || res.n < 10) return;
   const avg = res.sum / res.n, target = Math.max(1000 / (fps.cap || 60), res.raf);
   res.sum = res.n = 0; res.from = now;
-  if (avg > target * 1.3 && res.i < RES_STEPS.length - 1) {
+  if (avg > target * 1.3 && res.i < resSteps().length - 1) {
     if (now - res.upAt < 5000) res.noUpUntil = now + 60000;  // just went up, and that was too much
     setRes(res.i + 1); res.calm = 0;
   } else if (avg < target * 1.08 && res.i > 0) {
@@ -7098,6 +7123,10 @@ async function sendTextures() {
   boot.step('tex', 'done');
 }
 $('autoRes').checked = res.auto;
+if (res.max < 1) setRes(0);
+$('resScale').value = Math.round(res.max * 100);
+($('resScale').oninput = () => { $('resScaleV').textContent = $('resScale').value + '%'; })();
+$('resScale').onchange = e => { res.max = e.target.value / 100; localStorage.setItem('resScale', e.target.value); res.calm = res.noUpUntil = 0; setRes(0); };
 $('autoRes').onchange = e => { res.auto = e.target.checked; localStorage.setItem('autoRes', res.auto ? '1' : '0'); if (!res.auto && res.i) setRes(0); };
 $('shadowsOn').checked = shadowsOn;
 $('shadowsOn').onchange = e => { shadowsOn = e.target.checked; localStorage.setItem('shadows', shadowsOn ? '1' : '0'); };
@@ -7111,7 +7140,10 @@ for (const type of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown
   addEventListener(type, () => { lastInput = performance.now(); }, {capture: true, passive: true});
 const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragState || Object.values(keys).some(Boolean) || together?.busy()
   || doors.leaves.some(d => d.open > 0 && d.open < 1);
-{ const g = glarePass.enabled; glarePass.enabled = true; composer.render(); glarePass.enabled = g; }  // compile the composer's own shaders now, while the scene is still empty (the glare's too)
+// Compile the composer's own shaders now, while the scene is still empty (the glare's and FSR's too).
+{ const g = glarePass.enabled, s = viewScale; glarePass.enabled = true;
+  for (viewScale of [0.5, 1]) { sizeView(); composer.render(); if (viewScale < 1) fsr.draw(renderer, fsr.flat); }
+  glarePass.enabled = g; viewScale = s; sizeView(); }
 (function loop() {
   requestAnimationFrame(loop);
   const now = performance.now();
@@ -7130,7 +7162,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
   }
   fps.frames++;
   if (now - fps.since >= 1000) {
-    $('fps').textContent = idle ? 'idle' : `${Math.round(fps.frames * 1000 / (now - fps.since))} fps` + (res.i ? ` · ${Math.round(RES_STEPS[res.i] * 100)}% resolution` : '');
+    $('fps').textContent = idle ? 'idle' : `${Math.round(fps.frames * 1000 / (now - fps.since))} fps` + (viewScale < 1 ? ` · ${Math.round(viewScale * 100)}% resolution` : '');
     fps.frames = 0; fps.since = now;
   }
   const rawDt = clock.getDelta(), dt = Math.min(rawDt, 0.05);
@@ -7143,7 +7175,12 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
     const warmth = LAMPS.warmth, {on, vamb} = GAME_ROOM_AMB; GAME_ROOM_AMB.on = GAME_ROOM_AMB.vamb = 0;
     GLOW_NOW.off = true;  // nor the house's daylight on window glass (the stage shares the placed items' materials)
     const shafts = SHAFT.strength.value; SHAFT.strength.value = 0;  // nor a window's shaft
-    try { pv.controls.update(); LAMPS.count = 0; LAMPS.warmth = 0; renderer.render(pv.scene, pv.cam); }
+    try {
+      pv.controls.update(); LAMPS.count = 0; LAMPS.warmth = 0;
+      if (viewScale < 1) renderer.setRenderTarget(fsr.flat);
+      renderer.render(pv.scene, pv.cam);
+      if (viewScale < 1) fsr.draw(renderer, fsr.flat);
+    }
     finally { LAMPS.warmth = warmth; Object.assign(GAME_ROOM_AMB, {on, vamb}); GLOW_NOW.off = false; SHAFT.strength.value = shafts; }
     return;
   }
@@ -7179,17 +7216,19 @@ function drawViewNow(idle) {
   const fx = fxOn && vfxMats.size && fxInView(), aoDepth = aoPass.enabled;
   if (((fx || marked) && !aoDepth) || softShafts) softPass(softShafts || marked); else if (fx) softView();
   SOFT.sceneDepth.value = aoDepth ? aoPass.depthTexture : softTarget.depthTexture;
-  SHAFT_OUT.on.value = shafts && composed ? 1 : 0; SHAFT_OUT.softAO = !!fx && aoDepth; MARK_OUT.on.value = marked && composed ? 1 : 0;
+  SHAFT_OUT.on.value = shafts && composed ? 1 : 0; SHAFT_OUT.softAO = (!!fx || marked) && aoDepth; MARK_OUT.on.value = marked && composed && viewScale === 1 ? 1 : 0;  // (below 100 %: marksOnScreen)
   if (composed) {
     skinPass.enabled = sssMix.enabled = skin;
     GAME_AO.on = aoPass.enabled ? 1 : 0; CHARA_MASK.value = 0; aoPass.steps = aoPass.stepsFor(idle);
     composer.render();
     CHARA_MASK.value = 1; GAME_AO.on = 0;
   } else {
+    if (viewScale < 1) renderer.setRenderTarget(fsr.flat);
     renderer.render(scene, cam);
     if (shafts) shaftsOnScreen();
-    if (marked) marksOnScreen();
+    if (viewScale < 1) fsr.draw(renderer, fsr.flat);
   }
+  if (marked && (viewScale < 1 || !composed)) marksOnScreen();  // after FSR, at full size, as the game's interface
   SHAFT_OUT.on.value = 0; SHAFT_OUT.softAO = false; MARK_OUT.on.value = 0;
 }
 

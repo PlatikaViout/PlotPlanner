@@ -69,7 +69,9 @@ cached in the browser for that game version; after a game patch the cache starts
   introduces the browsers; codes swapped by hand work without the service, but need swapping again when the connection
   drops.
 - **Preview** catalog items one at a time on a plain stage, with their size, and try dyes on them before placing.
-- **Runs in the browser, on modest PCs too.** No install. Work you haven't saved survives a reload.
+- **Runs in the browser, on modest PCs too.** No install. When the graphics card can't keep up, the 3D view is drawn at a
+  lower resolution, then enlarged and sharpened with AMD FSR, as in the game. You can also set the resolution yourself:
+  **Settings**, **Graphics**, **3D resolution scaling**. Work you haven't saved survives a reload.
 
 | | |
 |---|---|
@@ -172,6 +174,8 @@ Licensed under the [GNU General Public License v3.0 or later](LICENSE).
 - [Font Awesome Free](https://fontawesome.com/) (icons CC BY 4.0, fonts SIL OFL 1.1, code MIT)
 - The ambient occlusion shaders (in `web/index.html`) follow Intel's [XeGTAO](https://github.com/GameTechDev/XeGTAO)
   (MIT), as the game's own do.
+- The upscaling (`web/fsr.js`) is a port of AMD's
+  [FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) (MIT), the game's "AMD FSR".
 - The Havok skeleton and animation readers (`web/game/havok.js`) are based on [physis](https://github.com/redstrate/Physis)'
   Havok code (Inseok Lee, MIT) and [HavokLib](https://github.com/PredatorCZ/HavokLib)'s spline decoder (Lukas Cone, GPL-3.0-or-later).
 - [MakePlace](https://makeplace.app/), whose save format this editor reads and writes. `web/minfloat.json` holds

@@ -16,11 +16,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       # Every script under a new address with every publish: browsers keep a script for ten minutes, and the new page with
@@ -30,5 +27,22 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web
+
+  # A job of its own: GitHub may list an upload only some seconds after it, and right behind it deploy-pages finds none
+  # ("No artifacts named github-pages", actions/deploy-pages#451). Still not there: once more, a minute later. "Re-run
+  # failed jobs" then runs only this job again, with the upload it has.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.again.outputs.page_url }}
+    steps:
       - id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+      - id: again
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4

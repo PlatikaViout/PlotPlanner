@@ -571,7 +571,9 @@ cam.position.set(18, 22, 18);
 // Lit mode with the character in view renders through the composer, for the skin blur. Its buffer is multisampled
 // (4×): drawn through it, the house lost the anti-aliasing the canvas has otherwise. (No ambient occlusion: the
 // lights' real shadows do that job, the character's included; ambient occlusion, as the game's SSAO, is a setting below.)
-// (Nothing reads its buffers' depth: not resolved. Its sizes are whole pixels: sizeView.)
+// (three.js needn't resolve its buffers' depth: the effects copy it themselves while the scene draws (Gamma in
+// game/fx.js), into a 24-bit depth without stencil, so this target's must stay that too, or the copy fails, colour
+// and all. Its sizes are whole pixels: sizeView.)
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, samples: 4, resolveDepthBuffer: false}));
 composer.setPixelRatio(1);
 // The canvas is always the screen's full size. Below 100 % (viewScale) the house is drawn smaller, then enlarged and
@@ -587,9 +589,9 @@ function sizeView() {
 composer.addPass(new RenderPass(scene, cam));
 // Ambient occlusion (the game's SSAO, on for characters and rooms alike): soft shade where things meet, under the
 // chin, between arm and body, where furniture stands on the floor. The game's own GTAO (GAME_GTAO_FRAG, below) in
-// three.js's GTAOPass, which brings the denoise; with its own normals-and-depth pass (the multisampled picture's depth
-// can't be copied out on Windows, Direct3D underneath), but drawn with each material's cut-out and sides: three.js
-// draws that pass with one material for all, hair strands and leaves as solid cards.
+// three.js's GTAOPass, which brings the denoise; with its own normals-and-depth pass (it runs before the picture is
+// drawn, whose lights take its result: there is no picture's depth yet), but drawn with each material's cut-out and
+// sides: three.js draws that pass with one material for all, hair strands and leaves as solid cards.
 // The game's setting here is "GTAO: Quality" (the user's SSAO_DX11 = 6), compute shader 0x1d6c9c2: Intel's XeGTAO with
 // the game's own changes. Its tunables are its cConstant0 (cb1 below), set while the game runs: read from the game's
 // memory by LightDump (/lightdump ao, 2026-12-13, 3440 × 1369, in the house; 15 identical copies, the game seen
@@ -6178,6 +6180,7 @@ function showSwitch(o, state) {
   if (was) untint();  // (it wears copies of its materials)
   applySwitch(o, state);
   if (was) showSettle();
+  for (const m of marks.values()) if (m.o === o) m.kids = null;  // (a friend's outline round it: its bounds measured again)
   shadows.dirty = true;
   applyLighting();
 }

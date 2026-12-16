@@ -223,7 +223,13 @@ void main() {
     // behind a glow were rows of dots.)
     vec4 w, z = depths(gl_FragCoord.xy / viewSize, w); float here = -perspectiveDepthToViewZ(gl_FragCoord.z, camNear, camFar), slant = length(vV) / max(vV.z, 1e-3) / softRange;
     vec4 d = (away(z) - here) * slant, e = clamp(d, 0.0, 1.0), on = step(0.0, d) * w; float f = clamp((away(vec4(dot(z, w))).x - here) * slant, 0.0, 1.0), n = dot(on, vec4(1.0));
-    c.a *= mix(f * f, n > 0.0 ? dot(e * e, on) / n : 0.0, smoothstep(0.5, 1.5, spread(d)));
+    float fade = mix(f * f, n > 0.0 ? dot(e * e, on) / n : 0.0, smoothstep(0.5, 1.5, spread(d)));
+    if (n < 0.01) {  // (what is here is in front of it, yet it shows in part of the pixel, which an edge cuts: by the depths beside it)
+      vec3 o = vec3(1.0, -1.0, 0.0); vec2 at = gl_FragCoord.xy;
+      z = vec4(textureLod(sceneDepth, (at + o.xz) / viewSize, 0.0).x, textureLod(sceneDepth, (at + o.yz) / viewSize, 0.0).x, textureLod(sceneDepth, (at + o.zx) / viewSize, 0.0).x, textureLod(sceneDepth, (at + o.zy) / viewSize, 0.0).x);
+      d = (away(z) - here) * slant; e = clamp(d, 0.0, 1.0); on = step(0.0, d); n = dot(on, vec4(1.0)); fade = n > 0.0 ? dot(e * e, on) / n : 0.0;
+    }
+    c.a *= fade;
   }
   #endif
   c.a = min(c.a, 1.0); if (c.a < 1.0 / 255.0) discard;
@@ -257,7 +263,7 @@ export class Effects {
   def(path) {
     let d = this.defs.get(path);
     if (!d) {
-      this.defs.set(path, d = {path, def: null}); this.loading++;
+      this.defs.set(path, d = {path, def: null, nth: 0}); this.loading++;
       this.load.effect(path).then(b => { d.def = prepare(readAvfx(b)); }).catch(e => console.warn(path, e.message)).finally(() => { this.loading--; });
     }
     return d;
@@ -397,10 +403,14 @@ class View {
   /** Look for effects in the scene again with the next step (else once a second). */
   refresh() { this.foundAt = -1e9; }
   find(now, early) {
+    const roots = this.roots(); let item = null, seen, last;
     this.foundAt = now; this.nodes = [];
-    for (const g of this.roots()) g?.traverse(o => { if (o.userData.fx) this.nodes.push(o); });
-    for (const o of this.nodes) { o.userData.fxSeed ??= hash(this.fx.count++, 77) >>> 1; const s = now - (early ? 20000 : 0), u = o.userData; u.fxRun ??= {slot: u.fxSlot ?? 0, main: s, fire: now - 20000, at: s, old: null};  // (a trigger's: as if switched long ago)
-      this.fx.def(o.userData.fx.path); }
+    for (const g of roots) g?.traverse(o => { if (o.userData.fx) this.nodes.push(o); });
+    for (const o of this.nodes) { o.userData.fxSeed ??= hash(this.fx.count++, 77) >>> 1; const s = now - (early ? 20000 : 0), u = o.userData; u.fxRun ??= {slot: u.fxSlot ?? 0, main: s, fire: now - 20000, at: now - 20000, old: null};  // (a trigger's, and what ends some time after the switch: as if switched long ago)
+      // An item's effects are drawn in the order it has them (nth), whichever came into view or was read first.
+      const d = this.fx.def(o.userData.fx.path); let top = o; while (top.parent && !roots.includes(top.parent)) top = top.parent;
+      if (top !== item) { item = top; seen = new Set(); last = null; }
+      if (!seen.has(d)) { seen.add(d); if (last) d.nth = Math.max(d.nth, last.nth + 1); last = d; } }
   }
   of(d) {
     let b = this.batches.get(d);
@@ -420,6 +430,10 @@ class View {
   step(now, {show = true, early = false, night = false, copy = false} = {}) {
     const {fx, cam, frustum, ball, eye} = this;
     if (show && now - this.foundAt > 1000) this.find(now, early);
+    if (show && !(now - this.shownAt < 1000)) for (const {userData: u} of this.nodes) {  // (switched while none were drawn, the setting off or the preview open: nothing left to fade)
+      const slot = u.fxSlot ?? 0, long = now - 20000; if (u.fxRun.slot !== slot) u.fxRun = {slot, main: long, fire: long, at: long, old: null};
+    }
+    if (show) this.shownAt = now;
     this.seen = this.draws = this.particles = this.sprites = 0;
     for (const list of this.batches.values()) for (const b of list) if (b) { b.list.length = 0; b.near = Infinity; }
     if (show) {
@@ -464,7 +478,7 @@ class View {
     }
     const light = {...this.light(), eye}, f = cam.matrixWorld.elements;
     let nth = 0;  // (effects in one place are drawn one after the other, not kind by kind: the Plasma Lamp's red core)
-    for (const list of this.batches.values()) { nth++; const close = Math.min(...list.map(b => b?.list.length ? b.near : Infinity)); for (const b of list) {
+    for (const [, list] of [...this.batches].sort(([a], [b]) => a.nth - b.nth)) { nth++; const close = Math.min(...list.map(b => b?.list.length ? b.near : Infinity)); for (const b of list) {
       if (!b) continue;
       const n = b.list.length; b.mesh.visible = n > 0 && b.ready() && b.built() && !(b.screen && !copy) && !(b.decal && !fx.deep.value);
       if (!b.mesh.visible) continue;

@@ -33,6 +33,20 @@ export function obset(data) {
   return m ? m[0] : null;
 }
 
+/** What a scene file's object set switches: {shown, glow: the ids of the parts that show only while it is on, and of the
+ *  models whose glow follows it}. Each layer lists them: 12 bytes each, the type, the id, then a byte for each of the two. */
+export function obsetParts(data) {
+  const v = dv(data), i32 = o => v.getInt32(o, true), out = {shown: new Set(), glow: new Set()};
+  for (let g = 0x14 + i32(0x14), n = i32(0x18); n-- > 0; g += 16) {
+    const layers = g + i32(g + 8);
+    for (let l = 0; l < i32(g + 12); l++) {
+      const L = layers + i32(layers + l * 4), list = L + i32(L + 0x2C);
+      for (let k = 0; k < i32(L + 0x30); k++) { const e = list + k * 12; if (data[e + 8]) out.shown.add(v.getUint32(e + 4, true)); if (data[e + 9]) out.glow.add(v.getUint32(e + 4, true)); }
+    }
+  }
+  return out;
+}
+
 /** Whether an object set (.obsb) has its objects on at a time of day (Eorzea seconds) in a weather (2: Fair Skies;
  *  the first entry if that weather isn't listed): the state of the last key at or before that time, round the clock.
  *  'OBSB', 'ENVS' at 12, the entry count at 0x1C, 16-byte entries from 0x24 (offset from the entry, 1, weather id).
@@ -56,22 +70,6 @@ export function obsetOn(data, secs, weather = 2) {
     if (v.getFloat32(k, true) <= secs) now = last;
   }
   return last === null ? null : !!(now ?? last);
-}
-
-/** Ids of the instances an item's on/off switch drives: those listed by its timelines named "on" and "off" (the
- *  steam on a meal, a lamp's glow, the Hand-poured Coffee's steam). A timeline entry: id, name (from the entry),
- *  binders (offset, count; 8 bytes each, the instance id second), then at +20 its TMLB data (from the entry). */
-export function toggled(data) {
-  const v = dv(data), out = new Set(), n = data.length;
-  for (let p = 0; p + 36 <= n; p += 4) {
-    const no = v.getInt32(p + 4, true), bo = v.getInt32(p + 8, true), bc = v.getUint32(p + 12, true), tm = p + v.getInt32(p + 20, true);
-    if (no < 8 || p + no + 3 > n || bc < 1 || bc > 64 || bo < 8 || p + bo + bc * 8 > n || tm < 0 || tm + 4 > n) continue;
-    if (latin1.decode(data.subarray(tm, tm + 4)) !== 'TMLB') continue;
-    const name = latin1.decode(data.subarray(p + no, p + no + 4));
-    if (!/^(on|off)\0/.test(name)) continue;
-    for (let i = 0; i < bc; i++) out.add(v.getUint32(p + bo + i * 8 + 4, true));
-  }
-  return out;
 }
 
 // Layer instance type 3 = Light. LightType: 1 directional, 2 point, 3 spot, 4 plane (area, e.g. windows),
@@ -112,7 +110,7 @@ export function lights(data) {
       const e = data.indexOf(0, p + to), s = e > p + to ? latin1.decode(data.subarray(p + to, e)) : '';
       if (/^[a-z0-9_\/.-]+\.tex$/i.test(s)) tex = s;
     }
-    out.push({type: LIGHT_TYPES[ltype], t: t.slice(0, 3), r: t.slice(3, 6), s: t.slice(6, 9),
+    out.push({id: v.getUint32(p + 4, true), type: LIGHT_TYPES[ltype], t: t.slice(0, 3), r: t.slice(3, 6), s: t.slice(6, 9),
               color: [data[p + 76] / 255, data[p + 77] / 255, data[p + 78] / 255], intensity, range: rng, attenuation: att, cone,
               soft: soft >= 0 && soft <= 180 ? soft : 0.5, specular: !!data[p + 88], objectShadows: !!data[p + 89], charaShadows: !!data[p + 90],
               ssao: !!data[p + 85], shadowNear: near >= 0 && near < 100 ? near : 0.1, tex});
@@ -156,14 +154,10 @@ export function defaultStain(sgb) {
   return sgb[o + 1] === 0 && sgb[o + 2] === 0xFF && sgb[o + 3] === 0 ? sgb[o] : 0;
 }
 
-/** XYZ euler (radians) -> quaternion [x, y, z, w], matrix = Rx·Ry·Rz. */
-export function eulerToQuat(rx, ry, rz, order = 'ZYX') {
+/** A scene part's turn (radians about X, then Y, then Z) -> quaternion [x, y, z, w]. */
+export function eulerToQuat(rx, ry, rz) {
   const q = (ax, a) => { const v = [0, 0, 0, Math.cos(a / 2)]; v[ax] = Math.sin(a / 2); return v; };
   const mul = ([ax, ay, az, aw], [bx, by, bz, bw]) => [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
     aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
-  // `order`: the axes in the order they turn (the first turns first). The default, Z then Y then X, is the layouts'.
-  const a = {X: q(0, rx), Y: q(1, ry), Z: q(2, rz)}, [f, m, l] = order;
-  return mul(mul(a[l], a[m]), a[f]);
+  return mul(mul(q(2, rz), q(1, ry)), q(0, rx));
 }
-/** An effect's RotationOrder value as the axes in the order they turn. */
-export const AVFX_ORDERS = ['XYZ', 'YZX', 'ZXY', 'XZY', 'YXZ', 'ZYX'];

@@ -230,7 +230,7 @@ canvas{display:block}
 <button id="lightMore" class="btn btn-link btn-sm p-0 small" title="Room, furniture, ambient and colour levels, and the tone of the picture">Fine-tune in Settings…</button></section>
 <section id="dyeRow" hidden><h6><i class="fa-solid fa-palette"></i>Dye</h6><div class="d-flex gap-1"><button id="dyeBtn" class="btn btn-sm btn-tool flex-fill text-start" title="Pick a dye"><span id="dyeNow"></span><span id="dyeName"></span></button><button id="dyeReset" class="btn btn-sm btn-tool" title="Remove the dye"><i class="fa-solid fa-eraser"></i> Undye</button></div>
 <div id="dyes" hidden></div></section>
-<section id="fxRow" hidden><h6><i class="fa-solid fa-fire"></i>Effect</h6><div class="form-check form-switch small"><input id="fxItem" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxItem" title="This item's flames, steam, glows or screen. Off: not drawn. Effects the game lets you switch (steam on a meal, a lamp's glow) start off.">Show this item's effect</label></div></section>
+<section id="fxRow" hidden><h6><i class="fa-solid fa-power-off"></i>Switch</h6><div class="form-check form-switch small"><input id="fxItem" class="form-check-input" type="checkbox"><label id="fxLabel" class="form-check-label" for="fxItem">Switched on</label></div></section>
 <section id="posRow" hidden><h6><i class="fa-solid fa-location-crosshairs"></i>Position</h6>
 <div id="posGrid" title="Type a value and press Enter. Metres; Y is the height. Items standing on the selected item move with it.">
 <label for="posX">X</label><input id="posX" class="form-control form-control-sm" type="number" step="0.01">
@@ -360,7 +360,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone as cloneSkinned} from 'three/addons/utils/SkeletonUtils.js';
 import {GameClient, canKeepFolder, savedFolder, saveFolder, store} from './game/client.js';
 import {gameDirFromHandle, sourceFromFileList} from './game/folder.js';
-import {curveAt} from './game/avfx.js';
+import {Effects, Gamma} from './game/fx.js';
 import {readCharaDat, isCustomize, CLANS} from './game/appearance.js';
 import {canWear, cleanGear, coveredSlots} from './game/gear.js';
 import {createTogether} from './together.js';
@@ -1716,7 +1716,7 @@ composer.addPass(skinPass); composer.addPass(sssMix);
 const outputPass = new OutputPass(); outputPass.uniforms.toneAdj = {value: TONE};
 // The windows' light shafts, added to the finished picture (SHAFT_OUT; see Light shafts).
 const shaftTarget = new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, depthBuffer: false});
-const SHAFT_OUT = {map: {value: shaftTarget.texture}, on: {value: 0}, softAO: false};  // softAO: soft effects read the AO's depth this frame
+const SHAFT_OUT = {map: {value: shaftTarget.texture}, on: {value: 0}, softAO: false};  // softAO: the friends' outlines read the AO's depth this frame
 const MARK_OUT = {map: {value: null}, on: {value: 0}};  // what friends have selected (drawMarks)
 Object.assign(outputPass.uniforms, {shaftLight: SHAFT_OUT.map, shaftOn: SHAFT_OUT.on, markMap: MARK_OUT.map, markOn: MARK_OUT.on});
 {
@@ -1734,7 +1734,7 @@ Object.assign(outputPass.uniforms, {shaftLight: SHAFT_OUT.map, shaftOn: SHAFT_OU
 // The AO's depth is drawn again whenever the camera or anything in view moves, but not for a character's bones: while
 // the AO is settled with one in view (aoPass.skinned), her idle sway would leave the beam cut out where she stood, so
 // its depth is drawn again for them (drawDepth: shaders already built, the AO's result left as it is), and so for the
-// effects' soft edges and the friends' outlines, which read it too (SHAFT_OUT.softAO, MARK_OUT, drawViewNow). With
+// friends' outlines, which read it too (SHAFT_OUT.softAO, MARK_OUT, drawViewNow). With
 // SSAO off, the soft pass's depth, drawn fresh by the loop (softShafts).
 class ShaftPass extends Pass {
   constructor() { super(); this.needsSwap = false; }
@@ -1867,7 +1867,7 @@ function marksFound() {
 const _bb = new THREE.Box3();
 function itemBounds(o, box) {
   box.makeEmpty();
-  const add = m => { if (m.isMesh && !m.userData.shaft && !m.userData.vfx) { m.geometry.boundingBox ?? m.geometry.computeBoundingBox(); box.union(_bb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); } };
+  const add = m => { if (m.isMesh && !m.userData.shaft) { m.geometry.boundingBox ?? m.geometry.computeBoundingBox(); box.union(_bb.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)); } };
   o.traverseVisible(add);
   if (box.isEmpty()) o.traverse(m => { if (m.userData.waitShown) add(m); });  // (hidden until its shaders are ready: as it will be)
   if (box.isEmpty()) box.setFromObject(o);
@@ -1893,7 +1893,7 @@ function drawMarks(renderer, w, h) {
       part(markLine, edge); part(markShape, 2 * edge);  // (the line looks that far past its own part: cleared there too)
       const list = markHolder.children; list.length = 0;
       o.traverseVisible(m => {
-        if (!m.isMesh || m.userData.shaft || m.userData.vfx) return;
+        if (!m.isMesh || m.userData.shaft) return;
         const p = markProxies[list.length] ??= Object.assign(new THREE.Mesh(), {frustumCulled: false, matrixAutoUpdate: false, matrixWorldAutoUpdate: false});
         p.geometry = m.geometry; p.material = Array.isArray(m.material) ? m.material.map(markMat) : markMat(m.material); p.matrixWorld.copy(m.matrixWorld);
         list.push(p);
@@ -2053,7 +2053,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(10, 20, 
 const gameLights = [];  // three.js lights that came from the game (furniture, ceiling lamps, windows)
 // Glowing materials (lamp shades, bulbs, screens): g_EmissiveColor masked by the specular map, baked into the
 // glb's emissive texture. They glow in Lit mode only; Flat mode shows plain textures. A glow the game switches by
-// time of day (windows, skylights, doors: their object set, glowTime {day, night} on the group) follows Day and Night.
+// time of day (windows, skylights, doors: their object set, glowTime {day, night} on the model) follows Day and Night.
 const glowMats = new Set();
 const GLOW_SCALE = 0.6;  // Classic: with FURN_DIRECT, lamps look bright but light the room softly (Game: the game's own glow)
 // Window glass and the like by day (glows the time of day switches, in Game lighting), as three in-game shots at
@@ -2069,7 +2069,7 @@ const GAME_DAY_GLOW = 1.5, GAME_DAY_GLASS = new THREE.Vector3(1, 0.893, 0.616); 
 let GLARE_ALL = true;  // the glare pass for every glow (false: window glass by day only)
 function registerGlow(obj) {
   obj.traverse(m => {
-    if (!m.isMesh || !m.material.emissiveMap || m.material.emissiveMap.userData.neutral) return;
+    if (!m.isMesh || !m.material.emissiveMap || m.material.emissiveMap.userData.neutral || m.material.userData.dark) return;
     m.material.userData.glow ??= m.material.emissiveIntensity;
     for (let p = m; p && !m.material.userData.glowTime; p = p.parent) if (p.userData.glowTime) m.material.userData.glowTime = p.userData.glowTime;
     glowMats.add(m.material);
@@ -2679,7 +2679,7 @@ vec3 charaCamDiffuse = vec3( 0.0 );
 #define GAME_OCC
 #if defined( STANDARD ) && defined( OPAQUE )
 #ifdef GAME_LAYERS
-gameMask = mix( gameMat.mask, gameMat.multi, saturate( vLayerBlend ) );
+gameMask = mix( gameMat.mask, gameMat.multi, saturate( layerMix ) );
 #else
 gameMask = gameMat.mask;
 #endif
@@ -2821,7 +2821,7 @@ function applyLighting() {
   for (const l of gameLights) {
     useLightModel(l);
     const u = l.userData;
-    u.level = u.baseIntensity * (gm && !l.isRectAreaLight ? (u.room ? room : furn)
+    u.level = (u.off ? 0 : 1) * u.baseIntensity * (gm && !l.isRectAreaLight ? (u.room ? room : furn)
       : gm ? (night ? 0 : GAME_WINDOW * GAME_WINDOW_FIT)  // windows: not part of the light level, but of the time of day (WINDOW_RAY)
       : u.room ? room * ROOM_DIRECT : furn * FURN_DIRECT);  // lampsStep puts it in the lamp table
     if (gm && u.room && !l.isRectAreaLight && u.gameModel?.reach) setReach(l, u.gameModel.reach(room));  // the ceiling lights' reach follows the level
@@ -2956,7 +2956,7 @@ gl_FragColor.a += gameMat.glare * clamp( max( max( totalEmissiveRadiance.r, tota
 	max( max( max( gl_FragColor.r, gl_FragColor.g ), gl_FragColor.b ), 1e-4 ), 0.0, 1.0 );
 #endif
 `;
-const isGameBg = mat => /^bg/.test(mat.userData?.shader ?? '') && !mat.userData.vfx;  // bg.shpk, bgcolorchange.shpk, bguvscroll.shpk…
+const isGameBg = mat => /^bg/.test(mat.userData?.shader ?? '');  // bg.shpk, bgcolorchange.shpk, bguvscroll.shpk…
 /** Game background materials in `root` to the game's colour decoding (see GAMMA2). Run on a model once, as loaded. */
 function gameGamma(root) {
   root.traverse(m => {
@@ -3087,7 +3087,7 @@ loader.register(parser => ({
   async afterRoot(result) {
     const defs = parser.json.materials ?? [], loaded = new Map(), jobs = [];
     result.scene.traverse(m => {
-      if (!m.isMesh || !m.geometry.attributes._blend || !m.geometry.attributes._uv1) return;
+      if (!m.isMesh || !m.geometry.attributes._uv1) return;
       const idx = parser.associations.get(m.material)?.materials, layer = defs[idx]?.extras?.layer1;
       if (!layer) return;
       if (!loaded.has(idx)) loaded.set(idx, (async () => {
@@ -3097,38 +3097,65 @@ loader.register(parser => ({
           t.channel = 0; t.colorSpace = srgb && !isGameBg(m.material) ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.needsUpdate = true;  // game bg: raw (GAMMA2)
           return t;
         };
-        return {map: await tex(layer.map, true), normal: await tex(layer.normal), orm: await tex(layer.orm)};
+        return {map: await tex(layer.map, true), normal: await tex(layer.normal), orm: await tex(layer.orm), mask: await tex(layer.mask), scroll: layer.scroll, glow: layer.glow};
       })());
-      jobs.push(loaded.get(idx).then(L => layerMaterial(m, L)));
+      jobs.push(loaded.get(idx).then(L => L.scroll ? scrollMaterial(m, L) : layerMaterial(m, L)));
     });
     await Promise.all(jobs);
   },
 }));
+/** A picture behind drifting haze (the game's bguvscroll.shpk with two layers: the Phasmascapes): see game/build.js. */
+const SCROLL = {value: 0, seen: -1e9};  // seconds; and when one was last drawn (effectsNear)
+function scrollMaterial(mesh, L) {
+  const mat = mesh.material, v = (a, n) => new THREE[`Vector${n}`](...(a?.length === n ? a : Array(n).fill(0)));
+  mesh.geometry.setAttribute('layerUv', mesh.geometry.attributes._uv1);
+  const uni = {layerMap: {value: L.map}, layerMask: {value: L.mask}, scrollTime: SCROLL, scroll: {value: v(L.scroll, 4)}, glow0: {value: v(L.glow[0], 3)}, glow1: {value: v(L.glow[1], 3)}};
+  mat.userData.layered = true;
+  mat.onBeforeCompile = function (sh) {  // (`tinted`: a selected one shows the selection's colour all over, as other items do)
+    Object.assign(sh.uniforms, uni, {tinted: {value: +!!this.userData.tinted}});
+    sh.vertexShader = 'attribute vec2 layerUv; varying vec4 vScrollUv; varying vec2 vMaskUv; uniform float scrollTime; uniform vec4 scroll;\n' +
+      sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n vScrollUv = vec4( uv, layerUv ) + fract( scroll * scrollTime ); vMaskUv = layerUv;');
+    sh.fragmentShader = 'uniform sampler2D layerMap, layerMask; varying vec4 vScrollUv; varying vec2 vMaskUv; uniform vec3 glow0, glow1; uniform float tinted;\n' + sh.fragmentShader
+      .replace('#include <map_fragment>', `vec4 scroll0 = texture2D( map, vScrollUv.xy ); vec3 layer0 = scroll0.rgb, layer1 = texture2D( layerMap, vScrollUv.zw ).rgb; float layerMix = texture2D( layerMask, vMaskUv ).r;
+        diffuseColor *= vec4( GAMMA2( mix( layer0, layer1, layerMix ) ), scroll0.a );`)
+      .replace('#include <emissivemap_fragment>', 'vec4 emissiveColor = vec4( mix( mix( GAMMA2( layer0 ) * glow0, GAMMA2( layer1 ) * glow1, layerMix ), vec3( 1.0 ), tinted ), 1.0 ); totalEmissiveRadiance *= emissiveColor.rgb;');
+  };
+  mat.customProgramCacheKey = () => 'scroll';
+  mat.onBeforeRender = function (...a) { SCROLL.seen = performance.now(); THREE.MeshStandardMaterial.prototype.onBeforeRender.apply(this, a); };
+  mat.needsUpdate = true;
+}
 function layerMaterial(mesh, L) {
   const g = mesh.geometry, mat = mesh.material;
   g.setAttribute('layerUv', g.attributes._uv1); g.setAttribute('layerBlend', g.attributes._blend);
-  const uni = {layerMap: {value: L.map}, layerNormal: {value: L.normal}, layerOrm: {value: L.orm}};
+  const v3 = a => ({value: new THREE.Vector3(...(a ?? []))}), uni = {layerMap: {value: L.map}, layerNormal: {value: L.normal}, layerOrm: {value: L.orm}, layerMask: {value: L.mask}, glow0: v3(L.glow?.[0]), glow1: v3(L.glow?.[1])};
   const useN = !!(L.normal && mat.normalMap), useR = !!(L.orm && mat.roughnessMap);
   mat.userData.layered = true;
-  mat.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, uni);
+  mat.onBeforeCompile = function (sh) {
+    Object.assign(sh.uniforms, uni, {tinted: {value: +!!this.userData.tinted}});
     sh.vertexShader = 'attribute vec2 layerUv; attribute float layerBlend; varying vec2 vLayerUv; varying float vLayerBlend;\n' +
       sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n vLayerUv = layerUv; vLayerBlend = layerBlend;');
     // GAME_LAYERS: the AO mask is lerped by the blend weight too (GAME_OCC_LIGHTS).
-    sh.fragmentShader = '#define GAME_LAYERS\nuniform sampler2D layerMap, layerNormal, layerOrm; varying vec2 vLayerUv; varying float vLayerBlend;\n' + sh.fragmentShader
-      .replace('#include <map_fragment>', `#ifdef USE_MAP
-           vec4 sampledDiffuseColor = mix( texture2D( map, vMapUv ), texture2D( layerMap, vLayerUv ), vLayerBlend );
+    // With a mask ("alpha multi": the Exciting Balloon) the second normal map's alpha mixes them, moved by the vertex alpha.
+    sh.fragmentShader = `#define GAME_LAYERS\n${L.mask ? '#define LAYER_MASK\n' : ''}uniform sampler2D layerMap, layerNormal, layerOrm, layerMask; uniform vec3 glow0, glow1; uniform float tinted; varying vec2 vLayerUv; varying float vLayerBlend; float layerMix;\n` + sh.fragmentShader
+      .replace('#include <map_fragment>', `layerMix = vLayerBlend;
+         #ifdef LAYER_MASK
+           layerMix = saturate( texture2D( layerMask, vLayerUv ).r + vLayerBlend * 2.0 - 1.0 );
+         #endif
+         #ifdef USE_MAP
+           vec4 layer0 = texture2D( map, vMapUv ), layer1 = texture2D( layerMap, vLayerUv ), sampledDiffuseColor = mix( layer0, layer1, layerMix );
            sampledDiffuseColor.rgb = GAMMA2( sampledDiffuseColor.rgb );
            diffuseColor *= sampledDiffuseColor;
          #endif`)
       .replace('#include <normal_fragment_maps>', !useN ? '#include <normal_fragment_maps>' : THREE.ShaderChunk.normal_fragment_maps.replaceAll(
-        'texture2D( normalMap, vNormalMapUv ).xyz', 'mix( texture2D( normalMap, vNormalMapUv ).xyz, texture2D( layerNormal, vLayerUv ).xyz, vLayerBlend )'))
+        'texture2D( normalMap, vNormalMapUv ).xyz', 'mix( texture2D( normalMap, vNormalMapUv ).xyz, texture2D( layerNormal, vLayerUv ).xyz, layerMix )'))
+      .replace('#include <emissivemap_fragment>', !L.glow ? '#include <emissivemap_fragment>' :
+        'vec4 emissiveColor = vec4( mix( mix( GAMMA2( layer0.rgb ) * glow0, GAMMA2( layer1.rgb ) * glow1, layerMix ), vec3( 1.0 ), tinted ), 1.0 ); totalEmissiveRadiance *= emissiveColor.rgb;')
       .replace('#include <roughnessmap_fragment>', !useR ? '#include <roughnessmap_fragment>' : THREE.ShaderChunk.roughnessmap_fragment.replace(
-        'texture2D( roughnessMap, vRoughnessMapUv )', 'mix( texture2D( roughnessMap, vRoughnessMapUv ), texture2D( layerOrm, vLayerUv ), vLayerBlend )'))
+        'texture2D( roughnessMap, vRoughnessMapUv )', 'mix( texture2D( roughnessMap, vRoughnessMapUv ), texture2D( layerOrm, vLayerUv ), layerMix )'))
       .replace('#include <metalnessmap_fragment>', !useR ? '#include <metalnessmap_fragment>' : THREE.ShaderChunk.metalnessmap_fragment.replace(
-        'texture2D( metalnessMap, vMetalnessMapUv )', 'mix( texture2D( metalnessMap, vMetalnessMapUv ), texture2D( layerOrm, vLayerUv ), vLayerBlend )'));
+        'texture2D( metalnessMap, vMetalnessMapUv )', 'mix( texture2D( metalnessMap, vMetalnessMapUv ), texture2D( layerOrm, vLayerUv ), layerMix )'));
   };
-  mat.customProgramCacheKey = () => `layers${+useN}${+useR}`;
+  mat.customProgramCacheKey = () => `layers${+useN}${+useR}${+!!L.mask}${+!!L.glow}`;
   mat.needsUpdate = true;
 }
 // Window light: the game's "plane" lights are rectangles of light the size of the window (the light's scale is its
@@ -3182,12 +3209,12 @@ function eachModelTexture(root, f) {
   root.traverse(m => { if (m.isMesh) for (const mat of [m.material].flat()) for (const v of [...Object.values(mat), ...(m.userData.shaft ? [mat.uniforms.streaks.value, mat.uniforms.dust.value] : [])]) if (v?.isTexture) f(v); });
 }
 const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
-  vfxMeshes(g.scene); shaftMeshes(g.scene); waterMeshes(g.scene); sharpen(g.scene); planeLights(g.scene); gameGamma(g.scene); fillSlots(g.scene);
+  shaftMeshes(g.scene); waterMeshes(g.scene); sharpen(g.scene); planeLights(g.scene); gameGamma(g.scene); fillSlots(g.scene);
   // Queued to be sent, marked with the texture detail change it was read after (the start drops the other size's).
   eachModelTexture(g.scene, t => { t.userData.texGen = texChanges; texQueue.add(t); });
   // Candles and lamps whose model says so (the model header's LightShadowDisabled, see build.js) cast no shadow from the
   // house's lights, as in game, where a lamp's shadow starts inside its own shade.
-  g.scene.traverse(m => { if (m.isMesh) { m.receiveShadow = !m.userData.vfx && !m.userData.shaft; m.castShadow = m.receiveShadow && !m.userData.lightShadowDisabled; } });
+  g.scene.traverse(m => { if (m.isMesh) { m.receiveShadow = !m.userData.shaft; m.castShadow = m.receiveShadow && !m.userData.lightShadowDisabled; } });
   return g;
 });
 // ---------- Light shafts: the beams of daylight through the windows (the game's lightshaft.shpk) ----------
@@ -3297,15 +3324,11 @@ function warmShaft(m) {
     for (const t of [shaftTarget, null]) { renderer.setRenderTarget(t); renderer.compile(m, shaftCam, m); }
   } catch (e) { console.warn(e); } finally { renderer.setRenderTarget(target); }
 }
-// ---------- Effects: the game's flames, running water and glows (the item's .avfx, built into its model) ----------
-// Each effect mesh's material says what to animate (game/avfx.js, GlbBuilder.effect): its colour over time, and its
-// UV sets, which scale and scroll the colour texture (running water) and the distortion texture that warps it (a
-// flame's flicker). Times are the game's frames, 30 a second. Drawn unlit, without shadows, collision or occlusion.
+// ---------- Effects: the game's flames, sparks, running water and glows (.avfx: game/fx.js draws them) ----------
 let fxOn = localStorage.getItem('fx') !== '0';
-const vfxMats = new Set();
 // The house's depth for soft particles: drawn without effects into a half-size target when the view changes.
 const softTarget = new THREE.WebGLRenderTarget(1, 1, {depthTexture: new THREE.DepthTexture(1, 1)});
-const SOFT = {sceneDepth: {value: softTarget.depthTexture}, viewSize: {value: new THREE.Vector2(1, 1)}, camNear: {value: cam.near}, camFar: {value: cam.far}};
+const SOFT = {sceneDepth: {value: softTarget.depthTexture}, viewSize: {value: new THREE.Vector2(1, 1)}, camNear: {value: cam.near}, camFar: {value: cam.far}, toneAdj: {value: TONE}};
 const softState = {key: '', age: 0, cam: new THREE.PerspectiveCamera()};
 /** The soft pass's material for a mesh: depth only, keeping its cut-out (the Ivy Curtain's leaf cards are not solid
  *  rectangles: drawn as such, the Waterfall Partition's light behind them faded out in boxes). */
@@ -3318,19 +3341,12 @@ function softDepthFor(m) {
 }
 const VFX_LAYER = 1;  // effects draw on their own layer, so the depth pass leaves them out
 cam.layers.enable(VFX_LAYER);
-// Whether an effect is on screen: the soft-edge depth pass is a second drawing of the whole house, needed only then.
-// Told by the effects themselves: their material notes the frame whenever three.js draws one (it has culled the rest).
-// (Placed items are clones of a model's first copy, sharing its materials; a list of the first copies' meshes found
-// none of them in the house, the pass never ran, and every soft effect, flames and falling water, faded to nothing.)
-let frameNo = 0, fxDrawnAt = -10;
 // A skeleton's bone matrices once in a frame of drawView (skelFrame: that frame's number, 0 outside it): three.js makes
 // them in every render that draws the mesh.
 let skelFrame = 0, skelFrames = 0;
 { const update = THREE.Skeleton.prototype.update;
   THREE.Skeleton.prototype.update = function () { if (skelFrame && this.madeIn === skelFrame) return; this.madeIn = skelFrame; update.call(this); }; }
-function fxDrawn() { fxDrawnAt = frameNo; }
-const fxInView = () => frameNo - fxDrawnAt <= 2;
-/** The view the soft edges' depth is read with (softPass draws it; with SSAO on, the AO pass's is read instead). */
+/** The view the soft edges' depth is read with. */
 function softView() {
   const size = SOFT.viewSize.value.copy(viewPx);
   SOFT.camNear.value = cam.near; SOFT.camFar.value = cam.far;
@@ -3364,139 +3380,17 @@ function softPass(fresh = false) {  // fresh: drawn now, not up to 15 frames old
     gizmo.visible = gizmoWas; renderer.setRenderTarget(target); scene.background = bg; sm.enabled = was;
   }
 }
-const VFX_VS = `attribute vec2 fxUv0, fxUv1, fxUv2, fxUv3; attribute vec4 fxColor;
-uniform vec4 cSet, dSet, m1Set, m2Set; uniform int cCh, dCh, m1Ch, m2Ch, face; uniform mat3 spin; uniform vec3 pScale;
-varying vec2 vC, vD, vM1, vM2; varying vec4 vCol; varying vec3 vN, vV;
-vec2 pick(int c) { return c == 1 ? fxUv1 : c == 2 ? fxUv2 : c == 3 ? fxUv3 : fxUv0; }
-void main() {
-  // Effect models keep their UVs about 0 (-0.5 to 0.5): a set scales them about the texture's middle, then scrolls.
-  vC = pick(cCh) * cSet.xy + 0.5 + cSet.zw; vD = pick(dCh) * dSet.xy + 0.5 + dSet.zw; vCol = fxColor;
-  vM1 = pick(m1Ch) * m1Set.xy + 0.5 + m1Set.zw; vM2 = pick(m2Ch) * m2Set.xy + 0.5 + m2Set.zw;
-  vec3 s = vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)), p = spin * (position * pScale);
-  vec4 mv;
-  if (face == 1) {  // a sprite: square to the view
-    mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0); mv.xy += p.xy * s.xy;
-  } else if (face == 2) {  // turned about the upright to the camera
-    vec3 o = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz, to = cameraPosition - o;
-    float yaw = atan(to.x, to.z), cy = cos(yaw), sy = sin(yaw);
-    p *= s; mv = viewMatrix * vec4(o + vec3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy), 1.0);
-  } else mv = modelViewMatrix * vec4(p, 1.0);
-  vN = normalMatrix * (spin * normal); vV = -mv.xyz;
-  gl_Position = projectionMatrix * mv;
-}`;
-// A mask layer combines with the colour so far: its colour by mode (0 multiply, 1 add, 2 subtract, 3 max, 4 min,
-// others keep), its alpha by mode (0 multiply, 1 max, 2 min, others keep).
-const VFX_FS = `#include <packing>
-uniform sampler2D map, dist, mask1, mask2, sceneDepth; uniform vec4 color; uniform float dPow; uniform bool useDist, soft; uniform int blendMode;
-uniform vec2 viewSize; uniform float camNear, camFar, softRange; uniform vec3 tint;
-uniform ivec2 m1Mode, m2Mode, cBorder, m1Border, m2Border; uniform bvec3 c2a; uniform int masks, face; uniform bool useFres; uniform vec4 fresB, fresE; uniform float fresP;
-varying vec2 vC, vD, vM1, vM2; varying vec4 vCol; varying vec3 vN, vV;
-// A slot's border, U and V: 0 repeat (the texture's own wrap), 1 clamp, 2 mirror.
-vec2 border(vec2 uv, ivec2 b) {
-  if (b.x == 1) uv.x = clamp(uv.x, 0.0, 1.0); else if (b.x == 2) uv.x = 1.0 - abs(mod(uv.x, 2.0) - 1.0);
-  if (b.y == 1) uv.y = clamp(uv.y, 0.0, 1.0); else if (b.y == 2) uv.y = 1.0 - abs(mod(uv.y, 2.0) - 1.0);
-  return uv;
-}
-vec4 slotTex(sampler2D t, vec2 uv, ivec2 b, bool toAlpha) {
-  vec4 c = texture2D(t, border(uv, b));
-  if (toAlpha) c.a *= dot(c.rgb, vec3(0.299, 0.587, 0.114));  // brightness as alpha
-  return c;
-}
-vec4 layer(vec4 c, vec4 t, ivec2 m) {
-  c.rgb = m.x == 0 ? c.rgb * t.rgb : m.x == 1 ? c.rgb + t.rgb : m.x == 2 ? c.rgb - t.rgb : m.x == 3 ? max(c.rgb, t.rgb) : m.x == 4 ? min(c.rgb, t.rgb) : c.rgb;
-  c.a = m.y == 0 ? c.a * t.a : m.y == 1 ? max(c.a, t.a) : m.y == 2 ? min(c.a, t.a) : c.a;
-  return c;
-}
-void main() {
-  vec2 uv = vC;
-  if (useDist) uv += (texture2D(dist, vD).rg - 0.5) * 2.0 * dPow;
-  vec4 c = slotTex(map, uv, cBorder, c2a.x);
-  if (masks > 0) c = layer(c, slotTex(mask1, vM1, m1Border, c2a.y), m1Mode);
-  if (masks > 1) c = layer(c, slotTex(mask2, vM2, m2Border, c2a.z), m2Mode);
-  gl_FragColor = clamp(c, 0.0, 1.0) * color * vCol; gl_FragColor.rgb *= tint;
-  // Fresnel: side on (ColB) to face on (ColE), soft edges on a column of steam or a flame.
-  if (useFres) gl_FragColor *= mix(fresB, fresE, face > 0 ? 1.0 : pow(abs(dot(normalize(vN), normalize(vV))), fresP));
-  // Soft particle: fades out over the last stretch before what's behind it (the hearth around a fire).
-  if (soft) {
-    float behind = -perspectiveDepthToViewZ(texture2D(sceneDepth, gl_FragCoord.xy / viewSize).x, camNear, camFar);
-    float here = -perspectiveDepthToViewZ(gl_FragCoord.z, camNear, camFar);
-    gl_FragColor.a *= clamp((behind - here) / softRange, 0.0, 1.0);
-  }
-  // Multiply darkens what's behind by the colour (none where transparent); screen brightens by it.
-  if (blendMode == 1) gl_FragColor.rgb = mix(vec3(1.0), gl_FragColor.rgb, gl_FragColor.a);
-  else if (blendMode >= 2 && blendMode <= 4) {
-    // Add, subtract, screen: the colour goes in premultiplied, and the alpha left over is how much light the pixel
-    // changes. That alpha clears the marks in the picture's alpha (the glare's share, the skin blur's): a glow sprite's
-    // alpha is 1 over its whole square (only its colour fades to black), so by alpha alone it cleared a full box.
-    gl_FragColor.rgb *= gl_FragColor.a;
-    gl_FragColor.a = clamp(max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)), 0.0, 1.0);
-  }
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}`;
-// Draw mode (DrawMode): 0 blend, 1 multiply, 2 add, 3 subtract, 4 screen; 9 to 12 act as 1 to 4; others blend.
-const blendKind = mode => mode >= 9 && mode <= 12 ? mode - 8 : mode <= 4 ? mode : 0;
-function vfxBlend(mode) {
-  const k = blendKind(mode), b = {blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor};
-  // Add and subtract take their colour premultiplied (see VFX_FS).
-  if (k === 2) { b.blendSrc = THREE.OneFactor; b.blendDst = THREE.OneFactor; }
-  else if (k === 3) { b.blendEquation = THREE.ReverseSubtractEquation; b.blendSrc = THREE.OneFactor; b.blendDst = THREE.OneFactor; }
-  else if (k === 1) { b.blendSrc = THREE.ZeroFactor; b.blendDst = THREE.SrcColorFactor; }
-  else if (k === 4) { b.blendSrc = THREE.OneFactor; b.blendDst = THREE.OneMinusSrcColorFactor; }
-  return b;
-}
-function vfxMeshes(root) {
-  root.traverse(m => {
-    // An effect the item's in-game switch controls (steam on a meal, a lamp's glow): off, as when switched off.
-    if (m.userData.toggle) m.visible = false;
-    const fx = m.isMesh && m.material.userData.vfx;
-    if (!fx) return;
-    const g = m.geometry, own = m.material;
-    for (const [i, name] of ['uv', 'uv1', 'uv2', 'uv3'].entries()) g.setAttribute(`fxUv${i}`, g.attributes[name] ?? g.attributes.uv);
-    g.setAttribute('fxColor', g.attributes.color ?? new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 4).fill(1), 4));
-    const set = i => fx.sets[i] ?? fx.sets[0];
-    const mat = new THREE.ShaderMaterial({
-      uniforms: {map: {value: own.map}, dist: {value: own.aoMap ?? own.map}, useDist: {value: fx.distortSet >= 0 && !!own.aoMap},
-        color: {value: new THREE.Vector4(1, 1, 1, 1)}, dPow: {value: 0}, cSet: {value: new THREE.Vector4(1, 1, 0, 0)},
-        dSet: {value: new THREE.Vector4(1, 1, 0, 0)}, cCh: {value: set(fx.colorSet)?.ch ?? 0}, dCh: {value: set(fx.distortSet)?.ch ?? 0},
-        masks: {value: (own.emissiveMap ? 1 : 0) + (own.emissiveMap && own.metalnessMap ? 1 : 0)},
-        mask1: {value: own.emissiveMap ?? own.map}, mask2: {value: own.metalnessMap ?? own.map},
-        face: {value: fx.face ?? 0}, cBorder: {value: new THREE.Vector2(...(fx.colorBorder ?? [0, 0]))},
-        // (Numbers, not true and false: an array of booleans, sent through the same helpers of three.js that compare
-        // and copy every matrix, made the browser store all of the page's matrices as general arrays, their maths three
-        // times slower: a house with effects, drawn in the first frames, ran at two thirds of its frame rate for good.)
-        c2a: {value: new THREE.Vector3(+!!fx.colorC2a, +!!fx.masks?.[0]?.c2a, +!!fx.masks?.[1]?.c2a)}, spin: {value: new THREE.Matrix3()}, pScale: {value: new THREE.Vector3(...(m.userData.vfxScale ?? [1, 1, 1]))}, useFres: {value: !!fx.fresnel},
-        fresB: {value: new THREE.Vector4(1, 1, 1, 1)}, fresE: {value: new THREE.Vector4(1, 1, 1, 1)}, fresP: {value: 1},
-        soft: {value: !!fx.soft}, blendMode: {value: blendKind(fx.mode)}, ...SOFT,
-        softRange: {value: fx.softRange > 0 ? fx.softRange : 0.1}, tint: {value: new THREE.Vector3(...(fx.tint ?? [1, 1, 1]))}},  // the effect's own fade range (SPFR) and colour
-      vertexShader: VFX_VS, fragmentShader: VFX_FS, transparent: true, depthTest: fx.depthTest ?? true, depthWrite: !!fx.depthWrite,
-      // Culling (CullingType, VFXEditor calls 1 "Front" and 2 "Back"): 1 draws the faces its normals turn to you (the
-      // Holodisplay's screens, whose text reads right only from that side), 2 the others, 0 and 3 both. Effect models'
-      // winding agrees with their normals. Turned-to-camera ones show either side.
-      side: fx.face ? THREE.DoubleSide : fx.cull === 1 ? THREE.FrontSide : fx.cull === 2 ? THREE.BackSide : THREE.DoubleSide,
-      // The picture's alpha holds marks for later passes (the glare's share, the skin blur's): an effect takes its share
-      // of them away, so what it covers doesn't glare or blur through it (and additive alpha can't pass 1).
-      ...vfxBlend(fx.mode), blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor});
-    (fx.masks ?? []).forEach((k, i) => {
-      const n = `m${i + 1}`;
-      mat.uniforms[`${n}Mode`] = {value: new THREE.Vector2(k.color, k.alpha)};
-      mat.uniforms[`${n}Border`] = {value: new THREE.Vector2(...(k.border ?? [0, 0]))};
-      mat.uniforms[`${n}Set`] = {value: new THREE.Vector4(1, 1, 0, 0)};
-      mat.uniforms[`${n}Ch`] = {value: set(k.set)?.ch ?? 0};
-    });
-    for (const n of ['m1', 'm2']) {
-      mat.uniforms[`${n}Mode`] ??= {value: new THREE.Vector2(5, 5)};
-      mat.uniforms[`${n}Border`] ??= {value: new THREE.Vector2(0, 0)};
-      mat.uniforms[`${n}Set`] ??= {value: new THREE.Vector4(1, 1, 0, 0)};
-      mat.uniforms[`${n}Ch`] ??= {value: 0};
-    }
-    mat.userData.vfx = fx;
-    m.material = mat; m.userData.vfx = true; m.renderOrder = 10; m.visible = fxOn; m.layers.set(VFX_LAYER);
-    own.dispose();
-    mat.onBeforeRender = fxDrawn;
-    vfxMats.add(mat);
-  });
-}
+// The light an effect's particles take, as roots (the picture holds roots while they draw): the sun's by day (1.96, 1.869,
+// 1.765 in the game's memory, next to none at night) and the room's ambient light × its light level (from a tenth up).
+const FX_SUN = [1.4, 1.367, 1.329], FX_NIGHT = [0.01, 0.01, 0.01], FX_ROOM = [0.343, 0.2814, 0.2195], FX_PLAIN = {sun: [1, 1, 1], room: [0, 0, 0]};
+const effects = new Effects(THREE, {load: {effect: p => game.effect(p), texture: p => game.effectTexture(p)}, soft: SOFT, layer: VFX_LAYER,
+  build: m => { renderer.compile(m, cam, m); const p = renderer.properties.get(m.material).currentProgram; return () => p.isReady?.() !== false; }});
+const houseFx = effects.view(scene, cam, () => [root, shell], () => {
+  if (!lit) return FX_PLAIN;
+  const level = 0.1 + 0.9 * Math.min(+$('roomLvl').value, 1);
+  return {sun: night ? FX_NIGHT : FX_SUN, room: FX_ROOM.map(x => Math.sqrt(x * level))};
+});
+const fxGamma = new Gamma(THREE, renderer, scene, effects);
 // Water (pools, fountains, bathtubs: the game's water.shpk): see-through and glossy, reflecting the room, its wave
 // normal map tiled as the material says and drifting (with the effects switch on).
 const waterMaps = new Map();  // wave normal map -> scroll speed (UV per second)
@@ -3523,12 +3417,11 @@ function waterMeshes(root) {
   });
 }
 function waterStep(now) {
+  SCROLL.value = now * 0.001;
   for (const [n, [sx, sy]] of waterMaps) n.offset.set(now * 0.001 * sx * 0.3, now * 0.001 * sy * 0.3);
 }
-/** Show or hide every effect (the Settings switch). */
-function showEffects() { for (const g of [root, shell]) g?.traverse(m => { if (m.userData.vfx) m.visible = fxOn; }); }
 $('fxOn').checked = fxOn;
-$('fxOn').onchange = e => { fxOn = e.target.checked; localStorage.setItem('fx', fxOn ? '1' : '0'); showEffects(); };
+$('fxOn').onchange = e => { fxOn = e.target.checked; localStorage.setItem('fx', fxOn ? '1' : '0'); };
 // An effect near the view keeps idle drawing at 15 frames a second instead of 4, so a flame doesn't stutter; so does
 // a daylight shaft in view, so its dust drifts smoothly.
 const fxNear = {at: 0, yes: false};
@@ -3536,9 +3429,7 @@ function effectsNear(now) {
   if (now - fxNear.at < 1000) return fxNear.yes;
   fxNear.at = now; fxNear.yes = false;
   if (!fxOn) return false;
-  const p = new THREE.Vector3();
-  for (const g of [root, shell]) g?.traverse(m => { if (!fxNear.yes && m.userData.vfx && m.getWorldPosition(p).distanceToSquared(cam.position) < 25 * 25) fxNear.yes = true; });
-  if (!fxNear.yes && SHAFT.strength.value > 0) fxNear.yes = shaftInView();
+  fxNear.yes = houseFx.seen > 0 || now - SCROLL.seen < 1000 || (SHAFT.strength.value > 0 && shaftInView());
   return fxNear.yes;
 }
 const _shView = new THREE.Frustum(), _shM = new THREE.Matrix4(), _shSphere = new THREE.Sphere(), _shA = new THREE.Vector3();
@@ -3587,30 +3478,6 @@ function drawShafts(depth, w, h) {
 function shaftsOnScreen() {
   SHAFT.occlude.value = false; const ac = renderer.autoClear; renderer.autoClear = false;
   try { drawShaftList(); } finally { renderer.autoClear = ac; SHAFT.occlude.value = true; }
-}
-const vfxTurn = new THREE.Matrix4(), vfxEuler = new THREE.Euler();
-/** The effects at this moment. (Materials are per model, shared by its copies, so copies flicker together.) */
-function vfxStep(now) {
-  const frame = now * 0.03;
-  for (const mat of vfxMats) {
-    const fx = mat.userData.vfx, age = fx.life > 0 ? frame % fx.life : frame, u = mat.uniforms;
-    const v = (c, i = 4, def = 1) => curveAt(c, age, i) ?? def;
-    u.color.value.set(v(fx.rgb, 2), v(fx.rgb, 3), v(fx.rgb, 4), v(fx.a));
-    const f = fx.fresnel;
-    if (f) {
-      u.fresB.value.set(v(f.b.rgb, 2), v(f.b.rgb, 3), v(f.b.rgb, 4), v(f.b.a));
-      u.fresE.value.set(v(f.e.rgb, 2), v(f.e.rgb, 3), v(f.e.rgb, 4), v(f.e.a));
-      u.fresP.value = Math.max(v(f.power), 0.01);
-    }
-    if (fx.spin) u.spin.value.setFromMatrix4(vfxTurn.makeRotationFromEuler(vfxEuler.set(v(fx.spin.x, 4, 0), v(fx.spin.y, 4, 0), v(fx.spin.z, 4, 0), [...(fx.spin.order ?? 'XYZ')].reverse().join(''))));
-    const uvSet = (i, out) => {
-      const s = fx.sets[i];
-      if (s) out.set(v(s.sx), v(s.sy), v(s.ox, 4, 0), v(s.oy, 4, 0));
-    };
-    uvSet(fx.colorSet, u.cSet.value);
-    if (fx.distortSet >= 0) { uvSet(fx.distortSet, u.dSet.value); u.dPow.value = v(fx.distortPower, 4, 0); }
-    (fx.masks ?? []).forEach((k, i) => uvSet(k.set, u[`m${i + 1}Set`].value));
-  }
 }
 // Texture settings. Detail: Standard keeps colour textures up to 512 pixels across (the most housing textures have)
 // and normal maps (the surface relief) at 256; Full keeps everything at the game's own size, which mostly means
@@ -3704,9 +3571,9 @@ function makeItem(p, x) {
                 wallSnap: info?.category === WALL_SNAP};
   const hex = color ? color.slice(0, 6) : catalog.get(x.itemId)?.defaultColor;  // dye, else the default stain
   applyDye(o, hex ? new THREE.Color('#' + hex) : null);
-  showItemEffect(o, x.properties?.effect);
   o.traverse(l => l.isLight && setupGameLight(l, false));
   registerGlow(o);
+  applySwitch(o, x.properties?.switch);
   return o;
 }
 
@@ -4049,7 +3916,7 @@ function addColliders(o) {
   o.updateMatrixWorld(true); collidersChanged++;
   o.traverse(m => {
     // Door leaves open as you come, so they never block; effects are light; water you wade through.
-    if (!m.isMesh || inDoorLeaf(m) || m.userData.vfx || m.userData.shaft || m.material.userData?.water) return;
+    if (!m.isMesh || inDoorLeaf(m) || m.userData.shaft || m.material.userData?.water) return;
     if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();  // geometry is shared between clones
     const wb = new THREE.Box3().setFromObject(m);
     colliders.push({m, o, wb, inv: m.matrixWorld.clone().invert(), nm: new THREE.Matrix3().getNormalMatrix(m.matrixWorld)});
@@ -4115,7 +3982,7 @@ function castFirst(origin, dir, far, near = 0, skip = null, only = null, list = 
   for (const c of list) {
     if (skip?.has(c.m) || (only && !only.has(c.m))) continue;
     const inside = c.wb.containsPoint(origin);
-    if (!inside && (!_ray.intersectBox(c.wb, _p) || _p.distanceTo(origin) > far)) continue;
+    if ((!inside && (!_ray.intersectBox(c.wb, _p) || _p.distanceTo(origin) > far)) || isAway(c.m)) continue;
     _lr.copy(_ray).applyMatrix4(c.inv);
     for (const h of c.m.geometry.boundsTree.raycast(_lr, THREE.DoubleSide)) {
       const pt = h.point.applyMatrix4(c.m.matrixWorld), d = pt.distanceTo(origin);
@@ -5409,7 +5276,7 @@ renderer.domElement.addEventListener('click', e => {
 function pickAt(x, y) {
   mouse.set(x / innerWidth * 2 - 1, -y / innerHeight * 2 + 1); ray.setFromCamera(mouse, cam);
   // A water surface lets the click through (to the pond's bottom, or a lily pad under it).
-  let hit = ray.intersectObjects(objs.filter(o => o.visible), true).find(h => !h.object.material.userData?.water);
+  let hit = ray.intersectObjects(objs.filter(o => o.visible), true).find(h => !h.object.material.userData?.water && !isAway(h.object));
   // The house's floors and walls are in the way (no picking basement items through the floor): only surfaces you
   // can see count, so the cut-away walls (seen from behind, drawn front side only, which the ray skips too) and
   // glass don't block.
@@ -5458,6 +5325,7 @@ function tintStrength() {
 function tintCopy(mat) {
   const c = copyMaterial(mat);
   if (mat.onBeforeCompile) { c.onBeforeCompile = mat.onBeforeCompile; c.customProgramCacheKey = mat.customProgramCacheKey; }
+  if (Object.hasOwn(mat, 'onBeforeRender')) c.onBeforeRender = mat.onBeforeRender;
   if (mat.userData.dyeColor) c.userData.dyeColor = mat.userData.dyeColor;  // the same colour object, so dyeing works mid-tint
   return c;
 }
@@ -5764,10 +5632,11 @@ function deleteSelected() {
 function cloneItem(o, entry, list, parent) {
   if (tintedObj === o) untint();  // copy the item's own materials, not the selection tint
   const c = o.clone(true);
-  c.traverse(l => { if (l.isLight) setupGameLight(l, false); });
+  c.traverse(l => { delete l.userData.fxSeed; delete l.userData.fxRun; if (l.isLight) setupGameLight(l, false); else if (l.isMesh) l.material = LIT.get(l.material) ?? l.material; });
   const hex = c.userData.color ? c.userData.color.slice(0, 6) : catalog.get(c.userData.id)?.defaultColor;
   applyDye(c, hex ? new THREE.Color('#' + hex) : null);  // its own dye materials, so dyeing the copy leaves the original
   registerGlow(c);  // those copies glow by the lighting too (attach then runs applyLighting)
+  applySwitch(c, entry.properties?.switch);
   const m = meta.get(o);
   meta.set(c, {entry, list, parent, attached: []});
   m.attached.forEach(a => {
@@ -5983,7 +5852,7 @@ async function placeNew(f, dye) {
     meta.set(o, {entry, list, parent: null, attached: []});
     // Where to put it: the first surface in the middle of the view, else a few metres ahead on the floor.
     ray.setFromCamera(new THREE.Vector2(0, 0), cam);
-    const hit = ray.intersectObjects([shell, ...objs].filter(Boolean), true).find(h => h.object.visible && h.distance < 40);
+    const hit = ray.intersectObjects([shell, ...objs].filter(Boolean), true).find(h => h.object.visible && !isAway(h.object) && h.distance < 40);
     const yaw = new THREE.Euler().setFromQuaternion(cam.quaternion, 'YXZ').y;
     let pos, turn = yaw;
     if (hit) {
@@ -6019,6 +5888,7 @@ pv.scene.add(new THREE.HemisphereLight(0xffffff, 0x4a4540, 1.5));
 { const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(3, 6, 4); pv.scene.add(key);
   const rim = new THREE.DirectionalLight(0xffffff, 0.8); rim.position.set(-4, 3, -5); pv.scene.add(rim); }
 const pvGrid = new THREE.GridHelper(10, 20, 0x55575c, 0x3a3c40); pv.scene.add(pvGrid);
+pv.cam.layers.enable(VFX_LAYER); const pvFx = effects.view(pv.scene, pv.cam, () => [pv.obj], () => FX_PLAIN);
 pv.controls = new OrbitControls(pv.cam, $('stage'));
 pv.controls.enableDamping = true;
 $('pvBar').addEventListener('pointerdown', e => e.stopPropagation());  // the bar's buttons don't turn the view
@@ -6046,7 +5916,7 @@ function togglePreview() {
 }
 function closePreview() {
   pv.on = false; pv.seq++; $('stage').hidden = true; $('pvBtn').classList.remove('on'); showKeys(walking ? walkHelp() : FLY_HELP);
-  if (pv.obj) { pv.scene.remove(pv.obj); pv.obj = null; }
+  if (pv.obj) { pv.scene.remove(pv.obj); pv.obj = null; pvFx.refresh(); }
   $('tabPlaced').disabled = false; $('tabPlaced').title = 'Items in this house';
   if (pv.back && pv.back !== listMode) setListMode(pv.back);
   showDye(); showMaterial(); showPosition(); showEffectRow();
@@ -6066,13 +5936,14 @@ async function previewShow(i) {
   $('pvPlace').hidden = !it.f || !cur.save;
   const p = await proto(it.key);
   if (seq !== pv.seq) return;  // another one was asked for meanwhile
-  if (pv.obj) { pv.scene.remove(pv.obj); pv.obj = null; }
+  if (pv.obj) { pv.scene.remove(pv.obj); pv.obj = null; pvFx.refresh(); }
   markPreviewRow(it.f);
   if (!p) { $('pvInfo').textContent = `${pv.i + 1} / ${n} · couldn't build the item`; showDye(); return; }
   const o = p.clone(true), hex = previewHex(it);
   applyDye(o, hex ? new THREE.Color('#' + hex) : null);
+  applySwitch(o);
   o.traverse(l => { if (l.isLight) l.visible = false; });  // the stage has its own light
-  pv.scene.add(o); pv.obj = o;
+  pv.scene.add(o); pv.obj = o; pvFx.refresh();
   const box = new THREE.Box3();  // what is drawn: not hidden parts, lights or their helpers
   o.updateMatrixWorld(true);
   o.traverseVisible(m => { if (m.isMesh && !m.userData.shaft) box.union(new THREE.Box3().setFromObject(m, true)); });
@@ -6275,32 +6146,59 @@ function fitKey(e) {
   return (e.code === 'Delete' || e.code === 'Backspace') && (focus || fit.inPanel);
 }
 
-// ---------- Effect switch per item: properties.effect "on" or "off" (only when changed; none = as the game starts it) ----------
-/** The item's effects: the nodes of its .avfx parts (marked toggle when the game's switch starts them off). */
-function itemEffects(o) {
-  const out = [], walk = n => {
-    if (n.userData.toggle || (!n.name.startsWith('vfx_') && n.children.some(c => /^vfx_(emitter|revised)/.test(c.name)))) out.push(n);
-    else n.children.forEach(walk);
-  };
-  walk(o);
-  return out;
+// ---------- Switch per item: properties.switch "on" or "off" (only when changed; none = on) ----------
+// Which items have one, and what it does, is the game's (game/switch.js): lamps, trophies, meals… Touching one in game turns
+// its light, glow and effect on and off together. Everything else is always as the game starts it. (An
+// older design's properties.effect hid the effect alone, also from what was lit: not read any more.)
+// (One that only moves something, a till's drawer, has nothing to switch here: movement isn't shown yet.)
+const switchOf = o => o.userData.switch ??= (() => { let s = null; o.traverse(n => { s ??= n.userData.switch; }); return s; })();
+const LIT = new WeakMap(), DARK = new WeakMap();  // a glowing material's copy without its glow, and back
+function darkOf(mat) {
+  if (mat.userData.dark || !mat.emissive) return mat;
+  let d = DARK.get(mat);
+  if (!d) { d = tintCopy(mat); d.emissive.setRGB(0, 0, 0); d.userData.dark = true; DARK.set(mat, d); LIT.set(d, mat); }
+  return d;
 }
-function showItemEffect(o, state) {
-  for (const n of itemEffects(o)) n.visible = state === 'on' ? true : state === 'off' ? false : !n.userData.toggle;
+/** Show an item switched on or off (`state`: its properties.switch). An item without a switch: as the game starts it. */
+function applySwitch(o, state) {
+  const sw = switchOf(o), slot = !sw ? 0 : state === 'off' ? 1 - sw.on : sw.on;
+  o.traverse(n => {
+    const {show, glow} = n.userData;
+    if (show && n.isLight) n.userData.off = !show[slot];
+    else if (show && !n.userData.fx) { n.visible = !!show[slot]; n.userData.away = !n.visible; if (!n.visible) delete n.userData.waitShown; }  // (an effect fades out by itself)
+    if (n.userData.fx) n.userData.fxSlot = slot;
+    if (glow) n.traverse(m => { if (m.isMesh) m.material = glow[slot] ? LIT.get(m.material) ?? m.material : darkOf(m.material); });
+  });
 }
+/** Whether a mesh, or a part it is in, is one its item's switch hides now: the ray tests find hidden ones too. */
+const isAway = m => { for (; m; m = m.parent) if (m.userData?.away) return true; return false; };
+/** The same for an item in the house: its lights and shadows follow. */
+function showSwitch(o, state) {
+  const was = tintedObj === o;
+  if (was) untint();  // (it wears copies of its materials)
+  applySwitch(o, state);
+  if (was) showSettle();
+  shadows.dirty = true;
+  applyLighting();
+}
+const SWITCH_TEXT = {
+  object: ['Switched on', "Touching this item in game switches its light, glow and effect on and off."],
+  meal: ['Served', "Off: the meal is eaten, as after partaking of it in game."]};
 function showEffectRow() {
-  const fx = sel ? itemEffects(sel) : [];
-  $('fxRow').hidden = !fx.length;
-  if (fx.length) $('fxItem').checked = fx.some(n => n.visible);
+  const sw = sel && switchOf(sel);
+  $('fxRow').hidden = !sw;
+  if (!sw) return;
+  $('fxItem').checked = meta.get(sel)?.entry.properties?.switch !== 'off';
+  [$('fxLabel').textContent, $('fxLabel').title] = SWITCH_TEXT[sw.kind];
 }
 $('fxItem').onchange = e => {
   const o = sel, entry = o && meta.get(o)?.entry;
   if (!entry) return;
-  const before = entry.properties?.effect ?? null, after = e.target.checked ? 'on' : 'off';
+  const before = entry.properties?.switch ?? null, after = e.target.checked ? 'on' : 'off';
   const apply = v => {
     entry.properties ??= {};
-    if (v) entry.properties.effect = v; else delete entry.properties.effect;
-    showItemEffect(o, v ?? undefined);
+    if (v) entry.properties.switch = v; else delete entry.properties.switch;
+    showSwitch(o, v);
     if (sel === o) showEffectRow();
   };
   apply(after);
@@ -6356,7 +6254,7 @@ async function rebuildItem(o) {
   if (!p) return;
   const wasTinted = tintedObj === o;
   if (wasTinted) untint();
-  o.traverse(l => { if (l.isLight) { const i = gameLights.indexOf(l); if (i >= 0) gameLights.splice(i, 1); } if (l.isMesh) glowMats.delete(l.material); });
+  o.traverse(l => { if (l.isLight) { const i = gameLights.indexOf(l); if (i >= 0) gameLights.splice(i, 1); } if (l.isMesh) glowMats.delete(LIT.get(l.material) ?? l.material); });
   removeColliders(o);
   const n = makeItem(p, entry);  // registers its own lights and glow
   o.clear();
@@ -6474,7 +6372,7 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadow
 const shadows = {casters: new Set(), pickedAt: 0, pickedFrom: new THREE.Vector3(1e9, 0, 0), seen: -1, dirty: true};
 const _sp = new THREE.Vector3(), _sv = new THREE.Vector3();
 function shadowsStep(now) {
-  const key = `${shadowsOn && lit}|${gameLights.length}`;  // switched on or off, lamps added or taken away
+  const key = `${shadowsOn && lit}|${gameLights.length}|${gameLights.filter(l => l.userData.off).map(l => l.id)}`;  // switched on or off, lamps added or taken away
   const gone = [...shadows.casters].some(l => !gameLights.includes(l));  // deleted, or another house (maybe as many lamps)
   if (key !== shadows.key || gone || (now - shadows.pickedAt > 500 && cam.position.distanceToSquared(shadows.pickedFrom) > 1.5)) {
     shadows.key = key; shadows.pickedAt = now; shadows.pickedFrom.copy(cam.position);
@@ -6776,6 +6674,7 @@ function lampsStep() {
   _lampFr.setFromProjectionMatrix(_lampPV.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
   if (lit) for (const l of gameLights) {
     if (!(l.isPointLight || l.isSpotLight || l.isRectAreaLight)) continue;
+    if (l.userData.off) { l.visible = false; continue; }  // switched off (applySwitch)
     if (l.castShadow) { l.visible = true; l.intensity = l.userData.level ?? l.userData.baseIntensity; continue; }
     l.visible = false;
     const past = l.getWorldPosition(_lampW).distanceTo(cam.position) - l.distance;
@@ -6991,7 +6890,8 @@ function firstDraw() {
   }
 }
 const compileQueue = new Set();
-for (const parent of [root, scene]) parent.addEventListener('childadded', e => compileQueue.add(e.child));
+for (const parent of [root, scene]) parent.addEventListener('childadded', e => { if (!e.child.userData.vfx) compileQueue.add(e.child); houseFx.refresh(); });  // (the effects' own shaders: effects.build)
+root.addEventListener('childremoved', () => houseFx.refresh());
 let compiling = 0;  // compileAdded's batches still building (prepareView waits for them)
 function compileAdded() {
   if (!compileQueue.size || warm.busy) return;
@@ -7195,6 +7095,8 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
     const shafts = SHAFT.strength.value; SHAFT.strength.value = 0;  // nor a window's shaft
     try {
       pv.controls.update(); LAMPS.count = 0; LAMPS.warmth = 0;
+      if (fxOn) waterStep(now); SOFT.viewSize.value.copy(viewPx);
+      pvFx.step(performance.now(), {show: fxOn, early: true}); effects.deep.value = false; effects.toned.value = renderer.toneMapping !== THREE.NoToneMapping;  // (no depth of its own: no soft edges)
       if (viewScale < 1) renderer.setRenderTarget(fsr.flat);
       renderer.render(pv.scene, pv.cam);
       if (viewScale < 1) fsr.draw(renderer, fsr.flat);
@@ -7205,12 +7107,11 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
   changeLook();
   if (walking) { walkStep(dt); if (walking) thirdPerson(dt); } else { flyStep(dt); if (fit.on) standStep(dt); }
   doorsStep(dt); together?.step(Math.min(rawDt, 0.1));  // (a friend standing still breathes at its own pace in the slower frames)
-  if (fxOn) { vfxStep(now); waterStep(now); shaftStep(now); }
+  if (fxOn) { waterStep(now); shaftStep(now); }
   lampShadowsStep(now); lampsStep(); shadowsStep(now);
   if (!shadersReady(now)) return;
   compileAdded();
   if (boot.on) return;  // nothing to see behind the loading screen (prepareView draws what needs drawing)
-  frameNo++;
   drawView(idle);
 })();
 /** One frame of the view, through whichever passes the settings and the scene call for (the loop's, and prepareView's
@@ -7228,17 +7129,20 @@ function drawViewNow(idle) {
   const composed = skin || aoPass.enabled || glarePass.enabled;  // and the ambient occlusion and the glare
   const shafts = shaftsFound(), softShafts = shafts && composed && !aoPass.enabled;  // (their depth: see drawShafts)
   const marked = marksFound();  // what friends have selected, in view: its outline is laid over the finished picture
-  // The effects' soft edges read the house's depth: with SSAO on, the AO pass's (half size, the opaque meshes with their
-  // cut-outs, as softPass draws it), drawn before the effects whenever anything moved, and for a character's sway too
-  // (SHAFT_OUT.softAO, ShaftPass); else softPass draws it, a second drawing of the whole house.
-  const fx = fxOn && vfxMats.size && fxInView(), aoDepth = aoPass.enabled;
-  if (((fx || marked) && !aoDepth) || softShafts) softPass(softShafts || marked); else if (fx) softView();
-  SOFT.sceneDepth.value = aoDepth ? aoPass.depthTexture : softTarget.depthTexture;
-  SHAFT_OUT.on.value = shafts && composed ? 1 : 0; SHAFT_OUT.softAO = (!!fx || marked) && aoDepth; MARK_OUT.on.value = marked && composed && viewScale === 1 ? 1 : 0;  // (below 100 %: marksOnScreen)
+  // The effects' soft edges read the picture's own depth, copied as they start (fxGamma), or where the picture goes
+  // straight to the screen a drawing of the house's (softPass: half size, the opaque meshes with their cut-outs). The
+  // friends' outlines read that too, or with SSAO on the AO pass's, as it is, drawn again for a character's sway
+  // (SHAFT_OUT.softAO, ShaftPass).
+  houseFx.step(performance.now(), {show: fxOn, early: boot.on, night, copy: composed});
+  const fx = houseFx.draws > 0, aoDepth = aoPass.enabled;
+  effects.deep.value = fx; effects.toned.value = lit;
+  if ((((fx && !composed) || marked) && !aoDepth) || softShafts) softPass(softShafts || marked); else if (fx) softView();
+  SOFT.sceneDepth.value = composed ? fxGamma.copy.depthTexture : softTarget.depthTexture;
+  SHAFT_OUT.on.value = shafts && composed ? 1 : 0; SHAFT_OUT.softAO = marked && aoDepth; MARK_OUT.on.value = marked && composed && viewScale === 1 ? 1 : 0;  // (below 100 %: marksOnScreen)
   if (composed) {
     skinPass.enabled = sssMix.enabled = skin;
     GAME_AO.on = aoPass.enabled ? 1 : 0; CHARA_MASK.value = 0; aoPass.steps = aoPass.stepsFor(idle);
-    composer.render();
+    fxGamma.set(fx ? composer.readBuffer : null); composer.render(); fxGamma.set(null);
     CHARA_MASK.value = 1; GAME_AO.on = 0;
   } else {
     if (viewScale < 1) renderer.setRenderTarget(fsr.flat);
@@ -7275,7 +7179,7 @@ function updateSharedItem(o, e) {
   dirty.delete(o);  // (its entry is as it is now)
   refreshColliders(o);
   if ((was.color ?? null) !== (now.color ?? null)) { o.userData.color = now.color || undefined; showDyeOn(o, now.color ? now.color.slice(0, 6) : null); listSoon(); }
-  if ((was.effect ?? null) !== (now.effect ?? null)) showItemEffect(o, now.effect);
+  if ((was.switch ?? null) !== (now.switch ?? null)) showSwitch(o, now.switch);
   const rebuilt = (was.material?.itemId || 0) !== (now.material?.itemId || 0) ? rebuildItem(o) : null;
   if (sel === o) showSelected();
   markEdited();

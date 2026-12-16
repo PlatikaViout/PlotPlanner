@@ -4,9 +4,8 @@
 // data (RGBA)} and kind 'png' (keeps alpha) or 'jpg': a canvas in the browser (see encode.js), anything in tests.
 
 import {parseMdl, lodMeshes, meshArrays} from './mdl.js';
-import {parts, lights, toggled, obset, obsetOn, eulerToQuat, AVFX_ORDERS} from './sgb.js';
-import {parseAvfx, curveAt, VFX_MODEL, VFX_LIGHT_MODEL, VFX_QUAD} from './avfx.js';
-import {parseMtrl, decodeTex, emissiveMaskChannel, resize, shrink, K_LAYERS, V_LAYERS_MULTI} from './textures.js';
+import {parts, lights, obset, obsetOn, obsetParts, eulerToQuat} from './sgb.js';
+import {parseMtrl, decodeTex, blendedLayers, resize, shrink, K_LAYERS, V_LAYERS_MULTI, C_EMISSIVE_COLOR, C_EMISSIVE_COLOR1, C_UV_SCROLL} from './textures.js';
 const latin1 = new TextDecoder('latin1');
 
 const SKIP_SHADERS = new Set();
@@ -56,12 +55,6 @@ export function normalMap(img, maxSize = NORMAL_MAP_SIZE) {
 
 export const opaque = img => { const d = img.data.slice(); for (let i = 3; i < d.length; i += 4) d[i] = 255; return {...img, data: d}; };
 
-const spins = p => !!p.rot && ['x', 'y', 'z'].some(a => p.rot[a]?.keys.length > 1);
-// A quad particle's mesh: a 1 m square facing +Z, UVs about 0 like the game's effect models (V down).
-const QUAD = {pos: new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]),
-  nrm: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), col: new Uint8Array(16).fill(255),
-  uv: [0, 1, 2, 3].map(() => new Float32Array([-0.5, 0.5, 0.5, 0.5, 0.5, -0.5, -0.5, -0.5])), idx: new Uint16Array([0, 1, 2, 0, 2, 3])};  // turning the way its normal faces, like the effect models' own meshes
-
 /** The images in a .glb whose builder was `named`, encoded: [their key (see _texture), {bytes, mime}] each. */
 export function* glbImages(glb) {
   const v = new DataView(glb), len = v.getUint32(12, true), {images, bufferViews} = JSON.parse(new TextDecoder().decode(new Uint8Array(glb, 20, len)));
@@ -80,7 +73,7 @@ export class GlbBuilder {
     this.chunks = []; this.binLength = 0;
     this.views = []; this.accs = []; this.meshes = []; this.nodes = []; this.mats = []; this.meshCache = new Map();
     this.images = []; this.textures = []; this.texIndex = new Map(); this.warnings = [];
-    this.lights = []; this.ext = new Set(); this.emptyMasks = new Map();
+    this.lights = []; this.ext = new Set();
   }
 
   _append(bytes) {
@@ -111,7 +104,7 @@ export class GlbBuilder {
     const data = await this.repo.read(path), info = parseMdl(data), lod = info.lods[0];
     const matbase = this.mats.length;
     for (const name of info.materials) this.mats.push(await this.material(name));
-    const prims = [], brightened = new Set(), plain = new Set(lodMeshes(info));
+    const prims = [], plain = new Set(lodMeshes(info));
     for (const i of lodMeshes(info, 0, true)) {
       const m = info.meshes[i];
       const extras = m.mat < info.materials.length ? this.mats[matbase + m.mat].extras ?? {} : {};
@@ -152,16 +145,13 @@ export class GlbBuilder {
       // w (as the game's input stage fills it), so a material never lacks it (index.html: GAME_VAMB). bgdecal writes no
       // G-buffer 3 in game (a decal takes the surface's): here it keeps its own.
       if (/^bg/.test(extras.shader ?? '')) attributes._AMB = this._add(posW ?? new Float32Array(pos.length / 3).fill(1), 5126, 'SCALAR', 34962);
-      if (extras.layer1 && uv1 && col) {  // the second layer's UVs and blend weight (vertex alpha)
+      if (extras.layer1?.scroll && uv) attributes._UV1 = this._add(uv1 ?? uv, 5126, 'VEC2', 34962);  // (its weight is a texture)
+      else if (extras.layer1 && uv1 && col) {  // the second layer's UVs and blend weight (vertex alpha)
         attributes._UV1 = this._add(uv1, 5126, 'VEC2', 34962);
         const w = new Float32Array(col.length / 4);
         for (let v = 0; v < w.length; v++) w[v] = col[v * 4 + 3];
         attributes._BLEND = this._add(w, 5126, 'SCALAR', 34962);
       }
-      // A glowWhole material glows only in a model whose vertex colours brighten it somewhere (above the neutral 0.5):
-      // the Glade Lantern's paper panel is white there, while the Masonwork Stove, all 0.5 and darker, glowed orange
-      // from end to end. (The glow mask is empty in both, the shader keys the same.)
-      if (col && extras.glowWhole) for (let v = 0; v < col.length; v += 4) if (Math.max(col[v], col[v + 1], col[v + 2]) > 0.55) { brightened.add(m.mat); break; }
       if (col && extras.vertexTint) {
         // Vertex colour tints the diffuse; 0.5 (127) is neutral. It is a gamma-encoded colour like a texture's, so it
         // is decoded (sRGB) before it multiplies, and divided by the decoded 0.5. Raw, a red gift box's tint came out
@@ -171,15 +161,32 @@ export class GlbBuilder {
         for (let v = 0, n = col.length / 4; v < n; v++) for (let c = 0; c < 3; c++) c3[v * 3 + c] = s2l(col[v * 4 + c]) / mid;
         attributes.COLOR_0 = this._add(c3, 5126, 'VEC3', 34962);
       }
+      // Two layers of different pictures (the Exciting Balloon's ears), or with the second elsewhere on it (the Armorcraft
+      // Forge's coals), can't be baked into one glow picture: the viewer mixes them.
+      if (extras.glowBy && uv && uv1 && (extras.glowBy.two || uv.some((u, i) => Math.abs(u - uv1[i] - Math.round(u - uv1[i])) > 0.1))) {
+        attributes._UV1 = this._add(uv1, 5126, 'VEC2', 34962);
+        attributes._BLEND = this._add(Float32Array.from({length: uv.length / 2}, (_, v) => col ? col[v * 4 + 3] : 0.5), 5126, 'SCALAR', 34962);
+        this.mats.push(await this.material(info.materials[m.mat], true));
+        prims.push({attributes, indices: this._add(idx, 5123, 'SCALAR', 34963), material: this.mats.length - 1}); continue;
+      }
+      // The newer glow mask (blendGlow) moves with the vertex colour's alpha: 0.5 leaves it, 1 takes the whole glow away
+      // (a few models have both in one mesh: split), in between some of it (the Raging Vortex Couch).
+      if (col && extras.glowBy && !extras.glowBy.both) {
+        const a = v => col[v * 4 + 3], off = [], on = []; let sum = 0;
+        for (let q = 0; q < idx.length; q += 3) { const t = [idx[q], idx[q + 1], idx[q + 2]]; if (t.every(v => a(v) > 0.98)) off.push(...t); else { on.push(...t); for (const v of t) sum += a(v); } }
+        const more = on.length ? Math.round((sum / on.length * 2 - 1) * 32) / 32 : 0, base = this.mats[matbase + m.mat];
+        const variant = async shift => {
+          const c = structuredClone(base), ti = shift === null ? null : await this.blendGlow(extras.glowBy, shift).catch(() => null);
+          if (ti !== null) c.emissiveTexture = {index: ti};
+          else { delete c.emissiveTexture; delete c.emissiveFactor; delete c.extras.emissive; if (c.extensions) { delete c.extensions.KHR_materials_emissive_strength; if (!Object.keys(c.extensions).length) delete c.extensions; } }
+          this.mats.push(c); return this.mats.length - 1;
+        };
+        if (off.length) { prims.push({attributes, indices: this._add(new idx.constructor(off), 5123, 'SCALAR', 34963), material: await variant(null)}); if (!on.length) continue; idx = new idx.constructor(on); }
+        if (Math.abs(more) > 0.05) { prims.push({attributes, indices: this._add(idx, 5123, 'SCALAR', 34963), material: await variant(more)}); continue; }
+      }
       const prim = {attributes, indices: this._add(idx, 5123, 'SCALAR', 34963)};
       if (m.mat < info.materials.length) prim.material = matbase + m.mat;
       prims.push(prim);
-    }
-    for (let k = 0; k < info.materials.length; k++) {
-      const mat = this.mats[matbase + k];
-      if (!mat?.extras?.glowWhole || brightened.has(k)) continue;
-      delete mat.emissiveTexture; delete mat.emissiveFactor; delete mat.extras.emissive; delete mat.extras.glowWhole;
-      if (mat.extensions) { delete mat.extensions.KHR_materials_emissive_strength; if (!Object.keys(mat.extensions).length) delete mat.extensions; }
     }
     let index = null;
     if (prims.length) {  // else nothing visible (e.g. only light-shaft geometry)
@@ -224,58 +231,63 @@ export class GlbBuilder {
     }, mode === 'rgba' ? 'png' : 'jpg');
   }
 
-  /** Glow texture: the diffuse colour where the specular map's mask channel is set. null if nothing glows. In the
-   *  newer layout (blue mask) an empty mask glows everywhere: the Glade Lantern's channels hold nothing that marks its
-   *  paper panel, yet it glows in game (22 housing materials have a glow colour and an empty blue channel). Such a
-   *  material is marked glowWhole, and mesh() keeps its glow only where the model brightens it (see there). */
-  async maskEmpty(specular, channel) {
-    const key = `${specular}|${channel}`;
-    if (!this.emptyMasks.has(key)) this.emptyMasks.set(key, (async () => {
-      const mask = decodeTex(await this.repo.read(specular), EMISSIVE_MAP_SIZE);
-      for (let i = channel; i < mask.data.length; i += 4) if (mask.data[i] >= 8) return false;
-      return true;
-    })());
-    return this.emptyMasks.get(key);
-  }
-  emissiveImage(diffuse, specular, channel) {
-    return this._texture(`${diffuse}|${specular}|emissive${channel}`, async () => {
-      const mask = decodeTex(await this.repo.read(specular), EMISSIVE_MAP_SIZE);
-      let max = 0;
-      for (let i = channel; i < mask.data.length; i += 4) if (mask.data[i] > max) max = mask.data[i];
-      const whole = max < 8 && channel === 2;
-      if (max < 8 && !whole) return null;
-      let base = diffuse ? decodeTex(await this.repo.read(diffuse), EMISSIVE_MAP_SIZE)
-                         : {width: mask.width, height: mask.height, data: new Uint8Array(mask.width * mask.height * 4).fill(255)};
-      base = resize(base, mask.width, mask.height);
-      const out = new Uint8Array(mask.data.length);
-      for (let i = 0; i < out.length; i += 4) {
-        const m = whole ? 255 : mask.data[i + channel];
-        for (let c = 0; c < 3; c++) out[i + c] = Math.round(base.data[i + c] * m / 255);
-        out[i + 3] = 255;
-      }
-      return {width: mask.width, height: mask.height, data: out};
+  /** A texture's alpha channel as a grey picture. */
+  alphaImage(path) {
+    const size = this.textureSize;
+    return this._texture(`${path}|alpha|${size}`, async () => {
+      const img = decodeTex(await this.repo.read(path), size), d = img.data;
+      for (let i = 0; i < d.length; i += 4) { d[i] = d[i + 1] = d[i + 2] = d[i + 3]; d[i + 3] = 255; }
+      return img;
     }, 'jpg');
+  }
+
+  /** Glow texture: the diffuse colour where the specular map's alpha is set. null if nothing glows. */
+  emissiveImage(diffuse, specular) {
+    return this._texture(`${diffuse}|${specular}|emissive3`, async () => {
+      const mask = decodeTex(await this.repo.read(specular), EMISSIVE_MAP_SIZE);
+      return this.glowImage(diffuse, mask, i => mask.data[i + 3] / 255);
+    }, 'jpg');
+  }
+  /** The same in the newer texture layout (bg.shpk's "alpha multi"), whose two layers the second normal map's alpha mixes,
+   *  moved by `shift` (the vertex colour's alpha × 2 - 1): each layer glows in a colour of its own, the second's almost always
+   *  none, so the first's glow is what the mix leaves of it (`second`: only the second glows, the Armorcraft Forge; `both`:
+   *  both in the same colour, the Guildleve Counter).
+   *  (bg.shpk's pixel shader 1931. The specular map's blue, once taken for the mask, is metalness there too.) */
+  blendGlow({diffuse, normal, second, both}, shift = 0) {
+    return this._texture(`${diffuse}|${normal}|glow${both ? 'B' : second ? 2 : 1}${shift}`, async () => {
+      const mask = decodeTex(await this.repo.read(normal), EMISSIVE_MAP_SIZE);
+      // (The viewer squares the texture, as the game the colour alone: hence the mask's root.)
+      return this.glowImage(diffuse, mask, i => { const b = Math.min(Math.max(mask.data[i + 3] / 255 + shift, 0), 1); return both ? 1 : Math.sqrt(second ? b : 1 - b); });
+    }, 'jpg');
+  }
+  async glowImage(diffuse, mask, share) {
+    const out = new Uint8Array(mask.data.length); let max = 0;
+    for (let i = 0; i < out.length; i += 4) max = Math.max(max, share(i));
+    if (max < 8 / 255) return null;
+    const base = diffuse && resize(decodeTex(await this.repo.read(diffuse), EMISSIVE_MAP_SIZE), mask.width, mask.height).data;
+    for (let i = 0; i < out.length; i += 4) { const m = share(i); for (let c = 0; c < 3; c++) out[i + c] = Math.round((base ? base[i + c] : 255) * m); out[i + 3] = 255; }
+    return {width: mask.width, height: mask.height, data: out};
   }
 
   /** Roughness and metalness from the specular map, as a glTF metallicRoughness texture: the game's Dawntrail maps
    *  already pack roughness in green and metalness in blue (red is the specular strength: dim in wood grain and
    *  between floorboards; alpha 1 or the glow mask). Red goes in the texture's red, which the viewer reads as such.
-   *  Older maps (alpha well below 1 overall) are left out: their channels mean something else. `noMetal`: the
-   *  "alpha multi" layout, where blue is the glow mask instead. null if the map doesn't fit. */
-  specularImage(path, noMetal) {
+   *  Older maps (alpha well below 1 overall) are left out: their channels mean something else. null if the map doesn't fit. */
+  specularImage(path) {
     const size = Math.max(NORMAL_MAP_SIZE, this.textureSize / 2);
-    return this._texture(`${path}|orm${noMetal ? '0' : ''}|${size}`, async () => {
+    return this._texture(`${path}|orm|${size}`, async () => {
       const img = decodeTex(await this.repo.read(path), size), d = img.data;
       let alpha = 0;
       for (let i = 3; i < d.length; i += 4) alpha += d[i];
       if (alpha / (d.length / 4) < 0.9 * 255) return null;
       const out = new Uint8Array(d.length);
-      for (let i = 0; i < d.length; i += 4) { out[i] = d[i]; out[i + 1] = d[i + 1]; out[i + 2] = noMetal ? 0 : d[i + 2]; out[i + 3] = 255; }
+      for (let i = 0; i < d.length; i += 4) { out[i] = d[i]; out[i + 1] = d[i + 1]; out[i + 2] = d[i + 2]; out[i + 3] = 255; }
       return {width: img.width, height: img.height, data: out};
     }, 'jpg');
   }
 
-  async material(name) {
+  /** A material. `mixed`: an "alpha multi" one whose layers the viewer mixes (mesh()). */
+  async material(name, mixed = false) {
     for (const [slot, key] of Object.entries(this.swaps)) if (name.includes(slot)) name = interiorMaterial(slot, key);
     const mat = {name: name.slice(name.lastIndexOf('/') + 1), doubleSided: true,
       pbrMetallicRoughness: {baseColorFactor: [0.8, 0.77, 0.72, 1], metallicFactor: 0, roughnessFactor: 0.85}};
@@ -293,7 +305,7 @@ export class GlbBuilder {
     // fixture's by now).
     const twoLayers = m.keys.some(([k, v]) => k === K_LAYERS && v === V_LAYERS_MULTI);
     mat.extras.ssaoMask = r3(m.constants.get(C_SSAO_MASK)?.[0] ?? 1);
-    if (twoLayers) mat.extras.ssaoMaskMulti = r3(m.constants.get(C_SSAO_MASK_MULTI)?.[0] ?? 1);
+    if (twoLayers || mixed) mat.extras.ssaoMaskMulti = r3(m.constants.get(C_SSAO_MASK_MULTI)?.[0] ?? 1);
     if (m.diffuse) {
       try {
         // Dyeable textures keep alpha: it is the dye mask (1 = takes the dye/default colour), never a cut-out, whatever
@@ -312,42 +324,66 @@ export class GlbBuilder {
     }
     if (m.specular && !m.specular.endsWith('dummy_s.tex')) {
       try {
-        const ti = await this.specularImage(m.specular, emissiveMaskChannel(m) === 2);
+        const ti = await this.specularImage(m.specular);
         if (ti !== null) Object.assign(mat.pbrMetallicRoughness, {metallicRoughnessTexture: {index: ti}, metallicFactor: 1, roughnessFactor: 1});
       } catch (e) { this.warnings.push(`specular ${m.specular}: ${e.message}`); }
     }
-    // Two-layer materials (bg.shpk "multi"): a second colour, normal and specular map over the second UV set,
-    // blended in by the vertex colour's alpha (0 = first layer only). Many name the same textures twice: nothing to do.
-    const L = m.layer1, real = t => t && !/dummy_[dns]\.tex$/.test(t);
-    if (L && m.shader === 'bg.shpk' && twoLayers && real(L.diffuse) &&
-        (L.diffuse !== m.diffuse || L.normal !== m.normal || L.specular !== m.specular)) {
+    // Pictures behind drifting haze (bguvscroll.shpk with two layers: the Phasmascapes, the Exciting Neon Wall Light):
+    // the second layer is the picture, mixed over the first by its normal map's alpha, in the shader (bguvscroll_0026.asm):
+    // colour mix(c0, c1, a), glow mix(c0² × glow 0, c1² × glow 1, a), no mask on the glow. The layers' UVs move, and the
+    // first's alpha cuts (the wall light's tubes go on and off one after the other).
+    if (m.shader === 'bguvscroll.shpk' && m.layer1?.diffuse && m.layer1.normal) {
       try {
-        const layer = {map: await this.image(L.diffuse, 'rgb')};
+        const c = (id, n) => [...(m.constants.get(id) ?? [])].slice(0, n).map(r4);
+        mat.extras.layer1 = {map: await this.image(m.layer1.diffuse, 'rgb'), mask: await this.alphaImage(m.layer1.normal),
+          scroll: c(C_UV_SCROLL, 4), glow: [c(C_EMISSIVE_COLOR, 3), c(C_EMISSIVE_COLOR1, 3)]};
+        mat.emissiveTexture = mat.pbrMetallicRoughness.baseColorTexture; mat.emissiveFactor = [1, 1, 1];  // (the glow itself: the viewer's shader)
+        mat.extras.glare = r3(m.constants.get(C_GLARE)?.[0] ?? 1);
+        return mat;
+      } catch (e) { this.warnings.push(`second layer ${m.layer1.diffuse}: ${e.message}`); }
+    }
+    // Two-layer materials (bg.shpk "multi"): a second colour, normal and specular map over the second UV set,
+    // blended in by the vertex colour's alpha (0 = first layer only). Many name the same textures twice: nothing to do,
+    // unless they glow differently: each layer's glow is its own colour, unmasked (the Smithing Bench's embers).
+    const L = m.layer1, real = t => t && !/dummy_[dns]\.tex$/.test(t);
+    const glow1 = [...(m.constants.get(C_EMISSIVE_COLOR1) ?? [0, 0, 0])].slice(0, 3), glows = twoLayers && Math.max(...m.emissive, ...glow1) > 0.001;
+    if (L && m.shader === 'bg.shpk' && (mixed || twoLayers) && real(L.diffuse) && (mixed || L.diffuse !== m.diffuse || L.normal !== m.normal ||
+        L.specular !== m.specular || (glows && glow1.some((x, i) => Math.abs(x - m.emissive[i]) > 1e-3)))) {
+      try {
+        const layer = {map: await this.image(L.diffuse, mixed && m.alpha > 0 ? 'rgba' : 'rgb')};
         if (real(L.normal)) layer.normal = await this.image(L.normal, 'normal');
-        if (real(L.specular)) { const ti = await this.specularImage(L.specular, false); if (ti !== null) layer.orm = ti; }
+        if (real(L.specular)) { const ti = await this.specularImage(L.specular); if (ti !== null) layer.orm = ti; }
         mat.extras.layer1 = layer;
+        if (mixed) layer.mask = await this.alphaImage(L.normal);
+        if ((mixed || glows) && mat.pbrMetallicRoughness.baseColorTexture) {
+          layer.glow = [m.emissive, glow1].map(c => c.map(r4));  // (the glow itself: the viewer's shader)
+          mat.emissiveTexture = mat.pbrMetallicRoughness.baseColorTexture; mat.emissiveFactor = [1, 1, 1]; mat.extras.glare = r3(m.constants.get(C_GLARE)?.[0] ?? 1);
+          return mat;
+        }
       } catch (e) { this.warnings.push(`second layer ${L.diffuse}: ${e.message}`); }
     }
-    const strength = Math.max(...m.emissive);
+    const blended = blendedLayers(m), second = blended && Math.max(...m.emissive) <= 0.001, glow = second ? glow1 : m.emissive;
+    const both = blended && !second && Math.max(...glow1) > 0.001, strength = Math.max(...glow);
     // No glow from materials with shader key 0xA9A3EE25 = 0x72AAA9AE and only the placeholder specular map: there is
     // nothing to mask the glow with, and in game they don't glow (the Jumbo Starlight Sentinel's and the Starlight
     // Sapling's needles, g_EmissiveColor 1 1 1: glowing, they lost all their light and shade).
     const unmasked = /\/dummy_s\.tex$/.test(m.specular ?? '') && m.keys.some(([k, v]) => k === 0xA9A3EE25 && v === 0x72AAA9AE);
     if (strength > 0.001 && m.specular && !unmasked) {
-      // Glowing parts (lamp shades, bulbs, screens): g_EmissiveColor masked by the specular map.
+      // Glowing parts (lamp shades, bulbs, screens): g_EmissiveColor masked by the specular map, or by the layers' mix.
+      const by = blended && {diffuse: second ? L?.diffuse ?? m.diffuse : m.diffuse, normal: L?.normal ?? m.normal, second, ...(both && {both}), ...(L?.normal && real(L.diffuse) && L.diffuse !== m.diffuse && {two: true})};
       try {
-        const ti = await this.emissiveImage(m.diffuse, m.specular, emissiveMaskChannel(m));
+        const ti = by ? by.normal && await this.blendGlow(by) : await this.emissiveImage(m.diffuse, m.specular);
         if (ti !== null) {
           mat.emissiveTexture = {index: ti};
-          if (emissiveMaskChannel(m) === 2 && await this.maskEmpty(m.specular, 2)) mat.extras.glowWhole = true;
+          if (by) mat.extras.glowBy = by;
           // Up to 1 the colour carries the strength itself; above, glTF needs it as a separate strength. (Scaled to 1
           // regardless, a weak glow such as the Stuffed Alpha's 0.01 shone at full colour.)
-          mat.emissiveFactor = m.emissive.map(c => r4(strength > 1 ? c / strength : c));
+          mat.emissiveFactor = glow.map(c => r4(strength > 1 ? c / strength : c));
           if (strength > 1) {
             mat.extensions = {KHR_materials_emissive_strength: {emissiveStrength: r3(strength)}};
             this.ext.add('KHR_materials_emissive_strength');
           }
-          mat.extras.emissive = m.emissive.map(r4);
+          mat.extras.emissive = glow.map(r4);
           mat.extras.glare = r3(m.constants.get(C_GLARE)?.[0] ?? 1);
         }
       } catch (e) { this.warnings.push(`emissive ${m.specular}: ${e.message}`); }
@@ -392,7 +428,7 @@ export class GlbBuilder {
   }
 
   /** Game light -> KHR_lights_punctual node. Raw game values go in extras so the viewer can tune them. */
-  lightNode(L) {
+  lightNode(L, show = null) {
     const light = {type: 'point', color: L.color.map(c => r4(srgbToLinear(c))), intensity: L.intensity,
       extras: {game: {type: L.type, intensity: L.intensity, range: L.range, attenuation: L.attenuation, cone: L.cone, soft: L.soft,
         size: L.s.slice(0, 2).map(r4), specular: L.specular, objectShadows: L.objectShadows, charaShadows: L.charaShadows, ssao: L.ssao,
@@ -406,32 +442,39 @@ export class GlbBuilder {
       flip = [0, 1, 0, 0];
     }
     this.lights.push(light);
-    const node = {name: `light_${L.type}`, translation: [...L.t], rotation: eulerToQuat(...L.r)};
+    const node = {name: `light_${L.type}`, translation: [...L.t], rotation: eulerToQuat(...L.r)}, extras = show && {extras: {show}};
     if (flip) {
-      this.nodes.push({name: 'light', rotation: flip, extensions: {KHR_lights_punctual: {light: this.lights.length - 1}}});
+      this.nodes.push({name: 'light', rotation: flip, ...extras, extensions: {KHR_lights_punctual: {light: this.lights.length - 1}}});
       node.children = [this.nodes.length - 1];
-    } else node.extensions = {KHR_lights_punctual: {light: this.lights.length - 1}};
+    } else Object.assign(node, {...extras, extensions: {KHR_lights_punctual: {light: this.lights.length - 1}}});
     this.nodes.push(node);
     return this.nodes.length - 1;
   }
 
-  /** `switched`: the item's in-game on/off switch drives this part (or a group it is in). */
-  async nodeFor(path, t = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], depth = 0, inDoor = false, switched = false) {
+  /** An item's scene file as a node. `sw`: what its switch does (switch.js), in the nodes' extras for the viewer: on the
+   *  item `switch` {kind, on} if it has one; on a part that isn't always on `show`, on a model whose glow isn't `glow`,
+   *  each [as placed, switched] (1 on, 0 off). A part that never is on is left out. */
+  async itemNode(path, sw) {
+    const n = await this.nodeFor(path, undefined, undefined, undefined, 0, false, sw?.parts);
+    if (sw?.kind && !sw.moves) this.nodes[n].extras = {...this.nodes[n].extras, switch: {kind: sw.kind, on: sw.on}};
+    return n;
+  }
+  /** `sw`, `key`: the switch's parts and this one's place among them (itemNode). Null for a part that is never shown. */
+  async nodeFor(path, t = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], depth = 0, inDoor = false, sw = null, key = '', inst = null) {
+    const part = inst?.hours ? null : sw?.get(key);  // (what the time of day shows is on then)
+    if (part && !part.on[0] && !part.on[1]) return null;
     const node = {name: path.slice(path.lastIndexOf('/') + 1), translation: [...t], rotation: eulerToQuat(...r), scale: [...s]};
     this.nodes.push(node); const idx = this.nodes.length - 1;
+    if (part && part.on[0] !== part.on[1]) node.extras = {show: part.on};
+    if (part?.glow && !inst?.glowTime && !(part.glow[0] && part.glow[1])) node.extras = {...node.extras, glow: part.glow};
+    if (inst?.glowTime) node.extras = {...node.extras, glowTime: inst.glowTime};
     if (path.endsWith('.mdl')) {
       const mi = await this.mesh(path);
       if (mi !== null) node.mesh = mi;
     } else if (path.endsWith('.avfx')) {
-      const kids = await this.effect(path).catch(e => { this.warnings.push(`${path}: ${e.message}`); return []; });
-      if (kids.length) node.children = kids;
-      // An effect the item's switch turns on and off starts off (steam on a meal, a lamp's glow, the Blunderville
-      // Hammer's swing), unless it shows the item's own picture (a texture made for the item, i1604_… on the Everkeep
-      // Monitor): that is a screen, which stays on.
-      if (switched && kids.length) {
-        const own = await this.repo.read(path).then(d => parseAvfx(d).textures.some(x => /\/i\d{4}/.test(x))).catch(() => false);
-        if (!own) node.extras = {toggle: true};
-      }
+      // An effect is drawn by the viewer (fx.js), from the game's file: here only where it is and what it plays, as placed and
+      // switched: each [its own start, the triggers fired] (switch.js). `inst`: its place's own colour and hours (below).
+      node.extras = {...node.extras, fx: {path, plays: part?.plays ?? [[true, []], [true, []]], ...(part?.every ? {every: part.every} : {}), ...inst}};
     } else if (depth < 4) {
       const data = await this.repo.read(path), kids = [];
       // Doors (partition doors and the like) play an open sound; their leaves are the extra models with a letter
@@ -439,127 +482,40 @@ export class GlbBuilder {
       // in the middle slides (some doors keep their leaves in a group of their own). Marked in the node's extras for
       // the viewer to animate.
       const door = inDoor || latin1.decode(data).includes('_open.scd');
-      const ids = toggled(data);
-      // Windows, skylights and the house's doors glow by day only: their scene file names an object set the game
-      // switches by time of day (bg.shpk multiplies each glow by the instance's emissive power). Its state at noon and
-      // at midnight (Fair Skies) goes in the extras, for the viewer's Day and Night.
-      const ob = obset(data);
+      // Windows, skylights and the house's doors glow by day only, many lamps and stalls by night only: their scene file
+      // names an object set the game switches by time of day (bg.shpk multiplies each glow by the instance's emissive
+      // power) and lists the models it is for. Its state at noon and at midnight (Fair Skies) goes in those models'
+      // extras, for the viewer's Day and Night.
+      const ob = obset(data); let hours = null, set = null;
       if (ob) try {
         const o = await this.repo.read(ob), day = obsetOn(o, 12 * 3600), night = obsetOn(o, 0);
-        if (day !== null && night !== null) node.extras = {...node.extras, glowTime: {day, night}};
+        if (day !== null && night !== null) { hours = {day, night}; set = obsetParts(data); }
       } catch (e) { this.warnings.push(`${ob}: ${e.message}`); }
       for (const p of parts(data)) {
-        const kid = await this.nodeFor(p.path, p.t, p.r, p.s, depth + 1, door, switched || ids.has(p.id));
+        const inst = {};
+        if (set?.glow.has(p.id) && p.path.endsWith('.mdl')) inst.glowTime = hours;
+        if (p.path.endsWith('.avfx') && p.at !== undefined) {  // an effect's place: its colour; whether it plays by itself (an item's, with `sw`, knows more)
+          const c = data.subarray(p.at + 0x3C, p.at + 0x40);
+          if (c.some(x => x !== 255)) inst.tint = [...c].map(x => r4(x / 255));
+          const v = new DataView(data.buffer, data.byteOffset), at = o => r4(v.getFloat32(p.at + o, true));  // (its own clip ranges: 0 for the effect's)
+          if (at(0x44) || at(0x48)) inst.near = [at(0x48), at(0x44)];
+          if (data[p.at + 0x41]) inst.far = [0, 0]; else if (at(0x4C) || at(0x50)) inst.far = [at(0x4C), at(0x50)];
+          if (at(0x58) !== 1) inst.room = at(0x58);
+          if (set?.shown.has(p.id)) inst.hours = hours; else if (!sw && !data[p.at + 0x40]) continue;
+        }
+        const kid = await this.nodeFor(p.path, p.t, p.r, p.s, depth + 1, door, sw, `${key && key + '/'}${p.id}`, inst);
+        if (kid === null) continue;
         if (door && /m\d{4}_?[a-z]\.mdl$/.test(p.path) && p.r.every(x => Math.abs(x) < 1e-3))
-          this.nodes[kid].extras = {door: Math.hypot(p.t[0], p.t[2]) > 0.2 ? 'swing' : 'slide'};
+          this.nodes[kid].extras = {...this.nodes[kid].extras, door: Math.hypot(p.t[0], p.t[2]) > 0.2 ? 'swing' : 'slide'};
         kids.push(kid);
       }
-      for (const L of lights(data)) kids.push(this.lightNode(L));
+      for (const L of lights(data)) {
+        const on = sw?.get(`${key && key + '/'}${L.id}`)?.on ?? [1, 1];
+        if (on[0] || on[1]) kids.push(this.lightNode(L, on[0] === on[1] ? null : on));
+      }
       if (kids.length) node.children = kids;
     }
     return idx;
-  }
-
-  /** A visual effect (.avfx): its mesh particles (flames, running water, glows) as nodes, one per emitter, placed where
-   *  the effect puts them at its start. Each mesh's material carries what the viewer animates in extras.vfx: the draw
-   *  mode, the colour curves, the UV sets (scale and scroll curves) and which set the colour and distortion textures
-   *  use. The colour texture is the material's base colour, the distortion texture (warps the colour lookup: the
-   *  flicker of a flame) its occlusion texture, the mask textures its emissive and metal/rough textures. A quad particle (one sprite) is a square mesh that the
-   *  viewer turns to the camera. Streams of sprites (embers, sparks, drops) aren't drawn yet. */
-  async effect(path) {
-    const fx = parseAvfx(await this.repo.read(path)), kids = [], meshOf = new Map();
-    // Where a part rests: one that lives as long as the effect (life -1) takes each curve's settled value, the last
-    // key when the curve holds there (the G-Warrior MG's beam rises over 12 frames, then stays: at its start it was a
-    // flat square). One re-made over and over (a finite life) replays its curves, so it is taken at its start.
-    let settle = false;
-    const at = (c, i = 4, def = 0) => curveAt(c, settle && c && c.post !== 1 ? c.keys[c.keys.length - 1][0] : 0, i) ?? def;
-    const place = (n, p, defScale = 1) => {
-      if (!p) return;
-      settle = !(p.life > 0);
-      n.translation = [at(p.pos?.x), at(p.pos?.y), at(p.pos?.z)].map(r4);
-      n.rotation = eulerToQuat(at(p.rot?.x), at(p.rot?.y), at(p.rot?.z), AVFX_ORDERS[p.rotOrder] ?? 'XYZ');
-      const all = at(p.scl?.all, 4, defScale);
-      n.scale = [at(p.scl?.x, 4, 1) * all, at(p.scl?.y, 4, 1) * all, at(p.scl?.z, 4, 1) * all].map(r4);
-    };
-    // An emitter another one makes (and the effect's timeline doesn't start itself) sits inside its maker's transform;
-    // every other emitter stands on its own, as before (the timeline's list isn't trusted to leave any out).
-    const start = new Set(fx.started), made = new Set(fx.emitters.flatMap(e => e.spawns).filter(i => !start.has(i)));
-    const roots = fx.emitters.map((e, i) => i).filter(i => !made.has(i));
-    const emitter = async (ei, depth) => {
-      const e = fx.emitters[ei];
-      if (!e || depth > 4) return null;
-      const parts = [];
-      for (const {particle} of e.items) {
-        const p = fx.particles[particle];
-        const quad = p?.type === VFX_QUAD;
-        if (!p || !p.color1 || !(quad || ((p.type === VFX_MODEL || p.type === VFX_LIGHT_MODEL) && fx.models[p.model]))) continue;
-        // A noise texture as the colour belongs to the game's refraction (heat haze, a water sheet's shimmer), which
-        // isn't drawn: added as colour it washes the whole sheet white.
-        if (/\/noise[^/]*$/.test(fx.textures[p.color1.tex] ?? '')) continue;
-        // An item's silhouette (a mask texture) tinted by a shimmering aura texture: the Titania Shadow Box's wings and
-        // the Blades of Innocence's fan. Not seen in game, so not drawn.
-        if (/\/mask[^/]*$/.test(fx.textures[p.color1.tex] ?? '') && [p.color2, p.color3].some(c => /\/aura[^/]*$/.test(fx.textures[c?.tex] ?? ''))) continue;
-        // Half a glow (glow603/604: a quarter glow, mirrored across U only): the game draws it with its flat bright edge
-        // somewhere not yet known (the Indirect Stand Lighting's glow sits on the lamp head and rises up the wall). Drawn
-        // centred, the edge hung in mid-air like a box, so it is left out.
-        if (quad && /\/glow60[34][^/]*$/.test(fx.textures[p.color1.tex] ?? '') && p.uvSets[p.color1.set]?.scale?.x && curveAt(p.uvSets[p.color1.set].scale.x, 0) === 2) continue;
-        const key = `${particle}`;
-        if (!meshOf.has(key)) meshOf.set(key, await this.effectMesh(fx, p));
-        if (meshOf.get(key) === null) continue;
-        const node = {name: `vfx_${particle}`, mesh: meshOf.get(key)};
-        place(node, p);
-        // The viewer turns it (the material's extras.vfx.spin). The part's own scale comes before its turn (the Altar to
-        // Pazuzu's ring is stretched along its axis, then stood up), so the viewer applies that too.
-        if (spins(p)) { node.rotation = [0, 0, 0, 1]; node.extras = {vfxScale: node.scale}; node.scale = [1, 1, 1]; }
-        this.nodes.push(node); parts.push(this.nodes.length - 1);
-      }
-      for (const c of e.spawns) if (made.has(c)) { const n = await emitter(c, depth + 1); if (n !== null) parts.push(n); }
-      if (!parts.length) return null;
-      const en = {name: 'vfx_emitter', children: parts};
-      place(en, e);
-      this.nodes.push(en); return this.nodes.length - 1;
-    };
-    for (const ei of roots) { const n = await emitter(ei, 0); if (n !== null) kids.push(n); }
-    // The header's revised transform holds every emitter.
-    const R = fx.revised;
-    if (!kids.length || (R.pos.every(v => !v) && R.rot.every(v => !v) && R.scale.every(v => v === 1))) return kids;
-    this.nodes.push({name: 'vfx_revised', translation: R.pos.map(r4), rotation: eulerToQuat(...R.rot), scale: R.scale.map(r4), children: kids});
-    return [this.nodes.length - 1];
-  }
-
-  async effectMesh(fx, p) {
-    const m = p.type === VFX_QUAD ? QUAD : fx.models[p.model];
-    const attributes = {POSITION: this._add(m.pos, 5126, 'VEC3', 34962, true), NORMAL: this._add(m.nrm, 5126, 'VEC3', 34962)};
-    attributes.COLOR_0 = this._add(m.col, 5121, 'VEC4', 34962); this.accs[attributes.COLOR_0].normalized = true;
-    m.uv.forEach((u, i) => { attributes[`TEXCOORD_${i}`] = this._add(u, 5126, 'VEC2', 34962); });
-    const tex = (s, mode) => s && fx.textures[s.tex] ? this.image(fx.textures[s.tex], mode).catch(() => null) : null;
-    const color = await tex(p.color1, 'rgba'), distort = await tex(p.distort, 'rgba');
-    if (color === null) return null;
-    const masks = [];
-    for (const sl of [p.color2, p.color3]) {
-      const t = await tex(sl, 'rgba');
-      if (t !== null && t !== undefined) masks.push({t, set: sl.set, color: sl.color, alpha: sl.alpha, border: sl.border, c2a: sl.c2a});
-    }
-    // Turning to the camera (RotationDirectionBase): screen, camera and move-direction billboards (5, 6, 7) face it
-    // fully (1); billboards about Y, camera billboards about Y and tree billboards (4, 8, 9) turn about the upright (2).
-    // The others keep the effect's own turn (the Waterfall Partition's pool surface is a quad lying flat).
-    const face = [5, 6, 7].includes(p.facing) ? 1 : [4, 8, 9].includes(p.facing) ? 2 : 0;
-    // A turn over time (the Hand-poured Coffee's steam spins), as Euler XYZ curves.
-    const spin = spins(p) ? {x: p.rot.x, y: p.rot.y, z: p.rot.z, order: AVFX_ORDERS[p.rotOrder] ?? 'XYZ'} : null;
-    const vfx = {mode: p.mode, life: p.life, light: p.type === VFX_LIGHT_MODEL, rgb: p.color.rgb, a: p.color.a, face, fresnel: p.fresnel, spin, cull: p.cull, depthTest: p.depthTest, depthWrite: p.depthWrite, soft: p.soft, softRange: fx.softRange, tint: fx.revised.color.map(r4),
-      // UV set n reads the model's UV channel n (CUvT is how the UVs are made, by parameter or by pixel position, not a channel).
-      sets: p.uvSets.map((u, i) => ({ch: Math.min(i, 3), sx: u.scale?.x, sy: u.scale?.y, ox: u.scroll?.x, oy: u.scroll?.y})),
-      colorSet: p.color1.set, distortSet: p.distort?.set ?? -1, distortPower: p.distort?.power ?? null,
-      colorBorder: p.color1.border, colorC2a: p.color1.c2a, masks: masks.map(({set, color, alpha, border, c2a}) => ({set, color, alpha, border, c2a}))};
-    const mat = {name: 'vfx', doubleSided: true, alphaMode: 'BLEND', extras: {vfx},
-      pbrMetallicRoughness: {baseColorTexture: {index: color}, metallicFactor: 0, roughnessFactor: 1}};
-    if (distort !== null && distort !== undefined) mat.occlusionTexture = {index: distort};
-    // The mask textures (TC2, TC3: soft edges, a second scrolling layer) ride in the emissive and metal/rough slots.
-    if (masks[0]) mat.emissiveTexture = {index: masks[0].t};
-    if (masks[1]) mat.pbrMetallicRoughness.metallicRoughnessTexture = {index: masks[1].t};
-    this.mats.push(mat);
-    this.meshes.push({name: 'vfx', primitives: [{attributes, indices: this._add(m.idx, 5123, 'SCALAR', 34963), material: this.mats.length - 1}]});
-    return this.meshes.length - 1;
   }
 
   /** The finished .glb (Uint8Array) with `root` as the scene's node. */

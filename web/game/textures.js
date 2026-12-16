@@ -4,14 +4,14 @@
 export const S_COLOR0 = 0x1E6FEF9C, S_NORMAL0 = 0xAAB4D9E9, S_SPECULAR0 = 0x1BBC2F12;
 // The second layer of two-layer bg materials, blended in by the vertex colour's alpha over the second UV set.
 export const S_COLOR1 = 0x6968DF0A, S_NORMAL1 = 0xDDB3E97F, S_SPECULAR1 = 0x6CBB1F84;
-// bg.shpk "GetValues" key: one layer, two layers (blended by vertex alpha), or "alpha multi" (the newer texture layout).
+// bg.shpk "GetValues" key: one layer, two layers (blended by vertex alpha), or "alpha multi" (mixed by the normal maps' alpha).
 export const K_LAYERS = 0xB616DC5A, V_LAYERS_MULTI = 0x1DF2985C;
 export const C_ALPHA_THRESHOLD = 0x29AC0223;
 export const C_DIFFUSE_COLOR = 0x2C2A34DD;   // sRGB tint; for dyeable materials the undyed default (a Stain colour)
+export const C_EMISSIVE_COLOR1 = 0xAA676D0F;  // the second layer's glow colour (bguvscroll.shpk)
+export const C_UV_SCROLL = 0x9A696A17;  // bguvscroll.shpk: how far each layer's UVs move a second (xy the first, zw the second)
 export const C_EMISSIVE_COLOR = 0x38A64362;  // g_EmissiveColor: linear, may exceed 1; masked per texel
-// bg.shpk key/value for the newer texture layout: the emissive mask is then the specular map's blue channel,
-// otherwise its alpha.
-export const K_TEXTURE_LAYOUT = 0xB616DC5A, V_TEXTURE_LAYOUT_NEW = 0x941820BE;
+export const V_LAYERS_ALPHA = 0x941820BE;  // of K_LAYERS: "alpha multi"
 
 const utf8 = new TextDecoder();
 const view = b => new DataView(b.buffer, b.byteOffset, b.byteLength);
@@ -56,10 +56,9 @@ export function parseMtrl(d) {
   return out;
 }
 
-/** Which channel of the specular map masks the glow: 'B' (2) for the newer bg texture layout, else 'A' (3). */
-export function emissiveMaskChannel(m) {
-  return m.keys.some(([k, val]) => k === K_TEXTURE_LAYOUT && val === V_TEXTURE_LAYOUT_NEW) ? 2 : 3;
-}
+/** Whether a material's two layers are mixed by their normal maps' alpha ("alpha multi", the newer texture layout), which
+ *  then masks the glow too. Otherwise the specular map's alpha does. */
+export const blendedLayers = m => m.keys.some(([k, v]) => k === K_LAYERS && v === V_LAYERS_ALPHA);
 
 // ---------- Block decoders: each writes one 4×4 block as RGBA into `px` (64 bytes) ----------
 // They follow Pillow's BCn decoder, integer rounding included.

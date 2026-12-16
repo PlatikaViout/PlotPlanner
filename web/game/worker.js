@@ -10,10 +10,10 @@ import {fileGetter} from './folder.js';
 import {encodeImage} from './encode.js';
 import {decodeTex} from './textures.js';
 
-const FORMAT = 49;  // bump when the builder's output changes, so old cached files are not used
+const FORMAT = 52;  // bump when the builder's output changes, so old cached files are not used
 const PREFIX = 'plot-planner-game/';
 const CHARA_FORMAT = 55;  // bump when chara.js output changes (characters only, the furniture cache stays)
-const COLLISION_FORMAT = 1;  // bump when collision.js output changes
+const COLLISION_FORMAT = 2;  // bump when collision.js output changes
 let lib = null, store = null, version = null;
 const inflight = new Map();  // cache key -> Promise, so the same model asked for twice is built once
 
@@ -165,6 +165,11 @@ const OPS = {
     const size = lib.textureSize, key = shellKey(spec);
     return cached(`shell/${await digest(key)}${detail(size)}.glb`, 'model/gltf-binary', () => lib.shell(key, size));
   },
+  /** An effect's file (.avfx) as it is, and one of its textures as {width, height, data: RGBA}: pixels, not a picture (a
+   *  browser drops the colour where a picture is see-through, which the effects need; `#3` after the path: the fourth of a
+   *  cube's six). Read from the game each time: quick. */
+  async effect(path) { return (await lib.repo.read(path)).slice(); },
+  async effectTexture(path) { const [file, face = 0] = path.split('#'), {width, height, data} = decodeTex(await lib.repo.read(file), 4096, +face); return {width, height, data}; },
   /** What a character walks on and bumps into (collision.js): an item's (by its id) or a house's (by its spec, as shell). */
   async collision(of) {
     const key = typeof of === 'object' && shellKey(of);

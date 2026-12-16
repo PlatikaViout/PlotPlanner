@@ -3,6 +3,7 @@
 
 import {sheet} from './excel.js';
 import {furnitureSgb, defaultStain} from './sgb.js';
+import {itemSwitch} from './switch.js';
 import {GlbBuilder, glbImages, WALL_SLOT, FLOOR_SLOT} from './build.js';
 import {buildShell, fixtureOptions} from './shell.js';
 import {decodeTex} from './textures.js';
@@ -11,11 +12,11 @@ import {gearList} from './gear.js';
 import {itemCollision, shellCollision} from './collision.js';
 
 // Column indices verified by hand (see docs/FORMATS.md, "Excel sheets"). Re-check after big patches.
-const HF_MODEL_KEY = 0, HF_CATEGORY = 1, HF_ITEM = 7;   // HousingFurniture
-const HY_MODEL_KEY = 0, HY_CATEGORY = 1, HY_ITEM = 6;   // HousingYardObject
+const HF_MODEL_KEY = 0, HF_CATEGORY = 1, HF_TALK = 6, HF_ITEM = 7;   // HousingFurniture (TALK: the script it runs when touched)
+const HY_MODEL_KEY = 0, HY_CATEGORY = 1, HY_TALK = 5, HY_ITEM = 6;   // HousingYardObject
 const ITEM_NAME = 9, ITEM_ICON = 10;                    // Item
 const STAIN_COLOR = 0, STAIN_NAME = 5;                  // Stain
-const SOURCES = [['HousingFurniture', HF_MODEL_KEY, HF_CATEGORY, HF_ITEM, false], ['HousingYardObject', HY_MODEL_KEY, HY_CATEGORY, HY_ITEM, true]];
+const SOURCES = [['HousingFurniture', HF_MODEL_KEY, HF_CATEGORY, HF_ITEM, false, HF_TALK], ['HousingYardObject', HY_MODEL_KEY, HY_CATEGORY, HY_ITEM, true, HY_TALK]];
 
 export class GameLibrary {
   /** `encodeImage(img, kind)`: see build.js. */
@@ -28,15 +29,15 @@ export class GameLibrary {
 
   version() { return this.repo.version(); }
 
-  /** Map itemId -> [model key, outdoor] for every housing item. */
+  /** Map itemId -> [model key, outdoor, script] for every housing item. */
   keys() {
     return this._keys ??= (async () => {
       const k = new Map();
-      for (const [name, kcol, , icol, outdoor] of SOURCES) {
+      for (const [name, kcol, , icol, outdoor, tcol] of SOURCES) {
         const s = await sheet(this.repo, name);
         for (const rid of s.rows.keys()) {
           const v = s.row(rid);
-          if (v[icol] && !k.has(v[icol])) k.set(v[icol], [v[kcol], outdoor]);
+          if (v[icol] && !k.has(v[icol])) k.set(v[icol], [v[kcol], outdoor, v[tcol]]);
         }
       }
       return k;
@@ -107,9 +108,10 @@ export class GameLibrary {
   async model(itemId, materialItem = null, textureSize = this.textureSize) {
     const keys = await this.keys();
     if (!keys.has(itemId)) return null;
-    const [key, outdoor] = keys.get(itemId);
+    const [key, outdoor, talk] = keys.get(itemId), path = furnitureSgb(key, outdoor);
     const b = new GlbBuilder(this.repo, {swaps: await this.swaps(materialItem), encodeImage: this.encodeImage, images: this.images, textureSize});
-    const glb = b.write(await b.nodeFor(furnitureSgb(key, outdoor)));
+    const sw = await itemSwitch(this.repo, path, talk).catch(e => { b.warnings.push(`switch: ${e.message}`); return null; });
+    const glb = b.write(await b.itemNode(path, sw));
     for (const w of b.warnings) this.log(`  ${itemId}: ${w}`);
     return glb;
   }

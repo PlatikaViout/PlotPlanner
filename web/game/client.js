@@ -58,6 +58,9 @@ export class GameClient {
   /** ArrayBuffer of floats, nine to a triangle (none: nothing in the way), or null if it isn't a housing item: what a
    *  character walks on and bumps into, of an item (its id) or a house (what shell() takes). See collision.js. */
   collision(of) { return this.call('collision', of); }
+  /** An effect's file (.avfx), and a texture of one's as {width, height, data: RGBA}: see fx.js. */
+  effect(path) { return this.call('effect', path); }
+  effectTexture(path) { return this.call('effectTexture', path); }
   /** ArrayBuffer: the room's reflection cubemap, a u32 face size then six RGBA faces (+x, -x, +y, -y, +z, -z). */
   envMap(path) { return this.call('envMap', path); }
   /** The game renderer's lookup tables: {attenuation: Uint8Array(256), sssKernel: Uint8Array} (worker.js tables). */

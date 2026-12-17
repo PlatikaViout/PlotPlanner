@@ -51,10 +51,11 @@ cached in the browser for that game version; after a game patch the cache starts
 - **Looks like the game.** The game's materials, for furniture and the characters alike, and its lighting: lamps
   and windows light the room and cast soft shadows, light falls through the windows in shafts, and corners get the
   game's ambient occlusion. Dyes, and wallpaper and flooring on partitions. Items have the game's effects: fires burn,
-  waterfalls run, trophies spark (a Settings switch turns the effects off). A warmth slider matches the light to how it
-  looks on your screen in game.
-- **Switches.** Lamps, trophies and the other items you can touch in game switch on and off, their light, glow and
-  effect together. Meals can be served or eaten.
+  waterfalls run, trophies spark. Their parts move as there, too: mobiles turn, pendulums swing, clocks show Eorzea
+  time, ceiling fans spin. (A Settings switch holds all of this still but the clocks.) A warmth slider matches the
+  light to how it looks on your screen in game.
+- **Switches.** Lamps, trophies and the other items you can touch in game switch on and off, with their light, glow,
+  effect and movement: an icebox opens, a propeller starts to turn. Meals can be served or eaten.
 - **Placing like in game.** Move items with arrows and turn them with a ring, snap to the house's grid, and settle
   items onto the floor or flat against a wall as MakePlace does. Items on a table move with it. Exact positions can be
   typed in. Undo, redo, duplicate.
@@ -161,8 +162,8 @@ furniture and houses into glTF models, in web workers. The editor itself (`web/i
 - `chara.js`, `appearance.js`, `havok.js`, `gear.js`, `dye.js`: the characters (body, face, hair, gear, skeleton and
   animations) and the minions, appearance settings, the gear there is and what worn pieces hide, and dyes.
 - `sqpack.js`, `excel.js`, `mdl.js`, `sgb.js`, `avfx.js`, `textures.js`: game file formats.
-- `switch.js`, `fxsim.js`, `fx.js`: what touching an item in game switches, what an effect shows at a moment, and drawing
-  the effects.
+- `switch.js`, `move.js`, `fxsim.js`, `fx.js`: what touching an item in game switches, how its parts move,
+  what an effect shows at a moment, and drawing the effects.
 
 `docs/FORMATS.md` documents every file format, sheet column and path used, and what to check after a game patch.
 

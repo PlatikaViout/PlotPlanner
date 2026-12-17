@@ -1150,7 +1150,10 @@ export function createTogether(api) {
   }
   addEventListener('hashchange', () => { if (!api.starting?.()) checkInvite(); });  // (the page's start checks when it is done)
 
-  return {step, busy, standing, checkInvite, get active() { return !!s.role; }, get role() { return s.role; },
+  /** Where the friends who walk here stand, for the doors. */
+  const walkers = () => [...s.people.values()].filter(p => p.pose?.f && p.avatar).map(p => p.avatar.root.position);
+
+  return {step, busy, standing, walkers, checkInvite, get active() { return !!s.role; }, get role() { return s.role; },
     get others() { return s.people.size; }, get hostHouse() { return hostHouse(); },
     /** Hosting with friends here (closing the page would end it for them). */
     get hosting() { return s.role === 'host' && s.people.size > 0; },

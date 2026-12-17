@@ -283,7 +283,7 @@ canvas{display:block}
 <h6><i class="fa-solid fa-circle-half-stroke"></i>Shadows and effects</h6>
 <div class="form-check form-switch small"><input id="shadowsOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="shadowsOn" title="With Lighting on, the lamps and (by day) windows that light your view most cast shadows, as in the game. Turn the shadows off on a slower computer.">Lamps and windows cast shadows</label></div>
 <div class="form-check form-switch small"><input id="ssao" class="form-check-input" type="checkbox"><label class="form-check-label" for="ssao" title="Soft shade where things meet: in corners, where furniture stands on the floor, under a character's chin and between arm and body, as in game. Costs some speed on a slower graphics card.">Ambient occlusion (SSAO)</label></div>
-<div class="form-check form-switch small"><input id="fxOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxOn" title="Flames on candles and fireplaces, running water on waterfalls and fountains, glows: the game's effects, animated. Off: the view can rest when nothing happens.">Flames, water and glows</label></div></div>
+<div class="form-check form-switch small"><input id="fxOn" class="form-check-input" type="checkbox"><label class="form-check-label" for="fxOn" title="Flames on candles and fireplaces, running water on waterfalls and fountains, glows, and the parts of items that move by themselves (propellers, pendulums, wind chimes), as in the game. Off: they hold still, and the view can rest when nothing happens.">Flames, water, glows, moving parts</label></div></div>
 <div class="set-pane" role="tabpanel" aria-label="Lighting" data-pane="light" hidden><div id="litNote" class="set-note" hidden>Lighting is off, so these sliders change nothing. <button id="litOn" class="btn btn-link btn-sm p-0">Turn Lighting on</button></div>
 <h6><i class="fa-regular fa-lightbulb"></i>Light levels</h6>
 <label title="The house's ceiling lights, like the in-game light level. Brightness in the left panel sets the Room level too."><span>Room <b id="roomLvlV"></b></span><input id="roomLvl" class="form-range" type="range" min="0" max="2" step="0.05" value="1"></label>
@@ -363,6 +363,7 @@ import {gameDirFromHandle, sourceFromFileList} from './game/folder.js';
 import {Effects, Gamma} from './game/fx.js';
 import {readCharaDat, isCustomize, CLANS} from './game/appearance.js';
 import {canWear, cleanGear, coveredSlots} from './game/gear.js';
+import {Mover, eorzea} from './game/move.js';
 import {createTogether} from './together.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -961,6 +962,8 @@ class CutAO extends GTAOPass {
     this.moved = new THREE.Vector4(1, 1, 0, 0);  // this frame's changes in view, as a rect of the picture (aoBoxRect; empty)
     this.changedBox = new THREE.Box3(); this.changedAll = false;  // and since the last restart: where (world), or everywhere (a burst)
     this.settled = false;
+    this.live = new THREE.Vector4(1, 1, 0, 0); this.wasLive = new THREE.Vector4(1, 1, 0, 0);  // where parts move without end, this frame and the last (a rect of the picture)
+    this.partCam = Object.assign(new THREE.PerspectiveCamera(), {matrixAutoUpdate: false, matrixWorldAutoUpdate: false});  // stepPart
     this.frameNo = 0;      // the noise's frame index (cb1[4].x): one up each step, moving or not
     this.valid = false;    // the history holds a result (false at first and after a resize)
     this.burst = 0;        // steps to run in the next still frame (wake: the rig's pictures, settled at once)
@@ -990,17 +993,20 @@ class CutAO extends GTAOPass {
    *  in it: standing, her AO stays as it settled. A mesh that moved, came or went counts where it was and where it is,
    *  if either is in view (the AO is drawn from the picture's own depth: what isn't in it shades nothing in it); what
    *  happens elsewhere in the house doesn't, and neither does the camera's own move bringing things into view or out
-   *  of it. Called every frame, moving or not. (The camera's matrices are current: render updated them.) */
+   *  of it. What moves without end (movers: a propeller, a pendulum) is no change either, or the AO would never settle:
+   *  where it is in the picture goes into this.live (stepPart); a clock's hands aren't in the AO at all. Called every frame, moving or not. (The camera's matrices are current: render updated them.) */
   sceneChanged() {
     const prev = this.sig, unseen = m => m.transparent || !m.depthWrite, cam = this.camera, N = 18;
     this.sigView.setFromProjectionMatrix(_aoViewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
     _aoView.copy(cam.matrixWorldInverse);
     // Each mesh: its id, its world matrix's 12 entries, its geometry's bounding sphere (centre, radius), and 1 for a
-    // character's (frustumCulled off: her bounds are her height, see changeAt) or 0.
+    // character's (frustumCulled off: her bounds are her height, see changeAt), 2 for a part that moves without end, or 0.
     let cur = this.sigSpare, i = 0;
     this.skinned = false;  // a character (hers, a friend's) in view: her bones move unseen here (ShaftPass)
+    let put = null;  // the meshes of moving items that were put elsewhere: a change like any other
+    for (const m of movers.list) if (!m.drawnAt.equals(m.node.matrixWorld)) { m.drawnAt.copy(m.node.matrixWorld); m.node.traverse(x => (put ??= new Set()).add(x)); }
     this.scene.traverseVisible(o => {
-      if (!o.isMesh || o.userData.vfx || o.userData.shaft || (Array.isArray(o.material) ? o.material.every(unseen) : unseen(o.material))) return;
+      if (!o.isMesh || o.userData.vfx || o.userData.shaft || (Array.isArray(o.material) ? o.material.every(unseen) : unseen(o.material)) || movers.hands.has(o)) return;
       if (o.isSkinnedMesh && !this.skinned) {
         _aoV.setFromMatrixPosition(o.matrixWorld);
         this.skinned = this.sigView.intersectsBox(this.charaBox(_aoV));
@@ -1011,20 +1017,24 @@ class CutAO extends GTAOPass {
       for (let k = 0; k < 15; k++) if ((k & 3) !== 3) cur[i++] = e[k];
       const g = o.frustumCulled ? o.geometry.boundingSphere ?? (o.geometry.computeBoundingSphere(), o.geometry.boundingSphere) : null;
       cur[i++] = g?.center.x ?? 0; cur[i++] = g?.center.y ?? 0; cur[i++] = g?.center.z ?? 0; cur[i++] = Math.max(g?.radius ?? 0, 0);
-      cur[i++] = o.frustumCulled ? 0 : 1;
+      cur[i++] = !o.frustumCulled ? 1 : movers.endless.has(o) && !put?.has(o) ? 2 : 0;
     });
     const L = chara.look?.root === chara.root ? chara.look : null, look = L ? [L.hy, L.hp, L.ey, L.ep] : null, was = this.sigLook;
     const act = chara.actions?.[chara.cur], key = `${chara.cur} ${!act || act.getEffectiveWeight() >= 1}`, turned = !look !== !was || !!look?.some((a, j) => Math.abs(a - was[j]) > 0.01);
     if (turned) this.sigLook = look;
-    this.moved.set(1, 1, 0, 0);
+    this.moved.set(1, 1, 0, 0); this.wasLive.copy(this.live); this.live.set(1, 1, 0, 0);
     let seen = false;
     if ((turned || key !== this.sigKey) && chara.root?.visible) {  // (hidden: the camera pulled into her; nothing drawn)
       _aoV.setFromMatrixPosition(chara.root.matrixWorld);
       seen = this.markChange(this.charaBox(_aoV), false);
     }
     const differs = (k, p) => {
-      const tol = cur[k + N - 1] && prev[p + N - 1] ? 1e-4 : 0;
-      for (let q = 1; q < N; q++) if (Math.abs(cur[k + q] - prev[p + q]) > tol) return true;
+      const kind = cur[k + N - 1] === prev[p + N - 1] ? cur[k + N - 1] : 0, tol = kind === 1 ? 1e-4 : 0;
+      for (let q = 1; q < N; q++) if (Math.abs(cur[k + q] - prev[p + q]) > tol) {
+        if (kind !== 2) return true;
+        if (this.sigView.intersectsBox(this.meshBox(cur, k))) aoBoxRect(_aoBox.expandByScalar(GAME_GTAO.radius), _aoViewProj, cam.near, this.live);
+        return false;
+      }
       return false;
     };
     let same = i === this.sigN;  // the same meshes in the same order (the usual case): compared chunk by chunk
@@ -1059,11 +1069,16 @@ class CutAO extends GTAOPass {
   }
   /** A change at the mesh of chunk k of a sceneChanged list, as placed there: its bounds into _aoBox, then markChange. */
   changeAt(a, k) {
+    const box = this.meshBox(a, k);
+    if (a[k + 17] === 1) return this.markChange(this.charaBox(_aoV.setFromMatrixPosition(_aoM)), false);
+    return this.markChange(box, true);
+  }
+  /** The bounds of the mesh of chunk k of a sceneChanged list, as placed there (its matrix: _aoM), into _aoBox. */
+  meshBox(a, k) {
     const e = _aoM.elements;
     for (let q = 0, j = k + 1; q < 16; q++) e[q] = (q & 3) !== 3 ? a[j++] : q === 15 ? 1 : 0;
-    if (a[k + 17]) return this.markChange(this.charaBox(_aoV.setFromMatrixPosition(_aoM)), false);
     _aoSphere.center.set(a[k + 13], a[k + 14], a[k + 15]); _aoSphere.radius = a[k + 16];
-    return this.markChange(_aoSphere.applyMatrix4(_aoM).getBoundingBox(_aoBox), true);
+    return _aoSphere.applyMatrix4(_aoM).getBoundingBox(_aoBox);
   }
   /** A change within box (world), if it is in view: joined into this.changedBox with the AO's reach round it there
    *  (the main pass's R: radius × 0.25 near the lens to × farScale, 3 m, from 2.5 m out), and, if moved, into this.moved
@@ -1105,7 +1120,7 @@ class CutAO extends GTAOPass {
     if (seen || (held && this.burst)) s.restart = true;
     if (held && this.burst) this.changedAll = true;
     this.settled = held && this.valid && !this.burst && !s.restart && s.frames >= 64 && !texQueue.size;
-    if (this.settled) { GAME_AO.map = this.hist[0].texture; return; }
+    if (this.settled) { this.stepPart(renderer); GAME_AO.map = this.hist[0].texture; return; }
     // XeGTAO's NDCToViewMul and Add from the projection (off-centre lenses too): x = ((2u − 1) + p8) / p0 × depth.
     const p = cam.projectionMatrix.elements, u = this.gtaoMaterial.uniforms;
     u.ndcToView.value.set(2 / p[0], 2 / p[5], (p[8] - 1) / p[0], (p[9] - 1) / p[5]);
@@ -1123,7 +1138,7 @@ class CutAO extends GTAOPass {
     // (placing the camera is a move).
     const steps = held ? Math.min(this.burst || (s.frames < 64 ? this.steps || 1 : 1), 64) : 1, burst = held && this.burst > 0;
     if (held) this.burst = 0;
-    const d = this.denoiseMaterial.uniforms, t = this.temporalMaterial.uniforms;
+    const t = this.temporalMaterial.uniforms;
     t.cameraNear.value = cam.near; t.cameraFar.value = cam.far;
     // This frame's clip space to the last frame's (the camera's world matrix is current: the normals pass drew).
     this._viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
@@ -1131,18 +1146,7 @@ class CutAO extends GTAOPass {
       t.moved.value.copy(k ? _aoNone : this.moved);  // (the change is between frames: the steps after the first see none)
       t.reproject.value.copy(this._viewProj).invert().premultiply(s.viewProj);
       s.viewProj.copy(this._viewProj);
-      GAME_GTAO.frame = this.frameNo++;
-      this.renderPass(renderer, this.gtaoMaterial, this.gtaoRenderTarget);
-      // The denoise: the passes before the last at beta × 0.2, the last at beta and × 1.5, into pdRenderTarget.
-      // The passes between go back and forth between two targets of their own: every pass reads the main pass's edges.
-      const n = Math.max(1, GAME_GTAO.denoisePasses);
-      let src = this.gtaoRenderTarget;
-      for (let i = 0; i < n; i++) {
-        const last = i === n - 1, dst = last ? this.pdRenderTarget : this.dnTargets[i & 1];
-        d.tAO.value = src.texture; d.blur.value = last ? GAME_GTAO.beta : GAME_GTAO.beta * 0.2; d.scale.value = last ? 1.5 : 1;
-        this.renderPass(renderer, this.denoiseMaterial, dst);
-        src = dst;
-      }
+      this.occlude(renderer);
       if (!this.valid) { s.restart = false; this.changedBox.makeEmpty(); this.changedAll = false; }  // a fresh start is one
       const restart = held && s.restart && ((s.frames >= 16 && now - this.seenAt >= 250) || (burst && k === 0));  // (above)
       t.confCap.value = restart ? 0.5 : 1;
@@ -1157,6 +1161,51 @@ class CutAO extends GTAOPass {
       s.frames++;
     }
     GAME_AO.map = this.hist[0].texture;
+  }
+  /** The main pass with the noise's next pattern, and its denoise, into pdRenderTarget. */
+  occlude(renderer) {
+    GAME_GTAO.frame = this.frameNo++;
+    this.renderPass(renderer, this.gtaoMaterial, this.gtaoRenderTarget);
+    // The denoise: the passes before the last at beta × 0.2, the last at beta and × 1.5, into pdRenderTarget.
+    // The passes between go back and forth between two targets of their own: every pass reads the main pass's edges.
+    const n = Math.max(1, GAME_GTAO.denoisePasses), d = this.denoiseMaterial.uniforms;
+    let src = this.gtaoRenderTarget;
+    for (let i = 0; i < n; i++) {
+      const last = i === n - 1, dst = last ? this.pdRenderTarget : this.dnTargets[i & 1];
+      d.tAO.value = src.texture; d.blur.value = last ? GAME_GTAO.beta : GAME_GTAO.beta * 0.2; d.scale.value = last ? 1.5 : 1;
+      this.renderPass(renderer, this.denoiseMaterial, dst);
+      src = dst;
+    }
+  }
+  /** One more step of a settled AO, only in the part of the picture where something moves without end (this.live, and
+   *  where it was in the last frame): drawn and averaged on there, as round a character who sways, and kept as it settled
+   *  in the rest. */
+  stepPart(renderer) {
+    const a = this.live, b = this.wasLive, w = this.width, h = this.height, snap = (v, up) => (up ? Math.ceil(v / 16) : Math.floor(v / 16)) * 16;  // (16: whole pixels in the depth's last mip too)
+    const x = snap(Math.max(Math.min(a.x, b.x), 0) * w), y = snap(Math.max(Math.min(a.y, b.y), 0) * h);
+    const W = Math.min(snap(Math.max(a.z, b.z) * w, true), w) - x, H = Math.min(snap(Math.max(a.w, b.w) * h, true), h) - y;
+    if (!(W > 0 && H > 0)) return;
+    // The camera's view of that part alone: what lies outside it isn't drawn.
+    const cam = this.camera, c = this.partCam, P = c.projectionMatrix.copy(cam.projectionMatrix), e = P.elements;
+    for (let k = 0; k < 16; k += 4) { e[k] = (e[k] * w - e[k + 3] * (2 * x + W - w)) / W; e[k + 1] = (e[k + 1] * h - e[k + 3] * (2 * y + H - h)) / H; }
+    c.projectionMatrixInverse.copy(P).invert(); c.matrixWorld.copy(cam.matrixWorld); c.matrixWorldInverse.copy(cam.matrixWorldInverse); c.layers.mask = cam.layers.mask;
+    const G = this.normalRenderTarget, all = [G, this.gtaoRenderTarget, this.pdRenderTarget, ...this.dnTargets, ...this.hist, ...this.mips];
+    all.forEach((t, i) => { const d = i < all.length - 4 ? 1 : 2 ** (i - all.length + 5); t.scissor.set(x / d, y / d, Math.ceil(W / d), Math.ceil(H / d)); t.scissorTest = true; });
+    G.viewport.set(x, y, W, H);
+    try {
+      this.overrideVisibility();
+      this.renderOverride(renderer, this.normalMaterial, G, 0x7777ff, 1.0, c);
+      this.restoreVisibility();
+      this.occlude(renderer);
+      const t = this.temporalMaterial.uniforms, copy = this.copyMaterial;
+      t.moved.value.copy(_aoNone); t.reproject.value.identity(); t.confCap.value = 1; t.tHist.value = this.hist[0].texture; t.keep.value = true;
+      this.renderPass(renderer, this.temporalMaterial, this.hist[1]);
+      copy.uniforms.tDiffuse.value = this.hist[1].texture; copy.blending = THREE.NoBlending;
+      this.renderPass(renderer, copy, this.hist[0]);
+    } finally {
+      for (const t of all) t.scissorTest = false;
+      G.viewport.set(0, 0, w, h);
+    }
   }
   renderPass(renderer, material, target, clearColor, clearAlpha) {
     if (material === this.gtaoMaterial && GAME_GTAO.mips) {  // the depth's mip chain first, from this frame's depth
@@ -1192,7 +1241,7 @@ class CutAO extends GTAOPass {
     }
     return nm;
   }
-  renderOverride(renderer, material, target, clearColor, clearAlpha) {
+  renderOverride(renderer, material, target, clearColor, clearAlpha, camera = this.camera) {
     if (material !== this.normalMaterial) return super.renderOverride(renderer, material, target, clearColor, clearAlpha);
     const swapped = [], sh = renderer.shadowMap.enabled;
     this.scene.traverseVisible(o => {
@@ -1200,7 +1249,7 @@ class CutAO extends GTAOPass {
       // once settled that stayed on the wall after the friend had moved on.
       if (o.isSprite) { o.visible = false; swapped.push([o, null]); return; }
       if (!o.isMesh) return;
-      if ([o.material].flat().every(m => m.transparent || !m.depthWrite || o.userData.vfx)) { o.visible = false; swapped.push([o, null]); return; }
+      if ([o.material].flat().every(m => m.transparent || !m.depthWrite || o.userData.vfx) || movers.hands.has(o)) { o.visible = false; swapped.push([o, null]); return; }
       swapped.push([o, o.material]);
       o.material = Array.isArray(o.material) ? o.material.map(m => this.normalFor(m)) : this.normalFor(o.material);
     });
@@ -1209,7 +1258,7 @@ class CutAO extends GTAOPass {
     try {
       renderer.setRenderTarget(target); renderer.autoClear = false;
       renderer.setClearColor(clearColor, clearAlpha); renderer.clear();
-      renderer.render(this.scene, this.camera);
+      renderer.render(this.scene, camera);
     } finally {
       renderer.autoClear = ac; renderer.setClearColor(cc, ca); renderer.shadowMap.enabled = sh;
       for (const [o, m] of swapped) { if (m) o.material = m; else o.visible = true; }
@@ -1859,7 +1908,8 @@ function marksFound() {
     if (e) { if (stack < MARK_MAX) e.by.push(m); } else seen.set(m.o, {o: m.o, by: [m], rect: null});
   }
   for (const e of seen.values()) {
-    const r = aoBoxRect(e.by[0].box, _markVP, cam.near, new THREE.Vector4(1, 1, 0, 0));
+    const box = !movers.still && moversOf(e.o).some(m => m.lively) ? itemBounds(e.o, _mBox) : e.by[0].box;  // (as it moves; its name stays where it is)
+    const r = aoBoxRect(box, _markVP, cam.near, new THREE.Vector4(1, 1, 0, 0));
     r.set(Math.max(r.x, 0), Math.max(r.y, 0), Math.min(r.z, 1), Math.min(r.w, 1));
     if (r.x < r.z && r.y < r.w) { e.rect = r; markList.push(e); }
   }
@@ -2818,14 +2868,20 @@ let lit = localStorage.getItem('lit') === '1';
 const EXPOSURE = 1.0;
 const showLvl = id => { $(id + 'V').textContent = (+$(id).value).toFixed(2); };
 for (const id of ['roomLvl', 'furnLvl', 'warmLvl', 'ambLvl']) { $(id).value = localStorage.getItem(LVL_KEY[id]) ?? lightDefault(id); showLvl(id); }
+/** How bright a light is now, by the levels (lampsStep puts it in the lamp table): out where its item is switched off,
+ *  and `dim` (0 to 1) of it while it fades in or out. */
+function lightLevel(l, gm = lightModel === 'game', room = +$('roomLvl').value, furn = +$('furnLvl').value) {
+  const u = l.userData;
+  u.level = (u.off ? 0 : u.dim ?? 1) * u.baseIntensity * (gm && !l.isRectAreaLight ? (u.room ? room : furn)
+    : gm ? (night ? 0 : GAME_WINDOW * GAME_WINDOW_FIT)  // windows: not part of the light level, but of the time of day (WINDOW_RAY)
+    : u.room ? room * ROOM_DIRECT : furn * FURN_DIRECT);
+}
 function applyLighting() {
   const gm = lightModel === 'game', room = +$('roomLvl').value, furn = +$('furnLvl').value;
   for (const l of gameLights) {
     useLightModel(l);
     const u = l.userData;
-    u.level = (u.off ? 0 : 1) * u.baseIntensity * (gm && !l.isRectAreaLight ? (u.room ? room : furn)
-      : gm ? (night ? 0 : GAME_WINDOW * GAME_WINDOW_FIT)  // windows: not part of the light level, but of the time of day (WINDOW_RAY)
-      : u.room ? room * ROOM_DIRECT : furn * FURN_DIRECT);  // lampsStep puts it in the lamp table
+    lightLevel(l, gm, room, furn);
     if (gm && u.room && !l.isRectAreaLight && u.gameModel?.reach) setReach(l, u.gameModel.reach(room));  // the ceiling lights' reach follows the level
   }
   let glare = false;
@@ -2836,6 +2892,7 @@ function applyLighting() {
     GLOW_NOW.set(m, g);
     glare ||= g.glare > 0 && m.emissiveIntensity > 0;
   }
+  for (const m of movers.list) showFades(m.fading);  // (a glow on its way wears a copy of its material)
   glarePass.enabled = glare;  // the loop then draws through the composer
   SHAFT.strength.value = lit && gm && !night ? SHAFT_GAIN : 0;  // the windows' shafts: by day, as their light
   probe.visible = lit;  // without the room's: a neutral fill in its place (fillSH)
@@ -3210,7 +3267,12 @@ function fillSlots(root) {
 function eachModelTexture(root, f) {
   root.traverse(m => { if (m.isMesh) for (const mat of [m.material].flat()) for (const v of [...Object.values(mat), ...(m.userData.shaft ? [mat.uniforms.streaks.value, mat.uniforms.dust.value] : [])]) if (v?.isTexture) f(v); });
 }
+const MOVES = [];  // what moves in the models read (game/move.js), in userData.moves by its number here (a clone copies its userData)
 const parseGlb = b => b && loader.parseAsync(b, '').then(g => {
+  g.scene.traverse(n => {
+    if (n.userData.moves) n.userData.moves = MOVES.push(n.userData.moves) - 1;
+    if (n.userData.part) n.userData.rest = {t: n.position.toArray(), r: n.quaternion.toArray(), s: n.scale.toArray()};  // its place in the file
+  });
   shaftMeshes(g.scene); waterMeshes(g.scene); sharpen(g.scene); planeLights(g.scene); gameGamma(g.scene); fillSlots(g.scene);
   // Queued to be sent, marked with the texture detail change it was read after (the start drops the other size's).
   eachModelTexture(g.scene, t => { t.userData.texGen = texChanges; texQueue.add(t); });
@@ -3921,7 +3983,9 @@ function addColliders(o) {
     if (!m.isMesh || inDoorLeaf(m) || m.userData.shaft || m.material.userData?.water) return;
     if (!m.geometry.boundsTree) m.geometry.computeBoundsTree();  // geometry is shared between clones
     const wb = new THREE.Box3().setFromObject(m);
-    colliders.push({m, o, wb, inv: m.matrixWorld.clone().invert(), nm: new THREE.Matrix3().getNormalMatrix(m.matrixWorld)});
+    const c = {m, o, wb, inv: m.matrixWorld.clone().invert(), nm: new THREE.Matrix3().getNormalMatrix(m.matrixWorld)};
+    for (let x = m; x && x !== o && !c.at; x = x.parent) if (x.userData.rest) c.at = m.matrixWorld.clone();  // (it may move: castFirst)
+    colliders.push(c);
   });
   const body = o === shell ? shellBody.get(o) : itemBody(o.userData.id);
   solids.set(o, undefined); walkList = cameraLists = null;
@@ -3941,10 +4005,11 @@ function removeColliders(o) {
 function refreshColliders(o) {
   o.updateMatrixWorld(true); collidersChanged++;
   const mine = new Set(); o.traverse(m => mine.add(m));
-  for (const c of colliders) if (mine.has(c.m)) {
-    c.wb.setFromObject(c.m); c.inv.copy(c.m.matrixWorld).invert(); c.nm.getNormalMatrix(c.m.matrixWorld);
-  }
+  for (const c of colliders) if (mine.has(c.m)) refreshCollider(c);
   if (solids.get(o)) placeSolid(solids.get(o));
+}
+function refreshCollider(c) {
+  c.wb.setFromObject(c.m); c.inv.copy(c.m.matrixWorld).invert(); c.nm.getNormalMatrix(c.m.matrixWorld); c.at?.copy(c.m.matrixWorld);
 }
 
 // What a character walks on and bumps into is the game's own collision (game/collision.js), not the meshes you see:
@@ -3983,6 +4048,7 @@ function castFirst(origin, dir, far, near = 0, skip = null, only = null, list = 
   let best = null;
   for (const c of list) {
     if (skip?.has(c.m) || (only && !only.has(c.m))) continue;
+    if (c.at && !c.at.equals(c.m.matrixWorld)) refreshCollider(c);  // a part that moves (movers)
     const inside = c.wb.containsPoint(origin);
     if ((!inside && (!_ray.intersectBox(c.wb, _p) || _p.distanceTo(origin) > far)) || isAway(c.m)) continue;
     _lr.copy(_ray).applyMatrix4(c.inv);
@@ -4027,54 +4093,120 @@ function insideSpot(box) {
   return findFloor(c.setY(EYE)) ?? c.setY(0);
 }
 
-// ---------- Doors ----------
-// Partition doors and the like open as the walk-mode player comes near and close behind them, as in the game. The
-// builder marks their leaves (userData.door): 'swing' leaves sit at their hinge and turn 90° away from the player,
-// 'slide' leaves move aside by their width. Leaves are left out of collision.
+// ---------- Parts that move, doors among them ----------
+// What moves in an item, or in a ceiling lamp of the house, and how, is the game's (game/move.js): by itself, when the item
+// is switched, or, a door, as someone comes near and shuts behind them. Door leaves are left out of collision.
 let collidersChanged = 0;
-const doors = {seen: -1, leaves: []};  // leaves: [{leaf, item, kind, dir, width, q, p, open, side}]
-const DOOR_TIME = 0.5;  // seconds to open or close
-function inDoorLeaf(m) { for (let x = m; x; x = x.parent) { if (x.userData.door) return true; if (x.userData.isItem) return false; } return false; }
-function findDoors() {
-  doors.seen = collidersChanged;
-  const old = new Map(doors.leaves.map(d => [d.leaf, d]));
-  doors.leaves = [];
-  for (const item of objs) item.traverse(leaf => {
-    const kind = leaf.userData.door;
-    if (kind !== 'swing' && kind !== 'slide') return;
-    if (old.has(leaf)) return doors.leaves.push(old.get(leaf));
-    // Where the leaf reaches, in its own frame: which way from the hinge (swing) or which way it slides.
-    const box = new THREE.Box3(), inv = leaf.matrixWorld.clone().invert();
-    leaf.traverse(m => { if (m.isMesh && !m.userData.shaft) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(m.matrixWorld))); } });
-    if (box.isEmpty() || box.max.y - box.min.y < 1 || box.max.x - box.min.x < 0.3) return;  // a lamp or knob, not a leaf
-    const mid = (box.min.x + box.max.x) / 2;
-    // A leaf hung in front of (or behind) its frame, like the Trick Bookshelf Partition's halves (0.38 m out), can
-    // only swing out that way: the frame is in the way of the other.
-    const oneWay = kind === 'swing' && Math.abs(leaf.position.z) > 0.2 ? -Math.sign(leaf.position.z) : 0;
-    doors.leaves.push({leaf, item, kind, dir: mid < 0 ? -1 : 1, width: box.max.x - box.min.x, oneWay,
-                       q: leaf.quaternion.clone(), p: leaf.position.clone(), open: 0, side: oneWay || 1});
+const moverOf = new WeakMap();  // item (or the house) -> its Movers
+const movers = {list: [], seen: -1, stamp: NaN, still: false, busy: false, pace: Infinity,  // pace: ms between the idle view's frames, for what moves in it
+  endless: new Set(), hands: new Set(),  // the meshes that move without end, and those of clocks' hands
+  swing: [], shade: [], boxes: null, storeys: null, people: []};  // this frame: door leaves that move; the other moving parts in view that cast a shadow
+/** What moves in an item (mostly nothing): made the first time it is asked for. */
+function moversOf(o) {
+  let list = moverOf.get(o);
+  if (list) return list;
+  moverOf.set(o, list = []);
+  o.traverse(node => {
+    if (node.userData.moves === undefined) return;
+    const parts = new Map(); node.traverse(p => { if (p.userData.part) parts.set(p.userData.part, p); });
+    list.push(Object.assign(new Mover(MOVES[node.userData.moves], parts), {item: o, node, late: 0, turning: [], at: new THREE.Matrix4(), drawnAt: new THREE.Matrix4(), box: new THREE.Box3(), measured: 0, seen: false, was: false, going: false}));
   });
+  return list;
 }
-const _dl = new THREE.Vector3(), _dq = new THREE.Quaternion();
-function doorsStep(dt) {
-  if (doors.seen !== collidersChanged) findDoors();
-  for (const d of doors.leaves) {
-    let near = false;
-    if (walking) {
-      d.item.updateMatrixWorld();
-      const at = d.item.worldToLocal(_dl.copy(player.feet));
-      near = Math.abs(at.x) < 1.8 && Math.abs(at.z) < 1.6 && at.y > -1 && at.y < 3;
-      if (near && d.open === 0) d.side = d.oneWay || (at.z >= 0 ? 1 : -1);  // swing away from where the player comes from
-    }
-    const open = THREE.MathUtils.clamp(d.open + (near ? dt : -dt) / DOOR_TIME, 0, 1);
-    if (open === d.open) continue;
-    d.open = open;
-    const e = open * open * (3 - 2 * open);  // ease in and out
-    if (d.kind === 'swing') d.leaf.quaternion.copy(_dq.setFromAxisAngle(UP, e * Math.PI / 2 * d.dir * d.side)).multiply(d.q);
-    else d.leaf.position.copy(d.p).setX(d.p.x + e * d.width * 0.95 * d.dir);
-    for (const m of marks.values()) if (m.o === d.item) m.kids = null;  // (a friend's outline round it: its bounds measured again)
+function inDoorLeaf(m) { for (let x = m; x; x = x.parent) { if (x.userData.door) return true; if (x.userData.isItem) return false; } return false; }
+const _dl = new THREE.Vector3(), _dn = new THREE.Vector3(), _ds = new THREE.Vector3(), _dq = new THREE.Quaternion(), _mView = new THREE.Frustum(), _mM = new THREE.Matrix4(), _mBox = new THREE.Box3();
+/** Whether someone (you, walking, or a friend) is in a door's range, a box in that node: a metre above their feet, as in game. */
+const atDoor = ({t, r, s}, node) => movers.people.some(feet => {
+  node.worldToLocal(_dl.copy(feet)); _dl.set(_dl.x - t[0], _dl.y + 1 - t[1], _dl.z - t[2]).applyQuaternion(_dq.set(...r).invert());
+  return Math.abs(_dl.x) <= s[0] && Math.abs(_dl.y) <= s[1] && Math.abs(_dl.z) <= s[2];
+});
+/** Show the lights and glows of these parts as bright as they are now. */
+function showFades(parts) {
+  for (const {node, light, glow} of parts) {
+    const l = node.isLight ? node : node.children.find(c => c.isLight);  // (a spot or a window's light is in a node of its own)
+    if (!l) { showGlow(node, glow); continue; }
+    l.userData.dim = light; l.userData.off = !light;
+    if (l.userData.baseIntensity !== undefined) lightLevel(l);
   }
 }
+function moveOn(m, dt, day, near = atDoor) {
+  m.step(dt, {day, near, still: !fxOn});
+  if (m.faded.size) showFades(m.faded);
+}
+/** Whether the shadow of what is in that box may be in view: behind it, seen from one of the lamps that cast shadows, as far
+ *  as its light reaches in the house. (Not from a lamp of a storey that you are neither in nor look at.) */
+const _cone = Array.from({length: 16}, () => new THREE.Vector3());
+function shadowSeen(box) {
+  if (!shadowsOn || !lit || movers.still) return false;
+  const at = movers.storeys ??= [0, 2].map(d => storeyAt(cam.position.y + cam.getWorldDirection(_dl).y * d)), house = houseBounds();
+  for (const l of [...shadows.casters, ...lampShadows.tiles.keys()]) {
+    const p = _sp.setFromMatrixPosition(l.matrixWorld), far = l.distance || 10, rays = windowRays(l);
+    if (box.distanceToPoint(p) > far || (at.some(Boolean) && at.every(b => !b || p.y < b[0] || p.y >= b[1])) || (rays && !inBeam(l, p, box))) continue;
+    for (let i = 0; i < 8; i++) {  // its corners, and how far the lamp's rays through them go
+      const from = _cone[i].set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z);
+      if (rays) _dl.copy(WINDOW_RAY); else _dl.copy(from).sub(p).normalize();
+      let way = far * 1.2;
+      if (house) for (const a of ['x', 'y', 'z']) if (Math.abs(_dl[a]) > 1e-6) way = Math.min(way, Math.max(0, (house[_dl[a] > 0 ? 'max' : 'min'][a] - from[a]) / _dl[a]));
+      _cone[i + 8].copy(from).addScaledVector(_dl, way);
+    }
+    if (_mView.planes.every(f => _cone.some(q => f.distanceToPoint(q) >= 0))) return true;
+  }
+  return false;
+}
+/** Whether what is in that box may stand in the light of a window (at `p`), whose rays are parallel. */
+function inBeam(l, p, box) {
+  const off = box.getCenter(_dl).sub(p), half = box.getSize(_ds).length() / 2, n = _dn.set(0, 0, -1).transformDirection(l.matrixWorld);
+  off.addScaledVector(WINDOW_RAY, -off.dot(n) / Math.max(WINDOW_RAY.dot(n), 1e-3));  // back along them, to the window's plane
+  return off.length() < half / Math.max(WINDOW_RAY.dot(n), 0.2) + Math.hypot(l.width, l.height) / 2 * windowSpan(l);
+}
+/** Every frame, before the lamps and shadows: all that moves in the house moves on. What is out of view, with its shadow,
+ *  waits (doors don't). */
+function moversStep(now, dt) {
+  const M = movers, day = eorzea();
+  if (M.seen !== collidersChanged) {
+    M.seen = collidersChanged; M.stamp = NaN;
+    if (shell && !moverOf.has(shell)) for (const m of moversOf(shell)) m.start();
+    M.list = (shell ? [...objs, shell] : objs).flatMap(moversOf);
+  }
+  if (M.still === fxOn) { M.still = !fxOn; M.stamp = NaN; shadows.dirty = true; }  // (off in the settings: what moves by itself holds still)
+  M.swing.length = M.shade.length = 0; M.boxes = M.storeys = null; M.busy = false; M.pace = Infinity;
+  M.people = [...(walking ? [player.feet] : []), ...(together?.walkers() ?? [])];
+  cam.updateMatrixWorld(); _mView.setFromProjectionMatrix(_mM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+  let stamp = 0;
+  for (const m of M.list) {
+    m.late += dt;
+    const busy = m.busy;
+    if (!m.at.equals(m.node.matrixWorld)) { m.at.copy(m.node.matrixWorld); m.box.makeEmpty(); m.measured = 0; }
+    if (!m.measured || (m.seen && now - m.measured > 500)) { m.measured = now; m.box.union(itemBounds(m.node, _mBox)); }
+    m.seen = _mView.intersectsBox(m.box) || (m.turning.length > 0 && shadowSeen(m.box));
+    if (m.seen || m.doors || busy) { moveOn(m, m.late, day); m.late = 0; }
+    stamp += m.stamp;
+    const ended = m.was && !busy; m.was = busy;
+    if (busy) M.busy = true;
+    if (m.finite.size || ended) {
+      if (m.doors) M.swing.push(...m.finite); else if (ended) shadows.dirty = true; else M.shade.push(...m.finite);
+      for (const k of marks.values()) if (k.o === m.item) k.kids = null;  // (a friend's outline round it: its bounds measured again)
+    }
+    if (!m.seen) continue;
+    if (m.going && !M.still) M.pace = Math.min(M.pace, document.hasFocus() ? 33 : 66);
+    else if (m.clocks.size && !M.still) M.pace = Math.min(M.pace, 100);
+    M.shade.push(...m.turning);
+  }
+  if (stamp === M.stamp) return;
+  M.stamp = stamp; M.endless.clear(); M.hands.clear();
+  for (const m of M.list) {
+    const some = (n, is) => { let any = false; n.traverse(x => { any ||= x.isMesh && is(x); }); return any; }, into = (set, n) => n.traverse(x => { if (x.isMesh) set.add(x); });
+    const nodes = M.still ? [] : [...m.restless()].filter(n => some(n, x => !isAway(x)));  // (not what its switch hides now)
+    for (const n of nodes) into(M.endless, n);
+    for (const n of m.clocks) into(M.hands, n);
+    m.turning = nodes.filter(n => some(n, x => x.castShadow) && noticed(_mBox.setFromObject(n)));
+    m.going = nodes.length > 0 || m.flickers;
+  }
+}
+/** Whether a part is large enough for its shadow to be noticed. */
+const noticed = box => { box.getSize(_dl); return Math.max(_dl.x, _dl.y, _dl.z) > 0.15; };
+/** Where the moving parts in view are that cast such a shadow. */
+function movingBoxes() { return movers.boxes ??= movers.shade.map(n => new THREE.Box3().setFromObject(n)).filter(noticed); }
 
 /** Highest floor at or below `from` with room to stand (skips lamps, shelves, tables under a ceiling): for a character,
  *  or among the meshes you see (`list`: colliders), for an item. */
@@ -4825,9 +4957,9 @@ function thirdPerson(dt) {
   cam.getWorldDirection(_back).negate();
   let d = chara.dist;
   const {walls, cloths} = cameraLists ??= {walls: colliders.filter(c => solids.get(c.o) !== null), cloths: colliders.filter(c => solids.get(c.o) === null)};
-  const hit = castFirst(_head, _back, d + 0.2, 0.05, null, null, walls);
+  const hit = castFirst(_head, _back, d + 0.2, 0.05, movers.endless, null, walls);  // (not by a ceiling fan's blades, one after the other)
   if (hit) d = Math.max(0.3, hit.dist - 0.2);
-  const cloth = castFirst(_head, _back, d + 0.2, 0.05, null, null, cloths);
+  const cloth = castFirst(_head, _back, d + 0.2, 0.05, movers.endless, null, cloths);
   if (cloth) {
     const to = Math.min(d, Math.max(0.3, cloth.dist - 0.2)), over = (Math.min(d, chara.camDist) - to) * Math.exp(-dt * 8);
     d = over > 1e-3 ? to + over : to;
@@ -4848,7 +4980,7 @@ function lookBones() {
   const by = {};
   chara.root.traverse(o => { if (o.isBone) by[o.name] ??= o; });
   const head = by.j_kao || null, neck = by.j_kubi || (head?.parent?.isBone ? head.parent : null);
-  return chara.look = {root: chara.root, head, neck, eyes: [by.j_f_eye_l, by.j_f_eye_r].filter(Boolean), hy: 0, hp: 0, ey: 0, ep: 0, saved: null};
+  return chara.look = {root: chara.root, head, neck, eyes: [by.j_f_eye_l, by.j_f_eye_r].filter(Boolean), hy: 0, hp: 0, ey: 0, ep: 0, saved: null, sel: null, at: new THREE.Matrix4()};
 }
 /** Put back the bones as the animation left them last frame (a bone without a track would keep adding up the turn). */
 function lookRestore() {
@@ -4869,7 +5001,8 @@ function lookAtSelected(dt) {
   if (!L.head) return;
   let yaw = 0, pitch = 0;
   if (sel) {
-    _lookBox.setFromObject(sel); _lookBox.getCenter(_lookT);
+    if (L.sel !== sel || !L.at.equals(sel.matrixWorld)) { L.sel = sel; L.at.copy(sel.matrixWorld); _lookBox.setFromObject(sel); }  // (once, for what moves by itself: she doesn't nod along)
+    _lookBox.getCenter(_lookT);
     chara.root.updateMatrixWorld(true);
     L.head.getWorldPosition(_lookH);
     chara.root.worldToLocal(_lookT); chara.root.worldToLocal(_lookH);
@@ -5634,7 +5767,7 @@ function deleteSelected() {
 function cloneItem(o, entry, list, parent) {
   if (tintedObj === o) untint();  // copy the item's own materials, not the selection tint
   const c = o.clone(true);
-  c.traverse(l => { delete l.userData.fxSeed; delete l.userData.fxRun; if (l.isLight) setupGameLight(l, false); else if (l.isMesh) l.material = LIT.get(l.material) ?? l.material; });
+  c.traverse(l => { delete l.userData.fxSeed; delete l.userData.fxRun; delete l.userData.dim; if (l.isLight) setupGameLight(l, false); else if (l.isMesh) l.material = LIT.get(l.material) ?? l.material; });
   const hex = c.userData.color ? c.userData.color.slice(0, 6) : catalog.get(c.userData.id)?.defaultColor;
   applyDye(c, hex ? new THREE.Color('#' + hex) : null);  // its own dye materials, so dyeing the copy leaves the original
   registerGlow(c);  // those copies glow by the lighting too (attach then runs applyLighting)
@@ -6148,11 +6281,12 @@ function fitKey(e) {
   return (e.code === 'Delete' || e.code === 'Backspace') && (focus || fit.inPanel);
 }
 
-// ---------- Switch per item: properties.switch "on" or "off" (only when changed; none = on) ----------
+// ---------- Switch per item: properties.switch "on" or "off" (only when changed; none: see switchedOn) ----------
 // Which items have one, and what it does, is the game's (game/switch.js): lamps, trophies, meals… Touching one in game turns
-// its light, glow and effect on and off together. Everything else is always as the game starts it. (An
+// its light, glow and effect on and off together, and moves its parts. Everything else is always as the game starts it. (An
 // older design's properties.effect hid the effect alone, also from what was lit: not read any more.)
-// (One that only moves something, a till's drawer, has nothing to switch here: movement isn't shown yet.)
+// One that only moves something ("moves": a till's drawer, a propeller), or then stands open (an icebox), is off, as placed,
+// until it is switched here.
 const switchOf = o => o.userData.switch ??= (() => { let s = null; o.traverse(n => { s ??= n.userData.switch; }); return s; })();
 const LIT = new WeakMap(), DARK = new WeakMap();  // a glowing material's copy without its glow, and back
 function darkOf(mat) {
@@ -6161,16 +6295,36 @@ function darkOf(mat) {
   if (!d) { d = tintCopy(mat); d.emissive.setRGB(0, 0, 0); d.userData.dark = true; DARK.set(mat, d); LIT.set(d, mat); }
   return d;
 }
-/** Show an item switched on or off (`state`: its properties.switch). An item without a switch: as the game starts it. */
-function applySwitch(o, state) {
-  const sw = switchOf(o), slot = !sw ? 0 : state === 'off' ? 1 - sw.on : sw.on;
+/** Whether an item with a switch is on (`state`: its properties.switch). */
+const switchedOn = (sw, state) => (state ?? (sw.off ? 'off' : 'on')) !== 'off';
+const PART_LIT = new WeakMap();  // a mesh -> the copy of its material it wears while its glow fades
+/** Show a part's glow at `x` (0 to 1) of its strength. (A selected item wears tinted copies: its own material then.) */
+function showGlow(node, x) {
+  node.traverse(m => {
+    if (!m.isMesh) return;
+    const tint = tinted?.find(t => t[0] === m), own = tint ? tint[1] : m.material, full = LIT.get(own) ?? own;
+    let mat = x > 0 ? full : darkOf(full);
+    if (x > 0 && x < 1 && full.emissive?.getHex()) {
+      mat = PART_LIT.get(m);
+      if (!mat || LIT.get(mat) !== full) { mat = tintCopy(full); PART_LIT.set(m, mat); LIT.set(mat, full); }
+      mat.emissiveIntensity = full.emissiveIntensity * x; GLOW_NOW.set(mat, GLOW_NOW.get(full));
+    }
+    if (tint) tint[1] = mat; else m.material = mat;
+  });
+}
+/** Show an item switched on or off (`state`: its properties.switch). An item without a switch: as the game starts it.
+ *  `now`: switched while you watch, so its parts move there and its lights fade; else it is so already. */
+function applySwitch(o, state, now = false) {
+  const sw = switchOf(o), slot = !sw ? 0 : switchedOn(sw, state) ? sw.on : 1 - sw.on;
   o.traverse(n => {
     const {show, glow} = n.userData;
     if (show && n.isLight) n.userData.off = !show[slot];
     else if (show && !n.userData.fx) { n.visible = !!show[slot]; n.userData.away = !n.visible; if (!n.visible) delete n.userData.waitShown; }  // (an effect fades out by itself)
     if (n.userData.fx) n.userData.fxSlot = slot;
-    if (glow) n.traverse(m => { if (m.isMesh) m.material = glow[slot] ? LIT.get(m.material) ?? m.material : darkOf(m.material); });
+    if (glow) showGlow(n, glow[slot]);
   });
+  for (const m of moversOf(o)) { if (now) m.set(slot); else m.start(slot); showFades(m.fading); }
+  movers.stamp = NaN;  // (parts shown or hidden)
 }
 /** Whether a mesh, or a part it is in, is one its item's switch hides now: the ray tests find hidden ones too. */
 const isAway = m => { for (; m; m = m.parent) if (m.userData?.away) return true; return false; };
@@ -6178,20 +6332,21 @@ const isAway = m => { for (; m; m = m.parent) if (m.userData?.away) return true;
 function showSwitch(o, state) {
   const was = tintedObj === o;
   if (was) untint();  // (it wears copies of its materials)
-  applySwitch(o, state);
+  applySwitch(o, state, true);
   if (was) showSettle();
   for (const m of marks.values()) if (m.o === o) m.kids = null;  // (a friend's outline round it: its bounds measured again)
   shadows.dirty = true;
   applyLighting();
 }
 const SWITCH_TEXT = {
-  object: ['Switched on', "Touching this item in game switches its light, glow and effect on and off."],
-  meal: ['Served', "Off: the meal is eaten, as after partaking of it in game."]};
+  object: ['Switched on', "Touching this item in game switches it on and off: its light, glow, effect and moving parts."],
+  meal: ['Served', "Off: the meal is eaten, as after partaking of it in game."],
+  moves: ['Set in motion', "Touching this item in game moves its parts: a door or drawer opens, a propeller turns. Off: the item as it is when placed."]};
 function showEffectRow() {
   const sw = sel && switchOf(sel);
   $('fxRow').hidden = !sw;
   if (!sw) return;
-  $('fxItem').checked = meta.get(sel)?.entry.properties?.switch !== 'off';
+  $('fxItem').checked = switchedOn(sw, meta.get(sel)?.entry.properties?.switch);
   [$('fxLabel').textContent, $('fxLabel').title] = SWITCH_TEXT[sw.kind];
 }
 $('fxItem').onchange = e => {
@@ -6260,6 +6415,7 @@ async function rebuildItem(o) {
   o.traverse(l => { if (l.isLight) { const i = gameLights.indexOf(l); if (i >= 0) gameLights.splice(i, 1); } if (l.isMesh) glowMats.delete(LIT.get(l.material) ?? l.material); });
   removeColliders(o);
   const n = makeItem(p, entry);  // registers its own lights and glow
+  moverOf.set(o, moversOf(n).map(m => Object.assign(m, {item: o})));
   o.clear();
   while (n.children.length) o.add(n.children[0]);
   compileQueue.add(o);  // its new parts: hidden until their shaders and textures are ready, as an added item's
@@ -6271,7 +6427,7 @@ async function rebuildItem(o) {
 $('dyeBtn').onclick = e => { e.currentTarget.blur(); $('dyes').hidden = !$('dyes').hidden; };
 $('dyeReset').onclick = e => { e.currentTarget.blur(); pickDye(null); };
 
-window.__v = {get together() { return together; }, markItem, marks, skinPass, glarePass, GLARE, GAME_DAY_GLASS, set glareAll(v) { GLARE_ALL = v; applyLighting(); }, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, GAME_ROOM_AMB, setRoomAmb: (on, vamb = on) => { GAME_ROOM_AMB_ON = on; GAME_VAMB_ON = vamb; applyLighting(); }, composer, get shadows() { return shadows; }, get lampShadows() { return lampShadows; }, drawLampShadows, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, findGround, solids, walkables, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, doorsStep, refreshColliders, get walking() { return walking; },
+window.__v = {get together() { return together; }, markItem, marks, skinPass, glarePass, GLARE, GAME_DAY_GLASS, set glareAll(v) { GLARE_ALL = v; applyLighting(); }, sssMix, SSS_KERNEL, SSS_POWER, buildCharacter: s => buildCharacter(s), aoPass, GTAOPass, GAME_GTAO, GAME_AO, GAME_ROOM_AMB, setRoomAmb: (on, vamb = on) => { GAME_ROOM_AMB_ON = on; GAME_VAMB_ON = vamb; applyLighting(); }, composer, get shadows() { return shadows; }, get lampShadows() { return lampShadows; }, drawLampShadows, LAMPS, select, get roomEnv() { return roomEnv; }, pmrem, wallTarget, openSave, dyeItem, isDyeable, placeNew, setListMode, get catalogList() { return catalogList; }, renderList, focusItem, settle, settleTarget, tint, untint, cam, fly, flyStep, THREE, root, renderer, scene, player, castFirst, findFloor, findGround, solids, walkables, toggleWalk, walkStep, keys, addColliders, lightingShape, get lampCount() { return LAMPS.count; }, movers, moversOf, showSwitch, pv, previewShow, refreshColliders, get walking() { return walking; },
   prepareView, charaLook, boot, toggleLit, gameLights, glowMats, SHAFT, shaftInView, shaftList, windowMasks, chara, setView, loadCharacter, tc, select, get sel() { return sel; }, undo, redo, saveEdits, formatSave, duplicateSelected, deleteSelected, meta, get cur() { return cur; }, probe, composer, openSave, get objs() { return objs; }, get shell() { return shell; }, LIGHT_SCALE, applyLighting, charaShadow, CHARA_SH,
   // For testing (the rig calls it before a picture): out of idle, and the AO's 64 frames averaged in the next frame.
   wake() { lastInput = performance.now(); aoPass.burst = 64; },
@@ -6372,10 +6528,10 @@ $('texSharp').onchange = e => {
 const SHADOW_POINTS = 4, SHADOW_SPOTS = 0, SHADOW_NEAR = 0.4;  // spots: in the shadow atlas instead (lampShadowsStep)
 let shadowsOn = localStorage.getItem('shadows') !== '0';
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
-const shadows = {casters: new Set(), pickedAt: 0, pickedFrom: new THREE.Vector3(1e9, 0, 0), seen: -1, dirty: true};
+const shadows = {casters: new Set(), pickedAt: 0, pickedFrom: new THREE.Vector3(1e9, 0, 0), seen: -1, dirty: true, side: null, turn: 0};
 const _sp = new THREE.Vector3(), _sv = new THREE.Vector3();
 function shadowsStep(now) {
-  const key = `${shadowsOn && lit}|${gameLights.length}|${gameLights.filter(l => l.userData.off).map(l => l.id)}`;  // switched on or off, lamps added or taken away
+  const key = `${shadowsOn && lit}|${gameLights.length}|${gameLights.filter(l => !(l.userData.level > 0)).map(l => l.id)}`;  // switched on or off, lamps added or taken away
   const gone = [...shadows.casters].some(l => !gameLights.includes(l));  // deleted, or another house (maybe as many lamps)
   if (key !== shadows.key || gone || (now - shadows.pickedAt > 500 && cam.position.distanceToSquared(shadows.pickedFrom) > 1.5)) {
     shadows.key = key; shadows.pickedAt = now; shadows.pickedFrom.copy(cam.position);
@@ -6386,7 +6542,7 @@ function shadowsStep(now) {
       for (const l of gameLights) {
         if (!(l.userData.game?.objectShadows ?? l.userData.room) || !(l.isPointLight || l.isSpotLight) || !(l.userData.level > 0)) continue;
         const band = l.userData.band, outside = band && (at.y < band[0] || at.y > band[1]);  // a ceiling lamp of another floor: last
-        (l.isSpotLight ? spots : points).push([(lightAt(l, at) + 1e-6) * (outside ? 1e-3 : 1), l]);
+        (l.isSpotLight ? spots : points).push([(lightAt(l, at) / (l.userData.dim || 1) + 1e-6) * (outside ? 1e-3 : 1), l]);  // (one that fades in: as bright as it will be)
       }
       for (const [list, n] of [[points, SHADOW_POINTS], [spots, SHADOW_SPOTS]])
         for (const [, l] of list.sort((a, b) => b[0] - a[0]).slice(0, n)) want.add(l);
@@ -6409,10 +6565,35 @@ function shadowsStep(now) {
     const fill = shadowsOn && lit ? SHADOW_POINTS - [...want].filter(l => l.isPointLight).length : 0;
     shadowFill.forEach((l, i) => { l.visible = i < fill; });
   }
+  shadows.side = null;
   if (!shadows.casters.size) { shadows.dirty = false; return; }
-  if (shadows.dirty || shadows.seen !== collidersChanged || dragState || doors.leaves.some(d => d.open > 0 && d.open < 1)) {
+  if (shadows.dirty || shadows.seen !== collidersChanged || dragState || movers.swing.length) {
     renderer.shadowMap.needsUpdate = true; shadows.dirty = false; shadows.seen = collidersChanged;
+  } else if (movers.shade.length && !renderer.shadowMap.needsUpdate) shadows.side = nextShadowSide();
+}
+/** The next of the lamps' shadow sides (a point light's shadow is six views of the house, one to each side) that sees a
+ *  part that moves for long, a propeller or a pendulum: {l, side}. One is drawn a frame (all 24 cost a frame or two). */
+function nextShadowSide() {
+  const boxes = movingBoxes(), lamps = boxes.length ? [...shadows.casters].filter(l => l.isPointLight && l.shadow.map) : [];
+  for (let i = lamps.length * 6; i-- > 0;) {
+    const k = shadows.turn = (shadows.turn + 1) % (lamps.length * 6), l = lamps[Math.floor(k / 6)], s = l.shadow;
+    s.updateMatrices(l, k % 6);
+    if (boxes.some(b => s.getFrustum().intersectsBox(b))) return {l, side: k % 6};
   }
+  return null;
+}
+/** Has three.js draw that one side in this frame, into its part of the lamp's shadow map. Returns what undoes it. */
+function drawShadowSide({l, side}) {
+  const s = l.shadow, views = s._viewports, v = views[side], px = s.mapSize.x, all = [...shadows.casters, ...shadowFill].map(x => x.shadow);
+  for (const x of all) { x.autoUpdate = false; x.needsUpdate = x === s; }
+  s._viewports = [v]; s._viewportCount = 1; s.updateMatrices = light => Object.getPrototypeOf(s).updateMatrices.call(s, light, side);
+  s.map.scissor.set(v.x * px, v.y * px, px, px); s.map.scissorTest = true;
+  renderer.shadowMap.needsUpdate = true;
+  return () => {
+    for (const x of all) { x.autoUpdate = true; x.needsUpdate = false; }
+    s._viewports = views; s._viewportCount = 6; delete s.updateMatrices; s.map.scissorTest = false;
+    renderer.shadowMap.needsUpdate = false;
+  };
 }
 // Spot and plane lights' shadows (Lit mode): the game's spot and plane lights with "shadows from objects" (the kitchen's
 // big spot; the windows and the front door's lights, by day) each have one shadow map, read as the lamps' are
@@ -6427,7 +6608,7 @@ function shadowsStep(now) {
 // drawn only when something moves. The house alone casts into them: in game characters would only through the dynamic
 // map, and the character's own shadows (charaShadowStep) already take the spots that shadow it; the windows shadow no
 // character.
-const lampShadows = {tiles: new Map(), key: -1, pickedAt: 0, pickedFrom: new THREE.Vector3(1e9, 0, 0), seen: -1, off: false, dirty: false, bands: -1,
+const lampShadows = {tiles: new Map(), key: -1, pickedAt: 0, pickedFrom: new THREE.Vector3(1e9, 0, 0), seen: -1, off: false, dirty: false, bands: -1, turnAt: 0,
   persp: new THREE.PerspectiveCamera(90, 1, 0.1, 10), ortho: new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 10),
   clip: [new THREE.Plane()], empty: new THREE.Scene(), moving: new THREE.Box3(), was: new THREE.Box3(), box: new THREE.Box3(), view: new THREE.Frustum()};
 /** How much light a spot or window gives at `at`, as the lamp loop works it out (its level and colour included): for
@@ -6490,7 +6671,7 @@ function lampShadowsStep(now) {
       const band = storeyAt(at.y);
       for (const l of gameLights) if (lampShadowCan(l)) {
         const y = l.getWorldPosition(_sp).y, away = band && (y < band[0] || y >= band[1]);
-        list.push([(lampShadowWeight(l, at) + 1e-6) * (away ? 1e-3 : 1) * (tiles.has(l) ? 1.5 : 1), l]);
+        list.push([(lampShadowWeight(l, at) / (l.userData.dim || 1) + 1e-6) * (away ? 1e-3 : 1) * (tiles.has(l) ? 1.5 : 1), l]);
       }
     }
     const want = new Set(list.sort((a, b) => b[0] - a[0]).slice(0, LAMP_SHADOW_TILES).map(([, l]) => l));
@@ -6499,7 +6680,7 @@ function lampShadowsStep(now) {
       const used = new Set([...tiles.values()].map(t => t.k));
       for (const l of want) if (!tiles.has(l)) {
         let k = 0; while (used.has(k)) k++;
-        used.add(k); tiles.set(l, {k, m: new THREE.Matrix4(), near: 0.1, far: 1, texel: 0, rays: false, at: new THREE.Matrix4(), stale: true, ready: false});
+        used.add(k); tiles.set(l, {k, m: new THREE.Matrix4(), near: 0.1, far: 1, texel: 0, rays: false, at: new THREE.Matrix4(), stale: true, ready: false, drawn: 0});
       }
     }
   }
@@ -6518,7 +6699,7 @@ function lampShadowsStep(now) {
   ls.moving.makeEmpty();
   if (!all) {
     if (dragState && sel) for (const x of family(sel)) ls.moving.union(ls.box.setFromObject(x));
-    for (const d of doors.leaves) if (d.open > 0 && d.open < 1) ls.moving.union(ls.box.setFromObject(d.leaf));
+    for (const n of movers.swing) ls.moving.union(ls.box.setFromObject(n));
   }
   const near = ls.box.copy(ls.moving).union(ls.was);
   for (const [l, t] of tiles) {
@@ -6526,6 +6707,15 @@ function lampShadowsStep(now) {
     else if (!near.isEmpty() && ls.view.setFromProjectionMatrix(t.m).intersectsBox(near)) t.stale = true;
   }
   ls.was.copy(ls.moving);
+  // Parts that move for long (a propeller): of the tiles that see one, the one drawn longest ago, 25 times a second.
+  if (!all && now - ls.turnAt > 39 && movers.shade.length) {
+    let next = null;
+    for (const t of tiles.values()) if (!t.stale && (!next || t.drawn < next.drawn)) {
+      ls.view.setFromProjectionMatrix(t.m);
+      if (movingBoxes().some(b => ls.view.intersectsBox(b))) next = t;
+    }
+    if (next) { next.stale = true; ls.turnAt = now; }
+  }
   if ([...tiles.values()].some(t => t.stale)) drawLampShadows(dragState ? LAMP_SHADOW_TILES : 3);
 }
 /** Draws up to `most` of the shadow tiles marked stale (lampShadowsStep): 3 a frame (2 ms each), the rest in the
@@ -6548,7 +6738,7 @@ function drawLampShadows(most = LAMP_SHADOW_TILES) {
     renderer.clippingPlanes = lampShadows.clip;
     for (const [l, t] of lampShadows.tiles) {
       if (!t.stale || most-- <= 0) continue;
-      t.stale = false; t.ready = true; t.at.copy(l.matrixWorld);
+      t.stale = false; t.ready = true; t.drawn = performance.now(); t.at.copy(l.matrixWorld);
       const g = l.userData.game || {};
       let near = Math.max(g.shadowNear ?? 0.1, 0.1), far = Math.max(l.distance, near + 0.1);
       let c;
@@ -7060,7 +7250,7 @@ let lastInput = performance.now(), lastIdleFrame = 0;
 for (const type of ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'resize', 'focus'])
   addEventListener(type, () => { lastInput = performance.now(); }, {capture: true, passive: true});
 const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragState || Object.values(keys).some(Boolean) || together?.busy()
-  || doors.leaves.some(d => d.open > 0 && d.open < 1);
+  || movers.busy;  // (a door, a lamp fading)
 // Compile the composer's own shaders now, while the scene is still empty (the glare's and FSR's too).
 { const g = glarePass.enabled, s = viewScale; glarePass.enabled = true;
   for (viewScale of [0.5, 1]) { sizeView(); composer.render(); if (viewScale < 1) fsr.draw(renderer, fsr.flat); }
@@ -7072,7 +7262,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
   if (texQueue.size) texStep(boot.on ? 12 : busy(now) ? 2 : 6);  // every animation frame, idle too: it's a few seconds' work once
   const idle = !busy(now);
   if (idle) {
-    const step = together?.standing() || (effectsNear(now) ? 66 : IDLE_STEP);  // (a friend standing in view breathes, a minion beats its wings)
+    const step = Math.min(together?.standing() || (effectsNear(now) ? 66 : IDLE_STEP), movers.pace);  // (a friend standing in view breathes, a minion beats its wings; a propeller turns)
     if (now - lastIdleFrame < (fit.on && chara.root?.visible ? Math.min(step, 33) : step)) return;  // (and your character, while you make an outfit)
     lastIdleFrame = now;
   }
@@ -7098,6 +7288,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
     const shafts = SHAFT.strength.value; SHAFT.strength.value = 0;  // nor a window's shaft
     try {
       pv.controls.update(); LAMPS.count = 0; LAMPS.warmth = 0;
+      for (const m of pv.obj ? moversOf(pv.obj) : []) moveOn(m, rawDt, eorzea(), () => false);
       if (fxOn) waterStep(now); SOFT.viewSize.value.copy(viewPx);
       pvFx.step(performance.now(), {show: fxOn, early: true}); effects.deep.value = false; effects.toned.value = renderer.toneMapping !== THREE.NoToneMapping;  // (no depth of its own: no soft edges)
       if (viewScale < 1) renderer.setRenderTarget(fsr.flat);
@@ -7109,7 +7300,7 @@ const busy = now => now - lastInput < IDLE_AFTER || walking || pv.on || dragStat
   }
   changeLook();
   if (walking) { walkStep(dt); if (walking) thirdPerson(dt); } else { flyStep(dt); if (fit.on) standStep(dt); }
-  doorsStep(dt); together?.step(Math.min(rawDt, 0.1));  // (a friend standing still breathes at its own pace in the slower frames)
+  moversStep(now, rawDt); together?.step(Math.min(rawDt, 0.1));  // (a friend standing still breathes at its own pace in the slower frames)
   if (fxOn) { waterStep(now); shaftStep(now); }
   lampShadowsStep(now); lampsStep(); shadowsStep(now);
   if (!shadersReady(now)) return;
@@ -7124,7 +7315,8 @@ function drawView(idle) {
   // render that draws them (her shadow, the AO's normals, the soft depth, the frame itself), the whole house each time,
   // and her bones' texture sent again each time. With the soft depth below, a third of the frame's processor time.
   scene.updateMatrixWorld(); scene.matrixWorldAutoUpdate = false; skelFrame = ++skelFrames;
-  try { drawViewNow(idle); } finally { scene.matrixWorldAutoUpdate = true; skelFrame = 0; }
+  const undo = shadows.side && drawShadowSide(shadows.side); shadows.side = null;
+  try { drawViewNow(idle); } finally { scene.matrixWorldAutoUpdate = true; skelFrame = 0; undo?.(); }
 }
 function drawViewNow(idle) {
   charaShadowStep();

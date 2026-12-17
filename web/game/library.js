@@ -4,6 +4,7 @@
 import {sheet} from './excel.js';
 import {furnitureSgb, defaultStain} from './sgb.js';
 import {itemSwitch} from './switch.js';
+import {itemMoves} from './move.js';
 import {GlbBuilder, glbImages, WALL_SLOT, FLOOR_SLOT} from './build.js';
 import {buildShell, fixtureOptions} from './shell.js';
 import {decodeTex} from './textures.js';
@@ -111,7 +112,8 @@ export class GameLibrary {
     const [key, outdoor, talk] = keys.get(itemId), path = furnitureSgb(key, outdoor);
     const b = new GlbBuilder(this.repo, {swaps: await this.swaps(materialItem), encodeImage: this.encodeImage, images: this.images, textureSize});
     const sw = await itemSwitch(this.repo, path, talk).catch(e => { b.warnings.push(`switch: ${e.message}`); return null; });
-    const glb = b.write(await b.itemNode(path, sw));
+    const moves = await itemMoves(this.repo, path, !!sw?.kind).catch(e => { b.warnings.push(`moving parts: ${e.message}`); return null; });
+    const glb = b.write(await b.itemNode(path, sw, moves));
     for (const w of b.warnings) this.log(`  ${itemId}: ${w}`);
     return glb;
   }

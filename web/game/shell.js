@@ -4,6 +4,7 @@
 import {sheet} from './excel.js';
 import {parts, envLocations, ambientSh} from './sgb.js';
 import {GlbBuilder} from './build.js';
+import {itemMoves} from './move.js';
 
 // Apartment: the game's private room (interior 4 of each district: one floor, its own door and windows), which is also
 // the Free Company private chamber. MakePlace calls both "Apartment". (5 is the company workshop, 6 the apartment lobby.)
@@ -142,7 +143,8 @@ export async function shellParts(repo, save) {
 /** The house interior for a MakePlace save (houseSize + interiorFixture, door/window): {glb, log, warnings}. */
 export async function buildShell(repo, save, opts = {}) {
   const {list, data, lgb, district, fixtures} = await shellParts(repo, save), b = new ShellBuilder(repo, fixtures, opts), kids = [];
-  for (const {path, t, r, s} of list) kids.push(await b.nodeFor(path, t, r, s));
+  // (Some ceiling lamps turn.)
+  for (const {path, t, r, s} of list) kids.push(await b.movingNode(path.includes('/lmp/') ? await itemMoves(repo, path).catch(() => null) : null, path, t, r, s));
   const root = {name: 'shell', children: kids};
   // The level's environment probe: the game's ambient ("bounce") light for the interior.
   const envs = envLocations(data);

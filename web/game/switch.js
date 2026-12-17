@@ -13,7 +13,7 @@ const view = d => new DataView(d.buffer, d.byteOffset, d.byteLength);
 
 /** The instances of a scene file: [{at, type, id, path}]. Layer groups (offset, count in the header), their layers,
  *  their instances, each by offset. */
-function instances(d) {
+export function instances(d) {
   const v = view(d), i32 = o => v.getInt32(o, true), out = [];
   const str = o => TEXT.decode(d.subarray(o, d.indexOf(0, o)));
   for (let g = HEAD + i32(HEAD), n = i32(HEAD + 4); n-- > 0; g += 16) {
@@ -30,11 +30,11 @@ function instances(d) {
 }
 
 /** The timelines of a scene file: [{id, name, auto, loop, length (frames), steps: [[frame, order, instance id, command,
- *  words]]}]. An entry: id, name (from the entry), binders (offset, count; a slot and an instance id each), at +20 its TMLB
+ *  words, where in the file the curve is that it names (C013)]]}]. An entry: id, name (from the entry), binders (offset, count; a slot and an instance id each), at +20 its TMLB
  *  data, +32 whether it plays by itself, +33 whether it repeats. TMLB: items of four letters, size and id; TMDH (its
  *  length), TMAC (an actor: its binder slot and tracks), TMTR (a track: its commands), then the commands (C…: a time, then
  *  their own words). */
-function timelines(d) {
+export function timelines(d) {
   const v = view(d), n = d.length, out = [], tag = o => TEXT.decode(d.subarray(o, o + 4));
   const list = (at, count) => Array.from({length: count}, (_, i) => v.getUint16(at + i * 2, true));
   for (let p = 0; p + 36 <= n; p += 4) {
@@ -44,7 +44,7 @@ function timelines(d) {
     for (let i = 0; i < bc; i++) bound.set(v.getUint32(p + bo + i * 8, true), v.getUint32(p + bo + i * 8 + 4, true));
     for (let i = v.getUint32(tm + 8, true), o = tm + 12; i-- > 0 && o + 12 <= n; o += v.getUint32(o + 4, true)) items.set(v.getUint16(o + 8, true), o);
     for (const a of items.values()) {
-      if (tag(a) === 'TMDH') length = v.getUint16(a + 12, true);
+      if (tag(a) === 'TMDH') length = v.getUint16(a + 12, true) - v.getUint16(a + 10, true);
       if (tag(a) !== 'TMAC') continue;
       const who = bound.get(v.getUint16(a + 10, true));
       for (const t of list(a + 8 + v.getInt32(a + 20, true), v.getUint32(a + 24, true))) {
@@ -55,7 +55,7 @@ function timelines(d) {
           if (C === undefined) continue;
           const words = [];
           for (let q = C + 12, e = C + v.getUint32(C + 4, true); q + 4 <= e; q += 4) words.push(v.getUint32(q, true));
-          steps.push([v.getUint16(C + 10, true), steps.length, who, tag(C), words]);
+          steps.push([v.getUint16(C + 10, true), steps.length, who, tag(C), words, tag(C) === 'C013' ? items.get(words[2] & 0xFFFF) : undefined]);
         }
       }
     }
@@ -133,7 +133,7 @@ const plays = p => p.until && shows(p) ? [p.main, [...p.fire], p.until] : [p.mai
 const shows = p => p.type === EFFECT ? p.on && !!p.file && (p.main || p.fire.length > 0) : p.on;
 
 /** An item's switch, from its scene file and its script (`talk`): {kind: 'object' | 'meal' | null (no switch), on: which of
- *  the two states counts as on (a lamp's lit one, a meal's served one, else the one as placed), moves: it only moves something (not drawn here), parts: Map(key
+ *  the two states counts as on (a lamp's lit one, a meal's served one, else the one as placed), moves: it only moves something (move.js), parts: Map(key
  *  -> {on: [0 or 1 as placed, switched], glow: the same for a model's glow; an effect's plays: what it plays in each
  *  (plays()), every: a repeating timeline starts it again every so many frames})}. */
 export async function itemSwitch(repo, path, talk) {

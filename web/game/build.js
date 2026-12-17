@@ -6,7 +6,6 @@
 import {parseMdl, lodMeshes, meshArrays} from './mdl.js';
 import {parts, lights, obset, obsetOn, obsetParts, eulerToQuat} from './sgb.js';
 import {parseMtrl, decodeTex, blendedLayers, resize, shrink, K_LAYERS, V_LAYERS_MULTI, C_EMISSIVE_COLOR, C_EMISSIVE_COLOR1, C_UV_SCROLL} from './textures.js';
-const latin1 = new TextDecoder('latin1');
 
 const SKIP_SHADERS = new Set();
 // lightshaft.shpk's material constants (g_MaterialParameter; lightshaft.shpk's own table: cb0[0].xyz the shaft's length
@@ -428,7 +427,7 @@ export class GlbBuilder {
   }
 
   /** Game light -> KHR_lights_punctual node. Raw game values go in extras so the viewer can tune them. */
-  lightNode(L, show = null) {
+  lightNode(L, show = null, part = null) {
     const light = {type: 'point', color: L.color.map(c => r4(srgbToLinear(c))), intensity: L.intensity,
       extras: {game: {type: L.type, intensity: L.intensity, range: L.range, attenuation: L.attenuation, cone: L.cone, soft: L.soft,
         size: L.s.slice(0, 2).map(r4), specular: L.specular, objectShadows: L.objectShadows, charaShadows: L.charaShadows, ssao: L.ssao,
@@ -447,6 +446,7 @@ export class GlbBuilder {
       this.nodes.push({name: 'light', rotation: flip, ...extras, extensions: {KHR_lights_punctual: {light: this.lights.length - 1}}});
       node.children = [this.nodes.length - 1];
     } else Object.assign(node, {...extras, extensions: {KHR_lights_punctual: {light: this.lights.length - 1}}});
+    if (part) node.extras = {...node.extras, part};
     this.nodes.push(node);
     return this.nodes.length - 1;
   }
@@ -454,13 +454,24 @@ export class GlbBuilder {
   /** An item's scene file as a node. `sw`: what its switch does (switch.js), in the nodes' extras for the viewer: on the
    *  item `switch` {kind, on} if it has one; on a part that isn't always on `show`, on a model whose glow isn't `glow`,
    *  each [as placed, switched] (1 on, 0 off). A part that never is on is left out. */
-  async itemNode(path, sw) {
-    const n = await this.nodeFor(path, undefined, undefined, undefined, 0, false, sw?.parts);
-    if (sw?.kind && !sw.moves) this.nodes[n].extras = {...this.nodes[n].extras, switch: {kind: sw.kind, on: sw.on}};
+  async itemNode(path, sw, moves) {
+    const n = await this.movingNode(moves, path, undefined, undefined, undefined, 0, sw?.parts);
+    // (A switch that only moves something: touched is on. Such an item comes as placed, off; so does one that stands open then.)
+    // (The Factory Automatic Door is one, too, though other lamps light up on it: no state is the lit one.)
+    const kind = moves?.touched && (sw.moves || (sw.kind === 'object' && !sw.on)) ? 'moves' : sw?.moves ? null : sw?.kind;
+    if (kind) this.nodes[n].extras = {...this.nodes[n].extras, switch: {kind, on: kind === 'moves' ? 1 : sw.on, off: kind === 'moves' || (moves?.opens && sw.on === 1) || undefined}};
+    return n;
+  }
+  /** nodeFor for a scene in which something moves (`moves`: itemMoves(), or null): what does in `moves`, in its node's
+   *  extras, and on each part that is moved (or whose light or glow fades) its key there, `part`. */
+  async movingNode(moves, ...args) {
+    this.moving = moves?.parts;
+    const n = await this.nodeFor(...args).finally(() => { this.moving = null; });
+    if (moves) this.nodes[n].extras = {...this.nodes[n].extras, moves: {groups: moves.groups}};
     return n;
   }
   /** `sw`, `key`: the switch's parts and this one's place among them (itemNode). Null for a part that is never shown. */
-  async nodeFor(path, t = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], depth = 0, inDoor = false, sw = null, key = '', inst = null) {
+  async nodeFor(path, t = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], depth = 0, sw = null, key = '', inst = null) {
     const part = inst?.hours ? null : sw?.get(key);  // (what the time of day shows is on then)
     if (part && !part.on[0] && !part.on[1]) return null;
     const node = {name: path.slice(path.lastIndexOf('/') + 1), translation: [...t], rotation: eulerToQuat(...r), scale: [...s]};
@@ -468,6 +479,7 @@ export class GlbBuilder {
     if (part && part.on[0] !== part.on[1]) node.extras = {show: part.on};
     if (part?.glow && !inst?.glowTime && !(part.glow[0] && part.glow[1])) node.extras = {...node.extras, glow: part.glow};
     if (inst?.glowTime) node.extras = {...node.extras, glowTime: inst.glowTime};
+    if (key && this.moving?.has(key)) node.extras = {...node.extras, part: key};
     if (path.endsWith('.mdl')) {
       const mi = await this.mesh(path);
       if (mi !== null) node.mesh = mi;
@@ -477,11 +489,6 @@ export class GlbBuilder {
       node.extras = {...node.extras, fx: {path, plays: part?.plays ?? [[true, []], [true, []]], ...(part?.every ? {every: part.every} : {}), ...inst}};
     } else if (depth < 4) {
       const data = await this.repo.read(path), kids = [];
-      // Doors (partition doors and the like) play an open sound; their leaves are the extra models with a letter
-      // after the key (fun_b0_m0405a.mdl, or fun_b0_m0584_a.mdl on the Trick Bookshelf Partition), unturned. A leaf off the middle is placed at its hinge and swings; one
-      // in the middle slides (some doors keep their leaves in a group of their own). Marked in the node's extras for
-      // the viewer to animate.
-      const door = inDoor || latin1.decode(data).includes('_open.scd');
       // Windows, skylights and the house's doors glow by day only, many lamps and stalls by night only: their scene file
       // names an object set the game switches by time of day (bg.shpk multiplies each glow by the instance's emissive
       // power) and lists the models it is for. Its state at noon and at midnight (Fair Skies) goes in those models'
@@ -503,15 +510,12 @@ export class GlbBuilder {
           if (at(0x58) !== 1) inst.room = at(0x58);
           if (set?.shown.has(p.id)) inst.hours = hours; else if (!sw && !data[p.at + 0x40]) continue;
         }
-        const kid = await this.nodeFor(p.path, p.t, p.r, p.s, depth + 1, door, sw, `${key && key + '/'}${p.id}`, inst);
-        if (kid === null) continue;
-        if (door && /m\d{4}_?[a-z]\.mdl$/.test(p.path) && p.r.every(x => Math.abs(x) < 1e-3))
-          this.nodes[kid].extras = {...this.nodes[kid].extras, door: Math.hypot(p.t[0], p.t[2]) > 0.2 ? 'swing' : 'slide'};
-        kids.push(kid);
+        const kid = await this.nodeFor(p.path, p.t, p.r, p.s, depth + 1, sw, `${key && key + '/'}${p.id}`, inst);
+        if (kid !== null) kids.push(kid);
       }
       for (const L of lights(data)) {
-        const on = sw?.get(`${key && key + '/'}${L.id}`)?.on ?? [1, 1];
-        if (on[0] || on[1]) kids.push(this.lightNode(L, on[0] === on[1] ? null : on));
+        const at = `${key && key + '/'}${L.id}`, on = sw?.get(at)?.on ?? [1, 1];
+        if (on[0] || on[1]) kids.push(this.lightNode(L, on[0] === on[1] ? null : on, this.moving?.has(at) ? at : null));
       }
       if (kids.length) node.children = kids;
     }

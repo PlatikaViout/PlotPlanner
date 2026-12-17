@@ -200,10 +200,30 @@ These are layer files listing instanced objects. We don't parse the full layer s
   | C059 | fire trigger n (from 1) of the effect's own scheduler. What that does is in the effect: a `KILL` clip ends what plays, an emitter starts (the Everkeep Monitor's pictures, a puff as a lamp goes out) |
   | C019, C104 | show or hide a part, at once or fading; C019 on a group with its second byte set: all parts in the group with it, whatever they start as (Queen's Rest's figure) |
   | C109, C110 | a light's brightness, a model's glow: to full or none |
-  | C013, C018, C138 | move or turn a part, start or stop the group's own movement. Not drawn yet (92 items); the 18 items whose switch only moves something have none in the editor |
+  | C013, C018, C138 | move or turn a part, start or stop the group's own movement: below, "Moving parts" |
   | C082, C133, C160 | play or stop a timeline in a group within; C160 the one of slot n in all of them |
   | C084 | ends what a repeating timeline plays. An effect such a timeline starts or fires plays again with each round |
-- The builder plays both states through and writes what differs into the nodes' extras: `switch` on the item (`kind`, and which state is the lit or served one), `show` on a part that is off in one, `glow` on a model that doesn't glow in one, each `[as placed, switched]`, and in an effect's `fx` what it plays in each (`[its own start, the triggers, frames until it is hidden]`). The lit state is the one in which more glows, shines and plays. Where that is the same it is the one as placed: the Stone Vigil Beacon burns orange till it is touched, then blue. The editor shows an item lit or served unless its `properties.switch` is `"off"` (`properties.effect`, in older designs, hid the effect alone and isn't read any more) (the game's files start 43 lamps dark; what a freshly placed lamp does in game isn't checked).
+- The builder plays both states through and writes what differs into the nodes' extras: `switch` on the item (`kind`, and which state is the lit or served one), `show` on a part that is off in one, `glow` on a model that doesn't glow in one, each `[as placed, switched]`, and in an effect's `fx` what it plays in each (`[its own start, the triggers, frames until it is hidden]`). The lit state is the one in which more glows, shines and plays. Where that is the same it is the one as placed: the Stone Vigil Beacon burns orange till it is touched, then blue. Items whose switch only moves something (kind `moves`: the Crystarium Mechanical Till, the ships) are off as placed, and so are those a touch opens (the Icebox): `off` on their `switch` says so. The editor shows every other item lit or served unless its `properties.switch` is `"off"` (`properties.effect`, in older designs, hid the effect alone and isn't read any more) (the game's files start 43 lamps dark; what a freshly placed lamp does in game isn't checked).
+
+**Moving parts.** 154 items have parts that move (123 of them indoors, of which the editor moves 115), and 10 of the houses' ceiling lamps (the ceiling fans, some chandeliers). Read and played by `web/game/move.js`; worked out from the game's program, not compared with the running game. The game counts 30 frames a second of real time. Nothing is random but the size of some swings.
+- **Timelines** (above, "Switches") move parts with C013 and C018, by themselves (the auto byte) or when the item is touched.
+  - **C013**, 28 bytes: `u16` +10 its first frame, `u16` +12 its length, `i32` +20 the id of a `TMFC` item with the curves, `i32` +24 which of them count: 1 position, 2 rotation, 4 scale (without its bit a value stays as it is). The values are set, not added, in the part's own group. Rotations are in degrees, put together as z · y · x.
+  - **`TMFC`**: from +12 an `i32` offset to its curves and an `i32` count. A curve, 16 bytes: `u16` +4 its channel (the low 6 bits; 0–2 position, 3–5 rotation, 7–9 scale), `i32` +8 offset of its keys, `i32` +12 their number. A key, 24 bytes, the last 16 from +8: value at +12, slopes before and after at +16 and +20; +0 its type (0 a Hermite curve, else straight), +4 its frame, +8 1 / the distance to the next.
+  - **C018** sets position and rotation (radians) once. C082 starts a timeline in a group within, C133 stops one, and a repeating one that C084 ends plays its round to the end. What is stopped jumps to where its running commands would have ended.
+  - A part that a timeline has moved stays where it was left: touching an item twice need not bring every part back to the place in the file (the ships' propellers).
+- **Controllers.** From 0x14, the `i32` at 0x34 leads to the settings; their `i32` at +0x24 to a list, the `i32` at +0x28 is its length. An entry: `i32` type, `u8` +4 whether it counts at all (it always does). A group within starts them as its instance says: a spin if its `i32` at +0x40 is 1, a sway if its `i32` at +0x54 is 0; the item's own start at once. A group has one at most of types 1 to 5, and one of type 6. They name parts by one byte, the lowest of the instance's id. C138 in a timeline starts and stops them.
+
+  | Type | What it does | Fields |
+  |---|---|---|
+  | 1 | a door | `u8` leaves at +0x10, +0x11, +0x26, +0x27, `i32` +0x14 kind (0 swings, 1 slides aside, 2 up), `f32` +0x18 frames, +0x1C angle, +0x20 distance, `i32` +0x28 easing, +0x2C axis. The first and third leaf turn one way, the others the other way, whatever side you come from. Someone is near when a point 1 m above their feet is in the group's box of layer type 58 (its scale is half the box) |
+  | 2 | turns a part without end | `u8` +0x10 part, `i32` +0x14 axis, `f32` +0x18 frames a turn (its sign the direction), +0x1C frames to get up to speed, `u8` +0x20 an effect that turns along, if `u8` +0x21 is set |
+  | 4 | a clock | `u8` +0x10 hour hand, +0x11 minute hand: at rest both show 12. Eorzea time, the hour hand a step each minute |
+  | 5 | sways: moves, turns and scales parts, there and back | `i32` +0x10 offset of the parts' ids, +0x14 their number, +0x20, +0x24, +0x28 the timers for moving, turning and scaling: on, target, random share, frames a way, frames to come to rest, easing, and how it returns |
+  | 6 | colours that pulse | garden items, the Gold Saucer's machines, the Senor Sabotender Trophies: not drawn |
+- **Paths:** a group within (layer type 6) swims along the path (type 0x41) that its `u32` at +0x48 names: the fish of the Eastern Indoor Pond.
+- The builder writes what moves into the item's `extras.moves` and marks each part with its key (`extras.part`: the ids of the groups on the way, then its own). Only what an item needs is kept: up to 13 KB.
+- A lamp's light and glow fade as they are switched, as the timelines say (C109, C110: mostly a second).
+- Not played: what an item plays once when it is used (music boxes, the Ale Tap), and the games of the Gold Saucer's machines (what moves by itself on them does). Parts that C104 fades in or out (the Gourmet Supper, the Head of the Dreadwyrm) come and go at once.
 
 
 **Glow by time of day (`.obsb`).** Windows, skylights and the house's doors glow by day only (16 items), 72 items (stalls, garden lamps) by night only: their scene file names an object set (`bgcommon/env/obset/….obsb`) that the game switches by time of day and weather. Magic `OBSB`, `ENVS` at 12, the entry count at 0x1C, entries of 16 bytes from 0x24: u32 offset of the block (from the entry), u32 1, u32 weather id (2 = Fair Skies). A block: u32 offset of its key offsets (from the block), u32 key count, u32 property (29 = the glow). A key (its offset counts from the list of key offsets): f32 second of the day, u16, u8 on or off; the last key at or before the time counts. Which parts follow the set is in the scene file: each layer lists them (offset at +0x2C, count at +0x30), 12 bytes each: type, instance id, a byte for being there at all (only two effects of the Boundless Expanse Fountain), a byte for the glow. No light follows it. The builder puts the state at noon and at midnight in those models' `extras.glowTime` (`{day, night}`), for the editor's Day and Night.
@@ -234,13 +254,9 @@ These are layer files listing instanced objects. We don't parse the full layer s
 - Verified on all 1,736 indoor furniture files: 598 have a default stain.
 - This is how the game gets e.g. the Short Pillar Bookshelf's Russet Brown, while its material says white.
 
-**Doors (partition doors, the Swinging-door Counter, the Factory Automatic Door):**
-- Their sgb names an open and a close sound (`…_open.scd`, `…_close.scd`). That is how the builder tells a door.
-- The frame is the item's main model (`fun_b0_m{k}.mdl`). The leaves are the extra models with a letter after the key (`fun_b0_m0405a.mdl`; the Trick Bookshelf Partition writes `fun_b0_m0584_a.mdl`), placed unturned. Some doors keep theirs in a nested sgb (`fun_b0_m0974a.sgb`).
-- A leaf placed off the middle (e.g. x = −0.741) has its origin at the hinge and swings. One placed in the middle slides aside.
-- A swinging leaf placed in front of or behind its frame (|z| > 0.2, e.g. the Trick Bookshelf Partition's halves at z = 0.38) only swings out that way; others swing away from the player.
-- Small extra models (indicator lamps on the Factory door) are not leaves: the viewer only moves parts at least 1 m tall and 0.3 m wide.
-- The game's own open trigger and motion are in the file too (a type-57/58 box of about 1 × 1.5 × 1.2 m, an action block with 1000, 150, 0.5, …), not decoded. The viewer opens a door 90° (or by its width) over 0.5 s when the player is within about 1.8 m across and 1.6 m in front or behind, away from the player.
+**Doors (partition doors, the Swinging-door Counter, the Trick Bookshelf Partition):**
+- A door is a controller of type 1 in its scene file (above, "Moving parts"): it opens as a character comes near, all the way, and shuts behind them. 19 items have one. It names its leaves; the frame is the item's main model.
+- The Factory Automatic Door and the Gaol Partition Door have none: timelines open them when they are touched, like any switch.
 - The house shell's own doors (e.g. `sgho_w1i0_0a_door1.sgb`, the entrance `…_ci_dor….sgb`) are single static models with no sounds: they don't open in game either.
 
 **Collision** (`collision.js`): what a character walks on and bumps into is not the model but a shape of its own, named by the BG model instance (type 1), in furniture scenes and house levels alike:
@@ -260,7 +276,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - 0x2000 stops characters. A house's floors have 0x17000, its walls 0x107000, furniture mostly 0x2000, the districts' own windows 0x5000 (no 0x2000: they don't stop anyone; those of most exterior wall sets and private rooms do).
   - 0x800 is a water surface (bathtubs, ponds, fountains, the sea): waded through, with a floor of its own under it.
   - 0x4000 is what the game's mouse raycasts ask for (FFXIVClientStructs), 0x1000 probably the camera; we use neither. 0x400 isn't known.
-- A door's leaves have none (kind 0). What closes a doorway is a box in the scene (layer type 57, material 0x2400), which we don't read: doors open as you come.
+- A door's leaves have none (kind 0). What closes a doorway is a box in the scene (layer type 57, material 0x2400), which we don't read: you walk through a shut Gaol Partition Door, and the others open as you come.
 
 ## 6. MDL (model), after rebuilding
 
@@ -433,7 +449,7 @@ Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor cop
 - Light shafts: drawn by day with the game's bending, facing and dust drift, added after the tone curve as the game's (section 7, `lightshaft.shpk`), with one fitted strength (1.3: the two shots near noon ask for 1.48 and 1.13; other times of day not compared). The beam's colour is the material's alone (the game's comes out a little warmer).
 - The global `.envb` (time of day) isn't used.
 - Glare: one Gaussian (sigma 0.83% of the picture's height, strength 3 × the glare weight), fitted to three noon shots of window glass, not the game's chain of sizes and threshold. Window glass by day also glows 1.5× its material and gets an even light in the window light's colour. That is fitted too: the game's G-buffer holds the glow at 1×, and what lights the glass in game is not known (its window light skips what lies behind the light's plane, and the glass is 4 cm behind it). Glare on and off in the game's settings looked the same. Lamps glare too, by their weight, unchecked against the game apart from the six reference shots (slightly better: the front door's ΔE 1.96 → 1.86).
-- Effects (section 13): the sun's shadow on the two lit ones, the smoothing of a trail of points and weapon trails aren't drawn. Parts that a timeline moves (92 items: section 5, Switches) stand still.
+- Effects (section 13): the sun's shadow on the two lit ones, the smoothing of a trail of points and weapon trails aren't drawn. Colours that pulse and what plays once when an item is used: section 5, Moving parts.
 
 ## 11. After a game patch
 

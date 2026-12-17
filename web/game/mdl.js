@@ -88,6 +88,15 @@ export function parseMdl(data) {
   return {lods, meshes, materials, radius, bones, boneTables, attributes, shapes, flags1};
 }
 
+/** The first bounding box of a model, {min, max}: the runtime part of the file ends with four boxes of 32 bytes, one for
+ *  each bone and one for each part of a piece of furniture. */
+export function mdlBox(data) {
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength), names = 0x44 + v.getUint16(12, true) * 136, hdr = names + 8 + v.getUint32(names + 4, true);
+  const at = 0x44 + v.getUint32(4, true) + v.getUint32(8, true) - 32 * (4 + v.getUint16(hdr + 12, true) + v.getUint16(hdr + 36, true));
+  const three = o => [0, 4, 8].map(k => v.getFloat32(o + k, true));
+  return {min: three(at), max: three(at + 16)};
+}
+
 const VISIBLE_EXTRA = ['water', 'glass', 'materialChange', 'crestChange'];
 /** Indices of the visible meshes of a LOD: the main range plus glass/material-change/crest meshes, and with `shafts`
  *  its light shafts (a window's beams of daylight, lightshaft.shpk). */

@@ -57,8 +57,8 @@ cached in the browser for that game version; after a game patch the cache starts
 - **Switches.** Lamps, trophies and the other items you can touch in game switch on and off, with their light, glow,
   effect and movement: an icebox opens, a propeller starts to turn. Meals can be served or eaten.
 - **Placing like in game.** Move items with arrows and turn them with a ring, snap to the house's grid, and settle
-  items onto the floor or flat against a wall as MakePlace does. Items on a table move with it. Exact positions can be
-  typed in. Undo, redo, duplicate.
+  items onto the floor, from as far up as in the game, or flat against a wall. Items on a table move with the table.
+  Exact positions can be typed in. Undo, redo, duplicate.
 - **Walk through the house.** Walk mode, first or third person as a Miqo'te or an Au Ra built from the game, or as
   [your own character](#your-own-character), with the game's Standard or Legacy movement, autorun, gravity and doors
   that open as you come near. You bump into what stops you in the game, stairs are as smooth as there, and banners let
@@ -158,7 +158,7 @@ furniture and houses into glTF models, in web workers. The editor itself (`web/i
 
 - `client.js`, `worker.js`, `folder.js`: talking to the workers, caching, and the game folder as the browser hands it over.
 - `library.js`, `build.js`, `shell.js`, `encode.js`: what the editor asks for, the glTF builder, the house interior, image encoding.
-- `collision.js`: what a character walks on and bumps into, the game's own shapes.
+- `collision.js`: what a character walks on and bumps into, the game's own shapes, and from how far an item settles.
 - `chara.js`, `appearance.js`, `havok.js`, `gear.js`, `dye.js`: the characters (body, face, hair, gear, skeleton and
   animations) and the minions, appearance settings, the gear there is and what worn pieces hide, and dyes.
 - `sqpack.js`, `excel.js`, `mdl.js`, `sgb.js`, `avfx.js`, `textures.js`: game file formats.
@@ -183,8 +183,7 @@ Licensed under the [GNU General Public License v3.0 or later](LICENSE).
   [FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) (MIT), the game's "AMD FSR".
 - The Havok skeleton and animation readers (`web/game/havok.js`) are based on [physis](https://github.com/redstrate/Physis)'
   Havok code (Inseok Lee, MIT) and [HavokLib](https://github.com/PredatorCZ/HavokLib)'s spline decoder (Lukas Cone, GPL-3.0-or-later).
-- [MakePlace](https://makeplace.app/), whose save format this editor reads and writes. `web/minfloat.json` holds
-  MakePlace's minimum float heights for a few dozen items.
+- [MakePlace](https://makeplace.app/), whose save format this editor reads and writes.
 
 ## Disclaimer
 

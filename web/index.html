@@ -205,7 +205,7 @@ canvas{display:block}
   <button id="tMove" class="btn btn-tool on" title="Move mode: drag the arrows to move the selected item (G)"><i class="fa-solid fa-up-down-left-right"></i><span class="lbl">Move</span></button>
   <button id="tRot" class="btn btn-tool" title="Rotate mode: drag the ring to turn the selected item (R)"><i class="fa-solid fa-rotate"></i><span class="lbl">Rotate</span></button><span class="tsep align-self-center mx-1"></span>
   <button id="snap" class="btn btn-tool" title="Snap on or off: move in 10 cm steps and turn in 15° steps on the house grid (X)"><i class="fa-solid fa-border-all"></i><span class="lbl">Snap</span></button>
-  <button id="float" class="btn btn-tool" title="Settle on or off: items let go close to the floor or a wall settle onto it, as in MakePlace (H)"><i class="fa-solid fa-arrows-down-to-line"></i><span class="lbl">Settle</span></button></span>
+  <button id="float" class="btn btn-tool" title="Settle on or off: let go near the floor, an item drops onto the floor, from as far up as in the game; near a wall, a wall item goes flat against the wall (H)"><i class="fa-solid fa-arrows-down-to-line"></i><span class="lbl">Settle</span></button></span>
   <span class="tsep"></span>
   <button id="walk" class="btn btn-tool" title="Walk mode: walk around the house with gravity (F)"><i class="fa-solid fa-person-walking"></i><span class="lbl">Walk</span></button>
   <button id="lit" class="btn btn-tool" title="In-game lighting on or off (L)"><i class="fa-regular fa-lightbulb"></i><span class="lbl">Lighting</span></button>
@@ -3704,8 +3704,7 @@ function showIcon(img) {
 let catalog = null;  // itemId -> {name, category, defaultColor}
 let catalogList = [];  // indoor housing items, by name: the Catalog tab
 let stainList = [];    // the game's dyes (Stain sheet): {id, name, color}
-let minFloatOverride = new Map();  // itemId -> metres, MakePlace's exceptions to the default (minfloat.json)
-/** The item list (the game's catalog and the floating items' list): read once, every caller waiting for the same. */
+/** The item list (the game's catalog): read once, every caller waiting for the same. */
 let catalogJob = null;
 function loadCatalog() {
   if (!catalogJob) {
@@ -3715,8 +3714,7 @@ function loadCatalog() {
   return catalogJob;
 }
 async function loadCatalogNow() {
-  const [c, mf] = await Promise.all([game.catalog(), fetch('minfloat.json').then(r => r.json())]);
-  minFloatOverride = new Map(Object.entries(mf.items).map(([k, v]) => [+k, v]));
+  const c = await game.catalog();
   const stains = new Map(c.stains.map(s => [s.id, s.color]));
   catalog = new Map(c.furniture.map(f => [f.item, {name: f.name, category: f.category, icon: f.icon, defaultColor: f.defaultStain ? stains.get(f.defaultStain) : null}]));
   stainList = c.stains.filter(s => s.id); buildDyePalette();
@@ -3726,21 +3724,21 @@ async function loadCatalogNow() {
 function saveItems(list) { return (list || []).flatMap(x => [x, ...saveItems(x.attachments)]); }
 const modelKey = x => `${x.itemId}-${x.properties?.material?.itemId || 0}`;
 
-// MakePlace's minimum float height: when a floor item is let go within this distance of the floor above or below
-// its base, it drops (or rises) onto the floor; further away it may float. The distance is half the shorter
-// horizontal side of the model's bounds, except for a few dozen items MakePlace sets by hand (minfloat.json).
-// MakePlace gives it to items it tags FloorSnap, which are, nearly one for one, the game's furnishings, tables
-// and rugs (HousingFurniture categories 12, 13, 16).
+// The float distance: the game puts a floor item (HousingFurniture categories 12, 13, 16: furnishings, tables and rugs)
+// onto the floor if that is within this distance above or below the item's base, whenever the house has loaded and when
+// its housing menu closes; further away the item floats. Here that happens as the item is let go. The distance is in
+// the item's files (settleReach in game/collision.js; it comes with the collision, itemBody). One floor item, the
+// Blunderville Hammer, has none there: half the shorter side of all you see of it, then.
 const FLOOR_SNAP = new Set([12, 13, 16]);
-// Wall-mounted items (category 15, MakePlace's WallSnap) settle onto walls instead: see wallTarget().
+// Wall-mounted items (category 15) settle onto walls instead: see wallTarget().
 const WALL_SNAP = 15;
-function minFloatOf(p) {
-  if (p.userData.minFloat === undefined) {
-    p.updateMatrixWorld(true);
-    const s = new THREE.Box3().setFromObject(p).getSize(new THREE.Vector3());
-    p.userData.minFloat = Math.min(s.x, s.z) / 2;
-  }
-  return p.userData.minFloat;
+function floatDistance(o) {
+  if (!o.userData.floorSnap) return 0;
+  const body = itemBody(o.userData.id);
+  if (body.settle || !body.done) return body.settle;
+  const box = new THREE.Box3(), inv = o.matrixWorld.clone().invert(), m = new THREE.Matrix4();
+  o.traverse(x => { if (x.isMesh && !x.userData.shaft) { x.geometry.computeBoundingBox(); box.union(_aoBox.copy(x.geometry.boundingBox).applyMatrix4(m.multiplyMatrices(inv, x.matrixWorld))); } });
+  return body.settle = box.isEmpty() ? 0 : Math.min(box.max.x - box.min.x, box.max.z - box.min.z) / 2;
 }
 
 /** A placed copy of a model for one save entry: transform, dye, lights and glow. */
@@ -3750,8 +3748,8 @@ function makeItem(p, x) {
   o.scale.set(t.scale[0], t.scale[2], t.scale[1]);
   const color = x.properties?.color;
   const info = catalog.get(x.itemId);
-  o.userData = {isItem: true, id: x.itemId, name: x.name || info?.name, color, minFloat: minFloatOverride.get(x.itemId) ?? (FLOOR_SNAP.has(info?.category) ? minFloatOf(p) : 0),
-                wallSnap: info?.category === WALL_SNAP};
+  o.userData = {isItem: true, id: x.itemId, name: x.name || info?.name, color,
+                floorSnap: FLOOR_SNAP.has(info?.category), wallSnap: info?.category === WALL_SNAP};
   const hex = color ? color.slice(0, 6) : catalog.get(x.itemId)?.defaultColor;  // dye, else the default stain
   applyDye(o, hex ? new THREE.Color('#' + hex) : null);
   o.traverse(l => l.isLight && setupGameLight(l, false));
@@ -3764,7 +3762,7 @@ function makeItem(p, x) {
 const root = new THREE.Group(); scene.add(root);
 let shell = null, objs = [], colliders = [], openSeq = 0;
 let listShown = [];  // what the list on the right shows: catalog entries or placed items
-const floorMeshes = new Set();  // the shell's floors and stairs: what floor items settle onto
+const floorMeshes = new Set();  // the shell's floors and stairs as you see them (settleTarget, wallMeshes)
 /** Floors (`…_fl_…`) and stairs (`slp`, `ter`) of the house shell, by model name. */
 function isFloorPart(m) {
   for (let o = m; o; o = o.parent) if (/_fl_|_slp\d|_ter\d|stair/i.test(o.name)) return true;
@@ -4139,13 +4137,16 @@ const shellBody = new WeakMap();  // the house shell -> what readBody gives
 const solids = new Map();  // item or shell -> its walking collision, like an entry of `colliders`; null: nothing there; undefined: unknown
 let walkList = null, cameraLists = null;
 /** Read the collision of an item (its id) or a house (what game.shell takes): {ready, a promise; done; shape: its
- *  geometry, null: nothing there, undefined: couldn't be read}. */
+ *  geometry, null: nothing there, undefined: couldn't be read; settle: an item's float distance (floatDistance), 0 until
+ *  it is read}. */
 function readBody(of) {
-  const body = {done: false, shape: undefined};
+  const body = {done: false, shape: undefined, settle: 0};
   body.ready = game.collision(of).then(b => {
     if (!b) return;
-    if (!b.byteLength) { body.shape = null; return; }
-    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(b), 3));
+    let tris = new Float32Array(b);
+    if (typeof of === 'number') { body.settle = tris[0]; tris = tris.subarray(1); }
+    if (!tris.length) { body.shape = null; return; }
+    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(tris, 3));
     g.computeBoundingBox(); g.computeBoundsTree(); body.shape = g;
   }).catch(e => console.warn('collision', of, e)).then(() => { body.done = true; });
   return body;
@@ -5598,7 +5599,9 @@ function untint() {
 }
 function showSettle() {
   if (!sel) return untint();
-  if (!floatOn || !(sel.userData.minFloat || sel.userData.wallSnap)) return tint(sel, TINT_SEL);
+  const body = itemBody(sel.userData.id);
+  if (!body.done) { const o = sel; body.ready.then(() => { if (sel === o) showSettle(); }); }  // (its float distance isn't read yet)
+  if (!floatOn || !(floatDistance(sel) || sel.userData.wallSnap)) return tint(sel, TINT_SEL);
   let moves;
   if (sel.userData.wallSnap) {
     const t = wallTarget(sel);
@@ -5645,22 +5648,28 @@ function restore(snap) {
   for (const [x, p, q] of snap) { x.position.copy(p); x.quaternion.copy(q); dirty.add(x); refreshColliders(x); }
 }
 
-// While dragging, attachments keep their place relative to the item, and floor items settle onto a surface within
-// their minimum float height (see FLOOR_SNAP), as MakePlace does when an item is let go.
+// While dragging, attachments keep their place relative to the item; let go, floor items settle onto a floor within
+// their float distance (see FLOOR_SNAP).
 let dragState = null, floatOn = localStorage.getItem('minFloat') !== '0';
 function toggleFloat() { floatOn = !floatOn; localStorage.setItem('minFloat', floatOn ? '1' : '0'); $('float').classList.toggle('on', floatOn); showSettle(); }
 $('float').onclick = e => { e.currentTarget.blur(); toggleFloat(); };
 $('float').classList.toggle('on', floatOn);
-/** Where a floor item would settle: the house floor (or stairs) within its minimum float height, first one it's
- *  sunk into, else one below; null if it would float. As in MakePlace, only the floor counts, never furniture. */
+/** Where a floor item would settle: the highest place to stand of the house between its float distance above its base and
+ *  as far below; null if it would float. As in the game the house's collision counts (stairs are ramps), from above
+ *  only (never the underside of a floor), and never furniture. */
 function settleTarget(o) {
-  const h = o.userData.minFloat;
+  const h = floatDistance(o), house = solids.get(shell);
   if (!h) return null;
   const p = o.getWorldPosition(new THREE.Vector3());
-  const hit = castFirst(p.clone().setY(p.y + h), DOWN, h, 0, null, floorMeshes) || castFirst(p, DOWN, h, 0, null, floorMeshes);
-  if (!hit) return null;
-  p.y = Math.round(hit.point.y * 100) / 100;  // MakePlace rounds the height to whole centimetres
-  return p;
+  let y;
+  if (house) {
+    _lr.origin.set(p.x, p.y + h, p.z); _lr.direction.copy(DOWN); _lr.applyMatrix4(house.inv);
+    for (const hit of house.m.geometry.boundsTree.raycast(_lr, THREE.FrontSide)) {
+      const at = hit.point.applyMatrix4(house.m.matrixWorld).y;
+      if (at >= p.y - h && !(at <= y)) y = at;
+    }
+  } else y = castFirst(p.clone().setY(p.y + h), DOWN, 2 * h, 0, null, floorMeshes)?.point.y;  // (its collision couldn't be read)
+  return y === undefined ? null : p.setY(y);
 }
 // Wall-mounted items: their model's origin is the middle of their back, and they face +Z. Let go with a wall less
 // than WALL_REACH behind their back, facing within WALL_ANGLE of straight out of it, they turn to face straight
@@ -5706,8 +5715,8 @@ function settle(o) {
     o.quaternion.copy(o.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(t.quat));
     return;
   }
-  const p = settleTarget(o);
-  if (p) o.position.copy(o.parent.worldToLocal(p));
+  const p = settleTarget(o);  // (on it already but for the last digits: no change to undo)
+  if (p && Math.abs(p.y - o.getWorldPosition(new THREE.Vector3()).y) > 1e-4) o.position.copy(o.parent.worldToLocal(p));
 }
 
 /** Snap to the house's own grid, not steps from where the item started: positions to whole 10 cm on the
@@ -6109,6 +6118,7 @@ async function placeNew(f, dye) {
     const entry = {transform: {location: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1]}, properties: dye ? {color: dyeValue(dye)} : {}, attachments: [], name: f.name, itemId: f.item};
     const p = await proto(modelKey(entry));
     if (!p) { $('pick').textContent = `Couldn't build ${f.name}.`; return; }
+    await itemBody(f.item).ready;  // (its float distance, to settle it by)
     const o = makeItem(p, entry);
     const list = cur.save.interiorFurniture ??= [];
     meta.set(o, {entry, list, parent: null, attached: []});

@@ -3,6 +3,8 @@
 // cylinder, or nothing (banners, lamps on the wall: walked through).
 
 import {parts, furnitureSgb, eulerToQuat} from './sgb.js';
+import {instances} from './switch.js';
+import {mdlBox} from './mdl.js';
 import {shellParts} from './shell.js';
 
 const latin1 = new TextDecoder('latin1');
@@ -78,13 +80,27 @@ async function addGroup(repo, path, place, out, depth) {
   for (const part of parts(data)) await addPart(repo, data, part, place, out, depth);
 }
 
-/** An item's, in its own space: a Float32Array of triangles, nine numbers each (empty: nothing in the way). */
+/** How far from the floor an item is still pulled onto it (docs/FORMATS.md, "Float distance"): the radius of the sphere
+ *  its scene file holds for that (instance type 75: its scale), else half the shorter horizontal side of its first
+ *  model's box. 0 if it has neither. */
+export async function settleReach(repo, modelKey, outdoor) {
+  const data = await repo.read(furnitureSgb(modelKey, outdoor)), v = view(data), list = instances(data);
+  const part = list.find(x => x.type === 75) ?? list.find(x => x.type === 1);
+  if (!part) return 0;
+  const sx = Math.abs(v.getFloat32(part.at + 36, true)), sz = Math.abs(v.getFloat32(part.at + 44, true));
+  if (part.type === 75) return Math.min(sx, sz);
+  const {min, max} = mdlBox(await repo.read(part.path));
+  return Math.min((max[0] - min[0]) * sx, (max[2] - min[2]) * sz) / 2;
+}
+
+/** An item's, in its own space: a Float32Array, its settleReach first, then triangles, nine numbers each (none: nothing
+ *  in the way). */
 export async function itemCollision(repo, modelKey, outdoor) {
-  const out = [];
+  const out = [await settleReach(repo, modelKey, outdoor).catch(() => 0)];
   await addGroup(repo, furnitureSgb(modelKey, outdoor), here, out, 0);
   return new Float32Array(out);
 }
-/** A house's (see buildShell), the same way. */
+/** A house's (see buildShell): its triangles alone. */
 export async function shellCollision(repo, save) {
   const {data, list} = await shellParts(repo, save), out = [];
   for (const part of list) await addPart(repo, data, part, here, out, 0);

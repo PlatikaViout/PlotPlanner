@@ -315,6 +315,7 @@ These are layer files listing instanced objects. We don't parse the full layer s
   | 17 | ubyte8 (eight bone weights or indices; face models) |
 
 - Indices are u16 at `indexOffset + startIndex*2`.
+- **Bounding boxes** (32 bytes each: min xyzw, max xyzw) end the runtime block, at 0x44 + stack size (u32 at 4) + runtime size (u32 at 8): four of the model (the first is the one the float distance takes, section 9), one for each bone (model header +12, u16), then N more (+36, u16; pieces of furniture).
 
 ## 7. MTRL (material)
 
@@ -419,24 +420,21 @@ These are layer files listing instanced objects. We don't parse the full layer s
   - Scale: `(sx, sz, sy)`.
 - Game files (lgb/sgb) are already Y-up.
 
-### Minimum float height (how MakePlace settles floor items)
+### Float distance (which floor items settle, and how far)
 
-Read from MakePlace's exe and packages (UE 5.3, IoStore + Oodle). The editor copies the rule. `web/minfloat.json` is the only data taken from MakePlace.
-- **When it applies:** when a FloorSnap-tagged item is let go (setting `useMinFloatDistance`, on by default).
-- **Traces:** MakePlace traces the "Floor" channel (`ECC_GameTraceChannel2`):
-  - first down from base + h to the base,
-  - then down from the base to base − h.
-  - On a hit, the item's base moves to the hit point, with the height rounded to a whole centimetre. Otherwise it stays where it is, free to float.
-- **What blocks the Floor channel:** only house fixtures of type Floor, DistrictFixture, DistrictFloor and Stairs. Other furniture never catches the trace. In the shell those are the `*_fl_*` floor models and the `slp`/`ter` stair models.
-- **h:**
-  - By default, half the shorter horizontal side of the model's bounding box.
-  - MakePlace overrides it for 53 items, in `ItemData` `Properties.FloatHeightOverride` and per-item `Config` `MinFloatHeight`. These are in `web/minfloat.json`, in metres.
-- **FloorSnap:** MakePlace's FloorSnap tag lives in its own item table. It lines up with game categories:
-  - FloorSnap: 607 of its 660 items are HousingFurniture categories 12, 13 and 16 (furnishings, tables, rugs), which have 715 items in all.
-  - Neither tag: tabletop items (14) almost never have one.
-  - WallSnap: wall-mounted items (15).
-  - The editor uses the categories.
-- **Check:** with this rule, 2 of 251 floor items in a large save would move when let go in place (1 cm rounding), and 0 of 146 in another.
+The game's own rule, read from its code (exe of 2026.11.25; the addresses are RVAs) and not yet tried in the running game. It gives the height players measured for 526 of the 547 items of a public list.
+- **When:** for every item as the house has loaded and as the housing menu closes (pass 0x72FA90), not while it is being placed. The editor does it to the item let go, with Settle on.
+- **Which:** HousingFurniture categories 12, 13 and 16 (furnishings, tables, rugs).
+- **How** (0x7302E0): one ray straight down from h above the item's origin to h below. The first surface hit that faces up takes the item, to the very height of the hit; with none, the item floats where it is. Only the house's collision counts (`collision.js`: stairs are ramps), never furniture.
+- **h**, the float distance (0x730FB0), is in the item's scene file:
+  1. its first direct child of type 75 (a sphere for casting): the smaller of its x and z scale (+36, +44), in metres. Its place doesn't matter.
+  2. else its first direct child of type 1 (a model): half the shorter horizontal side of the model's first bounding box (section 6) × that child's x and z scale.
+  3. else half the shorter side of the box round all of it: six items, of which only the Blunderville Hammer is a floor item.
+- **Not as in the game:**
+  - Only the item let go settles. A height typed in, items as a save has them and items moved along with another stay in the editor, where the game would put them on the floor if it is within their float distance.
+  - Wall-mounted items (15): the game looks along the item's own Z from 1 m in front to 1 m behind, for collision of the wall material (0x100000), and keeps the turn (0x730460). The editor reaches 0.3 m back and turns the item flat against the wall.
+  - Tabletop items (14) settle onto tables and floors in the game, when newly placed or moved, and yard items onto the ground. The editor leaves both where they are.
+- **MakePlace** settles nearly the same items (those it tags FloorSnap: 660, of which 607 are among the 715 of these categories), rounds the height to a centimetre and takes h from the box of the whole model, but for 53 items with a number of its own. For 69 of 714 items that is over 1 cm off the game's (Riviera Bathtub 1.44 m, the game 2.07; Bearskin Rug 3.14 m, the game 1).
 
 **Effects:** section 13.
 

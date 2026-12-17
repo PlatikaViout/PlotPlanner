@@ -56,7 +56,8 @@ export class GameClient {
   /** ArrayBuffer (.glb) of the house interior for {houseSize, interiorFixture, exteriorFixture}. */
   shell(spec) { return this.call('shell', spec); }
   /** ArrayBuffer of floats, nine to a triangle (none: nothing in the way), or null if it isn't a housing item: what a
-   *  character walks on and bumps into, of an item (its id) or a house (what shell() takes). See collision.js. */
+   *  character walks on and bumps into, of an item (its id) or a house (what shell() takes). An item's begins with one
+   *  more float, from how far it settles onto the floor. See collision.js. */
   collision(of) { return this.call('collision', of); }
   /** An effect's file (.avfx), and a texture of one's as {width, height, data: RGBA}: see fx.js. */
   effect(path) { return this.call('effect', path); }

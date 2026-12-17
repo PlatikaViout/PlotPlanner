@@ -153,7 +153,8 @@ press, relative to the camera)
 
 `web/game/` reads the game's archives (SqPack), sheets, models, materials and textures in JavaScript and turns
 furniture and houses into glTF models, in web workers. The editor itself (`web/index.html`) uses
-[three.js](https://threejs.org/). Together (`web/together.js`) connects the browsers directly with WebRTC, through
+[three.js](https://threejs.org/), and draws the plain pieces of a house together (`web/batch.js`), so that full houses
+stay fast. Together (`web/together.js`) connects the browsers directly with WebRTC, through
 [PeerJS](https://peerjs.com/).
 
 - `client.js`, `worker.js`, `folder.js`: talking to the workers, caching, and the game folder as the browser hands it over.

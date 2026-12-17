@@ -849,9 +849,9 @@ void main() {
 // frame's dispatch list, bound with the GTAO constants. [0] = 0, 0, 1, 0, the first two a pixel offset for the last
 // frame's depth, unused here; [1] = 0.99, 1, 0.75, 6.
 // Here: the depth is compared where the camera's move puts the surface (the game compares raw depths, so backing away
-// fast loses the history there), and both ways: what moves by itself (a character, a piece being dragged) is
-// reprojected as if it stood still, onto what was behind it last frame, and the game's one-sided test (with its
-// velocity buffer, the same surface) would let that through.
+// fast loses the history there), and both ways: a piece being dragged is reprojected as if it stood still, onto what
+// was behind it last frame, and the game's one-sided test (with its velocity buffer, the same surface) would let that
+// through. Characters and what moves without end (movers.endless) have a velocity buffer here too.
 const GAME_GTAO_TEMPORAL_FRAG = /* glsl */`
 uniform highp sampler2D tCur, tHist, tDepth;  // this frame's denoised AO (red); the last result (AO, confidence, depth); the depth
 uniform float cameraNear, cameraFar;
@@ -863,6 +863,8 @@ uniform vec4 capRect;    // the part of the picture (0-1: x, y the low corner, z
 uniform vec4 moved;      // where something in view changed this frame (CutAO.sceneChanged), likewise: there the history is held
                          // to this frame's neighbourhood as tightly as where the camera moves fast (the moving gamma), so
                          // a dragged item's shade doesn't trail behind it (the game: its velocity buffer lowers velW there)
+uniform highp sampler2D tVel;  // where what moves by itself was at the last step (CutAO.drawVelocity; the game's velocity buffer)
+uniform bool useVel;           // there is any
 #include <packing>
 float curAt( ivec2 p ) { return texelFetch( tCur, clamp( p, ivec2( 0 ), textureSize( tCur, 0 ) - 1 ), 0 ).r; }
 vec4 fresh( ivec2 c, float cur, float z ) {
@@ -881,11 +883,27 @@ void main() {
 	// about a metre away failed it: the history was thrown away each step and the AO was one step's noise, still or not).
 	vec4 p = reproject * ( vec4( uv * 2.0 - 1.0, raw * 2.0 - 1.0, 1.0 ) * z );
 	vec2 prevUV = p.xy / p.w * 0.5 + 0.5;
+	vec4 vel = useVel ? texelFetch( tVel, c, 0 ) : vec4( 0.0 );
+	if ( vel.z > 0.0 ) { prevUV = uv + vel.xy; p.w = vel.z; }
 	float velW = max( 1.0 - length( ( prevUV - uv ) * size ) / 256.0, 0.0 );
 	bool inside = all( greaterThanEqual( prevUV, vec2( 0.0 ) ) ) && all( lessThan( prevUV, vec2( 1.0 ) ) );
 	float hz = inside ? texelFetch( tHist, ivec2( prevUV * size ), 0 ).z : 0.0;  // the depth there, unfiltered (the game's gather)
 	if ( ! inside || velW <= 0.0 || abs( 0.1 / p.w - 0.1 / hz ) > 0.001 ) { gl_FragColor = fresh( c, cur, z ); return; }
 	vec2 h = texture2D( tHist, prevUV ).xy;  // AO and confidence, filtered
+	if ( vel.z > 0.0 ) {
+		// A body's outline moves over the pixels without end, a hundredth of one a frame: filtered, what lies beside and
+		// behind it would seep in with every step. So only what was at its own depth counts. And at most 0.93 of the last
+		// result is kept (about 14 steps): at the 0.99 of what stands still her shade came two seconds after her.
+		vec2 q = prevUV * size - 0.5, f = fract( q );
+		vec3 own = vec3( 0.0 );
+		for ( int k = 0; k < 4; k ++ ) {
+			ivec2 o = ivec2( k & 1, k >> 1 );
+			vec3 a = texelFetch( tHist, clamp( ivec2( floor( q ) ) + o, ivec2( 0 ), ivec2( size ) - 1 ), 0 ).xyz;
+			if ( abs( a.z - p.w ) < 0.01 + 0.01 * p.w ) own += vec3( a.xy, 1.0 ) * ( o.x == 1 ? f.x : 1.0 - f.x ) * ( o.y == 1 ? f.y : 1.0 - f.y );
+		}
+		if ( own.z > 0.001 ) h = own.xy / own.z;
+		h.y = min( h.y, 0.93 );
+	}
 	bool inMoved = all( greaterThanEqual( uv, moved.xy ) ) && all( lessThanEqual( uv, moved.zw ) );
 	bool inCap = all( greaterThanEqual( uv, capRect.xy ) ) && all( lessThanEqual( uv, capRect.zw ) );
 	float g = inMoved ? blend.z : mix( blend.z, blend.w, velW * velW ), sum = 0.0, sum2 = 0.0;
@@ -894,6 +912,43 @@ void main() {
 	float hc = min( m + g * sig, max( m - g * sig, h.x ) );
 	float conf = velW * min( h.y, inCap ? confCap : 1.0 ), w = conf > 0.0 ? clamp( pow( conf * blend.x, blend.y ), 0.0, 1.0 ) : 0.0;
 	gl_FragColor = vec4( mix( cur, hc, w ), clamp( 1.0 / ( 2.0 - conf ), 0.0, 1.0 ), z, 1.0 );
+}`;
+// The velocity of what moves by itself (the game's velocity buffer): a character who breathes, a mobile that turns. Each
+// pixel of it: how far from here it was in the picture at the last step (0-1), and its depth then (metres; 0: nothing
+// moving here). Drawn over the normals pass's depth: only what is seen there counts.
+const AO_VEL_VERT = /* glsl */`
+uniform mat4 viewProj, viewProj0, model0;  // the whole picture's, now and at the last step; a rigid part's place then
+varying vec4 vNow, vWas;
+#include <skinning_pars_vertex>
+#ifdef USE_SKINNING
+uniform highp sampler2D bones0;  // the bones at the last step
+mat4 bone0( float i ) {
+	int w = textureSize( bones0, 0 ).x, j = int( i ) * 4, x = j % w, y = j / w;
+	return mat4( texelFetch( bones0, ivec2( x, y ), 0 ), texelFetch( bones0, ivec2( x + 1, y ), 0 ), texelFetch( bones0, ivec2( x + 2, y ), 0 ), texelFetch( bones0, ivec2( x + 3, y ), 0 ) );
+}
+#endif
+void main() {
+	vec3 transformed = position;
+	vec4 was = model0 * vec4( position, 1.0 );
+	#include <skinbase_vertex>
+	#include <skinning_vertex>
+	#ifdef USE_SKINNING  // (attached to its mesh: the bones' matrices are in the world)
+		was = bone0( skinIndex.x ) * skinVertex * skinWeight.x + bone0( skinIndex.y ) * skinVertex * skinWeight.y
+			+ bone0( skinIndex.z ) * skinVertex * skinWeight.z + bone0( skinIndex.w ) * skinVertex * skinWeight.w;
+	#endif
+	vec4 now = modelMatrix * vec4( transformed, 1.0 );
+	vNow = viewProj * now; vWas = viewProj0 * was;
+	gl_Position = projectionMatrix * viewMatrix * now;
+}`;
+const AO_VEL_FRAG = /* glsl */`
+uniform highp sampler2D tDepth;
+uniform float cameraNear, cameraFar;
+varying vec4 vNow, vWas;
+#include <packing>
+void main() {
+	float z = - perspectiveDepthToViewZ( texelFetch( tDepth, ivec2( gl_FragCoord.xy ), 0 ).x, cameraNear, cameraFar );
+	if ( abs( vNow.w - z ) > 0.003 + 0.002 * z ) discard;
+	gl_FragColor = vec4( ( vWas.xy / vWas.w - vNow.xy / vNow.w ) * 0.5, vWas.w, 1.0 );
 }`;
 const _aoViewProj = new THREE.Matrix4(), _aoView = new THREE.Matrix4(), _aoSphere = new THREE.Sphere(), _aoM = new THREE.Matrix4(), _aoV = new THREE.Vector3(), _aoV4 = new THREE.Vector4();
 const _aoBox = new THREE.Box3(), _aoBox2 = new THREE.Box3(), _aoClip = new Float64Array(24), _aoNone = new THREE.Vector4(1, 1, 0, 0);  // CutAO.sceneChanged
@@ -916,6 +971,20 @@ function aoBoxRect(box, viewProj, near, out) {
     }
   }
   return out;
+}
+/** A character's extent in the picture, joined into out likewise: round its bones, with `far` metres about each (what
+ *  hangs on them, and where most of its own shade falls). False, and nothing joined, if one is behind the lens. */
+function aoBonesRect(skeleton, far, viewProj, cam, out) {
+  const e = viewProj.elements, p = cam.projectionMatrix.elements, mx = far * p[0], my = far * p[5];
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const b of skeleton.bones) {
+    const m = b.matrixWorld.elements, x = m[12], y = m[13], z = m[14], w = e[3] * x + e[7] * y + e[11] * z + e[15];
+    if (w < cam.near + far) return false;
+    const u = (e[0] * x + e[4] * y + e[8] * z + e[12]) / w, v = (e[1] * x + e[5] * y + e[9] * z + e[13]) / w;
+    x0 = Math.min(x0, u - mx / w); x1 = Math.max(x1, u + mx / w); y0 = Math.min(y0, v - my / w); y1 = Math.max(y1, v + my / w);
+  }
+  out.set(Math.min(out.x, x0 * 0.5 + 0.5), Math.min(out.y, y0 * 0.5 + 0.5), Math.max(out.z, x1 * 0.5 + 0.5), Math.max(out.w, y1 * 0.5 + 0.5));
+  return true;
 }
 function aoRectAdd(out, x, y, w) {
   const u = x / w * 0.5 + 0.5, v = y / w * 0.5 + 0.5;
@@ -948,12 +1017,22 @@ class CutAO extends GTAOPass {
     this.temporalMaterial = new THREE.ShaderMaterial({vertexShader: m.vertexShader, fragmentShader: GAME_GTAO_TEMPORAL_FRAG,
       uniforms: {tCur: {value: this.pdRenderTarget.texture}, tHist: {value: null}, tDepth: {value: this.depthTexture}, cameraNear: {value: 0},
         cameraFar: {value: 0}, blend: {value: new THREE.Vector4(0.99, 1, 0.75, 6)}, reproject: {value: new THREE.Matrix4()}, keep: {value: false}, confCap: {value: 1},
-        capRect: {value: new THREE.Vector4(0, 0, 1, 1)}, moved: {value: new THREE.Vector4(1, 1, 0, 0)}}, ...flat});
+        capRect: {value: new THREE.Vector4(0, 0, 1, 1)}, moved: {value: new THREE.Vector4(1, 1, 0, 0)},
+        tVel: {value: null}, useVel: {value: false}}, ...flat});
+    this.velTarget = new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false});
+    this.temporalMaterial.uniforms.tVel.value = this.velTarget.texture;
+    // Two materials, for what bones move and for what moves whole (one for both would be looked up anew at every mesh).
+    const vm = () => new THREE.ShaderMaterial({vertexShader: AO_VEL_VERT, fragmentShader: AO_VEL_FRAG, side: THREE.DoubleSide, ...flat,
+      uniforms: {viewProj: {value: new THREE.Matrix4()}, viewProj0: {value: new THREE.Matrix4()}, model0: {value: new THREE.Matrix4()}, bones0: {value: null},
+        tDepth: {value: this.depthTexture}, cameraNear: {value: 0}, cameraFar: {value: 0}}});
+    this.moving = [[], []];                          // in view now, as the normals pass draws them: what bones move, what moves whole (sceneChanged)
+    this.velScenes = this.moving.map(() => Object.assign(new THREE.Scene(), {matrixAutoUpdate: false, matrixWorldAutoUpdate: false, overrideMaterial: vm()}));
+    this.velWas = new WeakMap(); this.velStep = 0;   // skeleton or mesh -> its bones or place at a step, and which
     const half = () => new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, depthBuffer: false});
     this.dnTargets = [half(), half()]; this.hist = [half(), half()];
     // The lights read the AO with a filtering sampler, so the half-size picture is stretched smoothly over the screen.
     this.hist.forEach(t => { t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter; });
-    for (const t of [...this.dnTargets, ...this.hist]) t.setSize(this.width, this.height);
+    for (const t of [...this.dnTargets, ...this.hist, this.velTarget]) t.setSize(this.width, this.height);
     // The last frame's view and lens (to reproject from), how many steps since it or what it sees last moved
     // (sceneChanged), and whether the averaging starts over once it holds still (render).
     this.still = {view: new THREE.Matrix4(), proj: new THREE.Matrix4(), viewProj: new THREE.Matrix4(), frames: 0, size: '', restart: false};
@@ -963,7 +1042,11 @@ class CutAO extends GTAOPass {
     this.changedBox = new THREE.Box3(); this.changedAll = false;  // and since the last restart: where (world), or everywhere (a burst)
     this.settled = false;
     this.live = new THREE.Vector4(1, 1, 0, 0); this.wasLive = new THREE.Vector4(1, 1, 0, 0);  // where parts move without end, this frame and the last (a rect of the picture)
-    this.partCam = Object.assign(new THREE.PerspectiveCamera(), {matrixAutoUpdate: false, matrixWorldAutoUpdate: false});  // stepPart
+    this.plate = null; this.plateOk = false;  // the normals and depth of all that stands still (stepPart)
+    this.plateMaterial = new THREE.ShaderMaterial({vertexShader: m.vertexShader, ...flat, depthTest: true, depthWrite: true, depthFunc: THREE.AlwaysDepth,
+      fragmentShader: 'uniform highp sampler2D tNormal, tDepth;\nvoid main() { ivec2 c = ivec2( gl_FragCoord.xy ); gl_FragColor = texelFetch( tNormal, c, 0 ); gl_FragDepth = texelFetch( tDepth, c, 0 ).x; }',
+      uniforms: {tNormal: {value: null}, tDepth: {value: null}}});
+    this.partScene = Object.assign(new THREE.Scene(), {matrixAutoUpdate: false, matrixWorldAutoUpdate: false});
     this.frameNo = 0;      // the noise's frame index (cb1[4].x): one up each step, moving or not
     this.valid = false;    // the history holds a result (false at first and after a resize)
     this.burst = 0;        // steps to run in the next still frame (wake: the rig's pictures, settled at once)
@@ -976,8 +1059,8 @@ class CutAO extends GTAOPass {
   // upsample pass. Here the normals-and-depth pass is drawn at that size too; GAME_AO.px is the full picture's pixel.
   setSize(width, height) {
     super.setSize(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2)));
-    for (const t of [...this.dnTargets ?? [], ...this.hist ?? []]) t.setSize(this.width, this.height);
-    this.valid = false;
+    for (const t of [...this.dnTargets ?? [], ...this.hist ?? [], ...this.velTarget ? [this.velTarget] : []]) t.setSize(this.width, this.height);
+    this.valid = this.plateOk = false; this.plate?.setSize(this.width, this.height);
     GAME_AO_PX.set(1 / width, 1 / height);
   }
   /** The AO steps to run this frame: one while the editor is busy; while it idles (a few frames a second) and the
@@ -989,12 +1072,13 @@ class CutAO extends GTAOPass {
    *  within 0.1 mm: a friend's avatar eases to where it stops, in ever smaller steps); and the character's pose where
    *  only her bones move: her animation (and the end of its crossfade), and her look toward the selected item
    *  (lookAtSelected), once it is 0.01 rad (about half a degree) from where it last counted: her idle sway moves the
-   *  head it aims from, so the look's target wanders by a few thousandths without end. The animation's own sway isn't
-   *  in it: standing, her AO stays as it settled. A mesh that moved, came or went counts where it was and where it is,
-   *  if either is in view (the AO is drawn from the picture's own depth: what isn't in it shades nothing in it); what
-   *  happens elsewhere in the house doesn't, and neither does the camera's own move bringing things into view or out
-   *  of it. What moves without end (movers: a propeller, a pendulum) is no change either, or the AO would never settle:
-   *  where it is in the picture goes into this.live (stepPart); a clock's hands aren't in the AO at all. Called every frame, moving or not. (The camera's matrices are current: render updated them.) */
+   *  head it aims from, so the look's target wanders by a few thousandths without end. A mesh that moved, came or went
+   *  counts where it was and where it is, if either is in view (the AO is drawn from the picture's own depth: what isn't
+   *  in it shades nothing in it); what happens elsewhere in the house doesn't, and neither does the camera's own move
+   *  bringing things into view or out of it. What moves without end (movers: a propeller, a pendulum; a character, who
+   *  breathes) is no change either, or the AO would never settle: where it is in the picture goes into this.live
+   *  (stepPart); a clock's hands aren't in the AO at all. Called every frame, moving or not. (The camera's matrices are
+   *  current: render updated them.) */
   sceneChanged() {
     const prev = this.sig, unseen = m => m.transparent || !m.depthWrite, cam = this.camera, N = 18;
     this.sigView.setFromProjectionMatrix(_aoViewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
@@ -1002,15 +1086,19 @@ class CutAO extends GTAOPass {
     // Each mesh: its id, its world matrix's 12 entries, its geometry's bounding sphere (centre, radius), and 1 for a
     // character's (frustumCulled off: her bounds are her height, see changeAt), 2 for a part that moves without end, or 0.
     let cur = this.sigSpare, i = 0;
-    this.skinned = false;  // a character (hers, a friend's) in view: her bones move unseen here (ShaftPass)
+    const [skins, parts] = this.moving; skins.length = parts.length = 0;
+    this.moved.set(1, 1, 0, 0); this.wasLive.copy(this.live); this.live.set(1, 1, 0, 0);
     let put = null;  // the meshes of moving items that were put elsewhere: a change like any other
     for (const m of movers.list) if (!m.drawnAt.equals(m.node.matrixWorld)) { m.drawnAt.copy(m.node.matrixWorld); m.node.traverse(x => (put ??= new Set()).add(x)); }
     this.scene.traverseVisible(o => {
       if (!o.isMesh || o.userData.vfx || o.userData.shaft || (Array.isArray(o.material) ? o.material.every(unseen) : unseen(o.material)) || movers.hands.has(o)) return;
-      if (o.isSkinnedMesh && !this.skinned) {
-        _aoV.setFromMatrixPosition(o.matrixWorld);
-        this.skinned = this.sigView.intersectsBox(this.charaBox(_aoV));
-      }
+      if (o.isSkinnedMesh) {  // a character (yours, a friend's, a minion): breathes without end
+        const box = this.charaBox(_aoV.setFromMatrixPosition(o.matrixWorld));
+        if (this.sigView.intersectsBox(box)) {
+          if (skins.at(-1)?.skeleton !== o.skeleton && !aoBonesRect(o.skeleton, 0.35, _aoViewProj, cam, this.live)) aoBoxRect(box, _aoViewProj, cam.near, this.live);
+          skins.push(o);
+        }
+      } else if (movers.endless.has(o)) parts.push(o);
       if (i + N > cur.length) { const g = new Float64Array(Math.max(4096, cur.length * 2)); g.set(cur); cur = g; }
       const e = o.matrixWorld.elements;
       cur[i++] = o.id;
@@ -1022,7 +1110,6 @@ class CutAO extends GTAOPass {
     const L = chara.look?.root === chara.root ? chara.look : null, look = L ? [L.hy, L.hp, L.ey, L.ep] : null, was = this.sigLook;
     const act = chara.actions?.[chara.cur], key = `${chara.cur} ${!act || act.getEffectiveWeight() >= 1}`, turned = !look !== !was || !!look?.some((a, j) => Math.abs(a - was[j]) > 0.01);
     if (turned) this.sigLook = look;
-    this.moved.set(1, 1, 0, 0); this.wasLive.copy(this.live); this.live.set(1, 1, 0, 0);
     let seen = false;
     if ((turned || key !== this.sigKey) && chara.root?.visible) {  // (hidden: the camera pulled into her; nothing drawn)
       _aoV.setFromMatrixPosition(chara.root.matrixWorld);
@@ -1061,11 +1148,35 @@ class CutAO extends GTAOPass {
     _aoBox.min.set(p.x - 0.6, p.y - 0.6, p.z - 0.6); _aoBox.max.set(p.x + 0.6, p.y + CHARA_TOP, p.z + 0.6);
     return _aoBox;
   }
-  /** The normals-and-depth pass alone, drawn again for this frame (the AO's own result kept as it settled): ShaftPass. */
-  drawDepth(renderer) {
-    this.overrideVisibility();
-    this.renderOverride(renderer, this.normalMaterial, this.normalRenderTarget, 0x7777ff, 1.0);
-    this.restoreVisibility();
+  /** Where what moves by itself (this.moving) was at the last step, for the averaging: into velTarget, over the depth the
+   *  normals pass just drew; then kept as it is now, for the next step. Returns whether there is any. */
+  drawVelocity(renderer, viewProj0) {
+    const step = ++this.velStep, T = this.velTarget; let any = false;
+    this.moving.forEach((list, i) => {
+      const s = this.velScenes[i], m = s.overrideMaterial, u = m.uniforms;
+      s.children = list.filter(o => this.velWas.get(i ? o : o.skeleton)?.step === step - 1);
+      if (!s.children.length) return;
+      u.viewProj.value.copy(this._viewProj); u.viewProj0.value.copy(viewProj0); u.cameraNear.value = this.camera.near; u.cameraFar.value = this.camera.far;
+      m.onBeforeRender = (r, sc, c, g, o) => { const w = this.velWas.get(i ? o : o.skeleton); if (i) u.model0.value.copy(w.at); else u.bones0.value = w.at; m.uniformsNeedUpdate = true; };
+      const cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha(), ac = renderer.autoClear;
+      renderer.setRenderTarget(T); renderer.autoClear = false;
+      if (!any) { renderer.setClearColor(0, 0); renderer.clear(true, false, false); }
+      renderer.render(s, this.camera);
+      renderer.autoClear = ac; renderer.setClearColor(cc, ca);
+      any = true;
+    });
+    for (const o of this.moving[0]) {
+      const k = o.skeleton, tex = k.boneTexture; let w = this.velWas.get(k);
+      if (w?.step === step || !tex) continue;
+      if (w?.of !== tex) {
+        const at = new THREE.DataTexture(new Float32Array(tex.image.data.length), tex.image.width, tex.image.height, THREE.RGBAFormat, THREE.FloatType);
+        tex.addEventListener('dispose', () => at.dispose());  // (with the character)
+        this.velWas.set(k, w = {at, of: tex});
+      }
+      w.at.image.data.set(tex.image.data); w.at.needsUpdate = true; w.step = step;
+    }
+    for (const o of this.moving[1]) { const w = this.velWas.get(o); if (w) { w.at.copy(o.matrixWorld); w.step = step; } else this.velWas.set(o, {at: o.matrixWorld.clone(), step}); }
+    return any;
   }
   /** A change at the mesh of chunk k of a sceneChanged list, as placed there: its bounds into _aoBox, then markChange. */
   changeAt(a, k) {
@@ -1095,10 +1206,12 @@ class CutAO extends GTAOPass {
   render(renderer) {
     // Settled: the camera and everything the AO sees held still for 64 steps (every pattern of the noise once, see
     // stepsFor), and no texture still on its way (a cut-out's). Then the averaged AO is kept as it is, and nothing is
-    // redrawn until something moves: run on, each new step still comes in at a percent or more, a faint shimmer where
-    // the AO is unsure (a wall behind strings and hanging lamps: half of what it sends out hits them), worst under a
-    // bright lamp, whose light it shades; the game's own frames are averaged again by its anti-aliasing, which hides
-    // that, and here nothing does. (The scene's matrices are a frame behind at worst: a move shows one frame late.)
+    // redrawn until something moves, but for the part of the picture round what moves without end, characters too
+    // (stepPart; kept still there as well, her shade stood in the air while she breathed). Run on everywhere, each new
+    // step still comes in at a percent or more, a faint shimmer where the AO is unsure (a wall behind strings and
+    // hanging lamps: half of what it sends out hits them), worst under a bright lamp, whose light it shades; the game's
+    // own frames are averaged again by its anti-aliasing, which hides that, and here nothing does. (The scene's matrices
+    // are a frame behind at worst: a move shows one frame late.)
     // A burst (wake) is run first. this.settled: this frame took that path (resStep leaves such frames out: they cost
     // far less than a moving one).
     const cam = this.camera, s = this.still, size = `${this.width}x${this.height}`;
@@ -1121,6 +1234,7 @@ class CutAO extends GTAOPass {
     if (held && this.burst) this.changedAll = true;
     this.settled = held && this.valid && !this.burst && !s.restart && s.frames >= 64 && !texQueue.size;
     if (this.settled) { this.stepPart(renderer); GAME_AO.map = this.hist[0].texture; return; }
+    this.plateOk = false;
     // XeGTAO's NDCToViewMul and Add from the projection (off-centre lenses too): x = ((2u − 1) + p8) / p0 × depth.
     const p = cam.projectionMatrix.elements, u = this.gtaoMaterial.uniforms;
     u.ndcToView.value.set(2 / p[0], 2 / p[5], (p[8] - 1) / p[0], (p[9] - 1) / p[5]);
@@ -1142,8 +1256,9 @@ class CutAO extends GTAOPass {
     t.cameraNear.value = cam.near; t.cameraFar.value = cam.far;
     // This frame's clip space to the last frame's (the camera's world matrix is current: the normals pass drew).
     this._viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    const vel = this.drawVelocity(renderer, s.viewProj);
     for (let k = 0; k < steps; k++) {
-      t.moved.value.copy(k ? _aoNone : this.moved);  // (the change is between frames: the steps after the first see none)
+      t.useVel.value = vel && !k; t.moved.value.copy(k ? _aoNone : this.moved);  // (the change is between frames: the steps after the first see none)
       t.reproject.value.copy(this._viewProj).invert().premultiply(s.viewProj);
       s.viewProj.copy(this._viewProj);
       this.occlude(renderer);
@@ -1178,34 +1293,42 @@ class CutAO extends GTAOPass {
     }
   }
   /** One more step of a settled AO, only in the part of the picture where something moves without end (this.live, and
-   *  where it was in the last frame): drawn and averaged on there, as round a character who sways, and kept as it settled
-   *  in the rest. */
+   *  where it was in the last frame): drawn and averaged on there, and kept as it settled in the rest. */
   stepPart(renderer) {
     const a = this.live, b = this.wasLive, w = this.width, h = this.height, snap = (v, up) => (up ? Math.ceil(v / 16) : Math.floor(v / 16)) * 16;  // (16: whole pixels in the depth's last mip too)
     const x = snap(Math.max(Math.min(a.x, b.x), 0) * w), y = snap(Math.max(Math.min(a.y, b.y), 0) * h);
     const W = Math.min(snap(Math.max(a.z, b.z) * w, true), w) - x, H = Math.min(snap(Math.max(a.w, b.w) * h, true), h) - y;
     if (!(W > 0 && H > 0)) return;
-    // The camera's view of that part alone: what lies outside it isn't drawn.
-    const cam = this.camera, c = this.partCam, P = c.projectionMatrix.copy(cam.projectionMatrix), e = P.elements;
-    for (let k = 0; k < 16; k += 4) { e[k] = (e[k] * w - e[k + 3] * (2 * x + W - w)) / W; e[k + 1] = (e[k + 1] * h - e[k + 3] * (2 * y + H - h)) / H; }
-    c.projectionMatrixInverse.copy(P).invert(); c.matrixWorld.copy(cam.matrixWorld); c.matrixWorldInverse.copy(cam.matrixWorldInverse); c.layers.mask = cam.layers.mask;
-    const G = this.normalRenderTarget, all = [G, this.gtaoRenderTarget, this.pdRenderTarget, ...this.dnTargets, ...this.hist, ...this.mips];
+    const G = this.normalRenderTarget, all = [G, this.velTarget, this.gtaoRenderTarget, this.pdRenderTarget, ...this.dnTargets, ...this.hist, ...this.mips];
+    if (!this.plateOk) {  // all that stands still, drawn once for as long as it does
+      const P = this.plate ??= new THREE.WebGLRenderTarget(w, h, {type: G.texture.type, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+        depthTexture: new THREE.DepthTexture(w, h, this.depthTexture.type, undefined, undefined, undefined, THREE.NearestFilter, THREE.NearestFilter, undefined, this.depthTexture.format)});
+      this.plateMaterial.uniforms.tNormal.value = P.texture; this.plateMaterial.uniforms.tDepth.value = P.depthTexture;
+      this.overrideVisibility(); this.renderOverride(renderer, this.normalMaterial, P, 0x7777ff, 1.0, new Set(this.moving.flat())); this.restoreVisibility();
+      this.plateOk = true;
+    }
     all.forEach((t, i) => { const d = i < all.length - 4 ? 1 : 2 ** (i - all.length + 5); t.scissor.set(x / d, y / d, Math.ceil(W / d), Math.ceil(H / d)); t.scissorTest = true; });
-    G.viewport.set(x, y, W, H);
     try {
-      this.overrideVisibility();
-      this.renderOverride(renderer, this.normalMaterial, G, 0x7777ff, 1.0, c);
-      this.restoreVisibility();
+      this.renderPass(renderer, this.plateMaterial, G);
+      this.drawMoving(renderer, G);
+      const vel = this.drawVelocity(renderer, this._viewProj);
       this.occlude(renderer);
       const t = this.temporalMaterial.uniforms, copy = this.copyMaterial;
-      t.moved.value.copy(_aoNone); t.reproject.value.identity(); t.confCap.value = 1; t.tHist.value = this.hist[0].texture; t.keep.value = true;
+      t.useVel.value = vel; t.moved.value.copy(_aoNone); t.reproject.value.identity(); t.confCap.value = 1; t.tHist.value = this.hist[0].texture; t.keep.value = true;
       this.renderPass(renderer, this.temporalMaterial, this.hist[1]);
       copy.uniforms.tDiffuse.value = this.hist[1].texture; copy.blending = THREE.NoBlending;
       this.renderPass(renderer, copy, this.hist[0]);
     } finally {
       for (const t of all) t.scissorTest = false;
-      G.viewport.set(0, 0, w, h);
     }
+  }
+  /** The normals of what moves by itself alone, into target over what is there. */
+  drawMoving(renderer, target) {
+    const s = this.partScene, list = s.children = this.moving.flat(), own = list.map(o => o.material), sh = renderer.shadowMap.enabled, ac = renderer.autoClear;
+    for (const o of list) o.material = Array.isArray(o.material) ? o.material.map(m => this.normalFor(m)) : this.normalFor(o.material);
+    renderer.shadowMap.enabled = false; renderer.autoClear = false;
+    try { renderer.setRenderTarget(target); renderer.render(s, this.camera); }
+    finally { renderer.autoClear = ac; renderer.shadowMap.enabled = sh; list.forEach((o, i) => { o.material = own[i]; }); }
   }
   renderPass(renderer, material, target, clearColor, clearAlpha) {
     if (material === this.gtaoMaterial && GAME_GTAO.mips) {  // the depth's mip chain first, from this frame's depth
@@ -1241,7 +1364,7 @@ class CutAO extends GTAOPass {
     }
     return nm;
   }
-  renderOverride(renderer, material, target, clearColor, clearAlpha, camera = this.camera) {
+  renderOverride(renderer, material, target, clearColor, clearAlpha, without = null) {  // without: a set of meshes left out
     if (material !== this.normalMaterial) return super.renderOverride(renderer, material, target, clearColor, clearAlpha);
     const swapped = [], sh = renderer.shadowMap.enabled;
     this.scene.traverseVisible(o => {
@@ -1249,7 +1372,7 @@ class CutAO extends GTAOPass {
       // once settled that stayed on the wall after the friend had moved on.
       if (o.isSprite) { o.visible = false; swapped.push([o, null]); return; }
       if (!o.isMesh) return;
-      if ([o.material].flat().every(m => m.transparent || !m.depthWrite || o.userData.vfx) || movers.hands.has(o)) { o.visible = false; swapped.push([o, null]); return; }
+      if ([o.material].flat().every(m => m.transparent || !m.depthWrite || o.userData.vfx) || movers.hands.has(o) || without?.has(o)) { o.visible = false; swapped.push([o, null]); return; }
       swapped.push([o, o.material]);
       o.material = Array.isArray(o.material) ? o.material.map(m => this.normalFor(m)) : this.normalFor(o.material);
     });
@@ -1258,7 +1381,7 @@ class CutAO extends GTAOPass {
     try {
       renderer.setRenderTarget(target); renderer.autoClear = false;
       renderer.setClearColor(clearColor, clearAlpha); renderer.clear();
-      renderer.render(this.scene, camera);
+      renderer.render(this.scene, this.camera);
     } finally {
       renderer.autoClear = ac; renderer.setClearColor(cc, ca); renderer.shadowMap.enabled = sh;
       for (const [o, m] of swapped) { if (m) o.material = m; else o.visible = true; }
@@ -1767,7 +1890,7 @@ composer.addPass(skinPass); composer.addPass(sssMix);
 const outputPass = new OutputPass(); outputPass.uniforms.toneAdj = {value: TONE};
 // The windows' light shafts, added to the finished picture (SHAFT_OUT; see Light shafts).
 const shaftTarget = new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType, depthBuffer: false});
-const SHAFT_OUT = {map: {value: shaftTarget.texture}, on: {value: 0}, softAO: false};  // softAO: the friends' outlines read the AO's depth this frame
+const SHAFT_OUT = {map: {value: shaftTarget.texture}, on: {value: 0}};
 const MARK_OUT = {map: {value: null}, on: {value: 0}};  // what friends have selected (drawMarks)
 Object.assign(outputPass.uniforms, {shaftLight: SHAFT_OUT.map, shaftOn: SHAFT_OUT.on, markMap: MARK_OUT.map, markOn: MARK_OUT.on});
 {
@@ -1782,15 +1905,11 @@ Object.assign(outputPass.uniforms, {shaftLight: SHAFT_OUT.map, shaftOn: SHAFT_OU
   if (!m.fragmentShader.includes('shaftLight, markMap;')) console.warn('three.js OutputPass changed: no light shafts, no outlines');
 }
 // They are drawn right after the AO pass (whose depth hides them; see ShaftPass), before the picture: drawShafts.
-// The AO's depth is drawn again whenever the camera or anything in view moves, but not for a character's bones: while
-// the AO is settled with one in view (aoPass.skinned), her idle sway would leave the beam cut out where she stood, so
-// its depth is drawn again for them (drawDepth: shaders already built, the AO's result left as it is), and so for the
-// friends' outlines, which read it too (SHAFT_OUT.softAO, MARK_OUT, drawViewNow). With
-// SSAO off, the soft pass's depth, drawn fresh by the loop (softShafts).
+// The AO's depth is drawn again whenever the camera or anything in view moves, round a character who breathes too
+// (stepPart). With SSAO off, the soft pass's depth, drawn fresh by the loop (softShafts).
 class ShaftPass extends Pass {
   constructor() { super(); this.needsSwap = false; }
   render(renderer) {
-    if (aoPass.enabled && aoPass.settled && aoPass.skinned && (SHAFT_OUT.on.value || SHAFT_OUT.softAO || MARK_OUT.on.value)) aoPass.drawDepth(renderer);
     if (!SHAFT_OUT.on.value) return;
     if (!aoPass.enabled) { drawShafts(softTarget.depthTexture, softTarget.width, softTarget.height); return; }
     drawShafts(aoPass.depthTexture, aoPass.normalRenderTarget.width, aoPass.normalRenderTarget.height);
@@ -4629,6 +4748,14 @@ function useLook(gltf) {
   gltf.used = true;
   for (const t of gltf.textures) texQueue.add(t);  // sent before it is shown (compileAdded); those sent already cost nothing
   const root = cloneSkinned(gltf.scene), mixer = new THREE.AnimationMixer(root), actions = {};
+  // One skeleton for all the meshes with the same bones: the copy has one for each (17 of 193 bones, every one worked
+  // out and sent anew in every frame).
+  const kinds = [];
+  root.traverse(o => {
+    if (!o.isSkinnedMesh) return;
+    const s = o.skeleton, same = kinds.find(k => k.bones.length === s.bones.length && k.bones.every((b, i) => b === s.bones[i] && k.boneInverses[i].equals(s.boneInverses[i])));
+    if (same) o.skeleton = same; else kinds.push(s);
+  });
   sharpen(root, true);  // the texture filtering as set now (the look was read before it may have changed; its textures are shared)
   for (const clip of gltf.animations) actions[clip.name] = mixer.clipAction(clip);
   for (const name of ['jumpAir', 'jumpLand', 'blink', 'act1', 'act2']) {  // played once; a long fall holds the last frame
@@ -7326,14 +7453,13 @@ function drawViewNow(idle) {
   const marked = marksFound();  // what friends have selected, in view: its outline is laid over the finished picture
   // The effects' soft edges read the picture's own depth, copied as they start (fxGamma), or where the picture goes
   // straight to the screen a drawing of the house's (softPass: half size, the opaque meshes with their cut-outs). The
-  // friends' outlines read that too, or with SSAO on the AO pass's, as it is, drawn again for a character's sway
-  // (SHAFT_OUT.softAO, ShaftPass).
+  // friends' outlines read that too, or with SSAO on the AO pass's, as it is.
   houseFx.step(performance.now(), {show: fxOn, early: boot.on, night, copy: composed});
   const fx = houseFx.draws > 0, aoDepth = aoPass.enabled;
   effects.deep.value = fx; effects.toned.value = lit;
   if ((((fx && !composed) || marked) && !aoDepth) || softShafts) softPass(softShafts || marked); else if (fx) softView();
   SOFT.sceneDepth.value = composed ? fxGamma.copy.depthTexture : softTarget.depthTexture;
-  SHAFT_OUT.on.value = shafts && composed ? 1 : 0; SHAFT_OUT.softAO = marked && aoDepth; MARK_OUT.on.value = marked && composed && viewScale === 1 ? 1 : 0;  // (below 100 %: marksOnScreen)
+  SHAFT_OUT.on.value = shafts && composed ? 1 : 0; MARK_OUT.on.value = marked && composed && viewScale === 1 ? 1 : 0;  // (below 100 %: marksOnScreen)
   if (composed) {
     skinPass.enabled = sssMix.enabled = skin;
     GAME_AO.on = aoPass.enabled ? 1 : 0; CHARA_MASK.value = 0; aoPass.steps = aoPass.stepsFor(idle);
@@ -7346,7 +7472,7 @@ function drawViewNow(idle) {
     if (viewScale < 1) fsr.draw(renderer, fsr.flat);
   }
   if (marked && (viewScale < 1 || !composed)) marksOnScreen();  // after FSR, at full size, as the game's interface
-  SHAFT_OUT.on.value = 0; SHAFT_OUT.softAO = false; MARK_OUT.on.value = 0;
+  SHAFT_OUT.on.value = 0; MARK_OUT.on.value = 0;
 }
 
 
